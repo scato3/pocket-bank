@@ -2,15 +2,12 @@
 
 This guide provides instructions on how to use Spring Boot Docker Compose support for local development. 
 
-## Add Maven Dependency
+## Add Gradle Dependency
 
-```xml
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-docker-compose</artifactId>
-    <scope>runtime</scope>
-    <optional>true</optional>
-</dependency>
+```kotlin
+dependencies {
+    developmentOnly("org.springframework.boot:spring-boot-docker-compose")
+}
 ```
 
 ## Add Required Docker Compose Services Configuration

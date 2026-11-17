@@ -1,3 +1,8 @@
 Source: https://github.com/sivaprasadreddy/sivalabs-agent-skills
 Commit: 94f8d9fa21ba659e85cbb8a9b33f6e84883de5ef (2026-10-30)
 License: MIT
+
+Local modifications (pocket-bank):
+- Maven -> Gradle Kotlin DSL: references/spring-boot-maven-config.md replaced by references/spring-boot-gradle-config.md
+- SKILL.md, spring-boot-docker-compose.md, spring-boot-rest-api-testing.md: Maven snippets changed to Gradle
+- SKILL.md: Gradle translation note for remaining Maven XML snippets

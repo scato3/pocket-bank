@@ -9,7 +9,7 @@ description: >
     * To use Thymeleaf view templates for building web applications
     * To write tests for REST APIs and Web applications
     * To write ArchUnit tests for testing architecture
-    * To configure the recommended plugins and configurations to improve code quality, and testing while using Maven.
+    * To configure the recommended plugins and configurations to improve code quality, and testing while using Gradle (Kotlin DSL).
     * To use Spring Boot's Docker Compose support for local development
     * To create Taskfile for easier execution of common tasks while working with a Spring Boot application
 ---
@@ -18,9 +18,11 @@ description: >
 
 Apply the practices below when developing Spring Boot applications. Read the linked reference only when working on that area.
 
-## Maven pom.xml Configuration
+> **Build tool: Gradle (Kotlin DSL).** Some references still show Maven `<dependency>` XML snippets. Translate them to `build.gradle.kts` (`implementation("groupId:artifactId")`, `testImplementation(...)` for `<scope>test</scope>`, `runtimeOnly(...)` for `<scope>runtime</scope>`). Never add a `pom.xml`.
 
-Read [references/spring-boot-maven-config.md](references/spring-boot-maven-config.md) for Maven `pom.xml` configuration with supporting plugins and configurations to improve code quality, and testing.
+## Gradle build.gradle.kts Configuration
+
+Read [references/spring-boot-gradle-config.md](references/spring-boot-gradle-config.md) for Gradle Kotlin DSL `build.gradle.kts` configuration with supporting plugins and configurations to improve code quality, and testing.
 
 ## Package structure
 

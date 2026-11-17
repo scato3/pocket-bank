@@ -6,7 +6,7 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 ## 기술 결정 (확정)
 
 - Java 25 (LTS), Spring Boot는 start.spring.io 기본 안정판 (SNAPSHOT · M 버전 금지)
-- 빌드: **Maven** (`./mvnw`)
+- 빌드: **Gradle Kotlin DSL** (`./gradlew`, `build.gradle.kts`). `pom.xml`을 만들지 않는다
 - DB: **PostgreSQL**, 로컬은 docker compose + `spring-boot-docker-compose`, 테스트는 Testcontainers + `@ServiceConnection`
 - H2 사용 금지 (락 동작이 다르다)
 - 스키마는 Flyway로만 바꾼다. `ddl-auto`는 `validate`
@@ -16,13 +16,13 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 ## 무조건 지키는 규칙 (MUST)
 
 1. **Java/Spring 코드를 쓰거나 리뷰하기 전에 아래 스킬을 먼저 읽는다.** 읽지 않고 코드를 쓰지 않는다.
-   - `java-spring-rules`: 은행 도메인 규칙 (트랜잭션 · 락 · 돈 · 멱등성). 사용자가 `~/.claude/skills/java-spring-rules`에 넣는다. 없으면 없다고 말하고 진행 여부를 묻는다
+   - `java-spring-rules` (`~/.claude/skills/java-spring-rules`, 전역): Java 언어 · Spring/JPA · 돈(락 · 멱등성 · 원장 · 외부 호출) · 에러 처리/Sentry 규칙과 돈 코드 리뷰 체크리스트. `SKILL.md`의 목록에서 작업 영역의 `rules/*.md`만 읽는다. 없으면 없다고 말하고 진행 여부를 묻는다
    - `.claude/skills/spring-boot`: Spring Boot 4.x 일반 규칙 (sivalabs, MIT). 작업하는 영역의 reference만 읽는다
    - 코드 리뷰는 `.claude/skills/java-code-review`를 따른다
 2. **규칙이 충돌하면 `java-spring-rules`가 이긴다.** 예: spring-boot 스킬은 `@Version` 낙관적 락을 기본으로 권하지만, 잔액 변경은 은행 규칙의 락 규칙을 따른다
 3. **레슨이 끝나면 커밋하고 `origin hyunsu` 브랜치로 푸시한다** (사용자가 미리 승인함). 조건과 순서:
-   - `./mvnw verify` 종료 코드가 0일 때만. 실패하면 커밋·푸시하지 않고 실패 출력을 보여 준다
-   - `docs/changes/NN-주제.md` 작성 → `./mvnw verify` → 커밋 → `git push origin hyunsu` → 멈춤
+   - `./gradlew check` 종료 코드가 0일 때만. 실패하면 커밋·푸시하지 않고 실패 출력을 보여 준다
+   - `docs/changes/NN-주제.md` 작성 → `./gradlew check` → 커밋 → `git push origin hyunsu` → 멈춤
    - `.env`가 스테이징되지 않았는지 확인한다
    - `main` 브랜치에는 푸시하지 않는다. 강제 푸시(`--force`)를 하지 않는다
    - 레슨 밖의 변경은 사용자가 "커밋"이라고 할 때만 커밋하고 푸시한다
@@ -31,7 +31,7 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 6. **작업(레슨·변경)이 끝날 때마다 `docs/changes/NN-주제.md`에 정리한다.** 번호는 ROADMAP 레슨 번호를 따른다. 들어갈 내용:
    - 한눈에 보기 표 (변경 · 이유 한 줄)
    - 파일별 변경: 바뀐 코드(핵심 부분), 변경한 이유, 안 하면 무엇이 잘못되나
-   - 검증 결과 (`./mvnw verify` 종료 코드, 테스트 실패 → 통과 과정)
+   - 검증 결과 (`./gradlew check` 종료 코드, 테스트 실패 → 통과 과정)
    - 면접 예상 질문과 모범 답안
    - 형식은 `docs/changes/00-setup.md`를 따른다
    - Initializr·프레임워크 기본 생성물·기본값은 정리하지 않는다. 직접 바꾸거나 추가한 것만 쓴다

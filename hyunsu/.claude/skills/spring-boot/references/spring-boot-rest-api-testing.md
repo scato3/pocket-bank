@@ -46,7 +46,7 @@ Add Testcontainers dependencies:
 </dependencies>
 ```
 
-**IMPORTANT:** Make sure to use the Testcontainers 2.x maven dependency coordinates are used and non-deprecated classes are used.
+**IMPORTANT:** Make sure to use the Testcontainers 2.x dependency coordinates (Gradle: `testImplementation("org.testcontainers:testcontainers-postgresql")`) are used and non-deprecated classes are used.
 
 - Use `org.testcontainers:testcontainers-junit-jupiter` instead of `org.testcontainers:junit-jupiter`
 - Use `org.testcontainers:testcontainers-postgresql` instead of `org.testcontainers:postgresql`
