@@ -10,6 +10,7 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 - DB: **PostgreSQL**, 로컬은 docker compose + `spring-boot-docker-compose`, 테스트는 Testcontainers + `@ServiceConnection`
 - H2 사용 금지 (락 동작이 다르다)
 - 스키마는 Flyway로만 바꾼다. `ddl-auto`는 `validate`
+- SQL 표기: 키워드는 대문자(`CREATE TABLE`, `NOT NULL`), 테이블·컬럼·제약 이름은 소문자 snake_case(`account_number`). 따옴표로 감싼 대문자 이름은 쓰지 않는다
 - `open-in-view: false`, 시간은 UTC로 저장 (Hibernate `jdbc.time_zone`, JVM `user.timezone`, DB 컨테이너 모두)
 - 비밀값은 커밋하지 않는 `.env`에 둔다. 커밋하는 건 `.env.example`
 
@@ -45,5 +46,6 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 ## 레슨 원칙
 
 - 레슨 하나 = 개념 하나
+- **한 번에 한 묶음만 만든다.** 레슨 안에서도 DB 테이블 → 엔티티 → 저장·로직 → HTTP API처럼 계층(묶음) 하나씩 만들고, 묶음마다 멈춰서 설명하고 확인받는다. 한 번에 만드는 파일은 2~3개를 넘기지 않는다
 - 문제를 먼저 테스트로 재현하고(실패 확인), 그다음에 고친다(통과 확인)
 - 레슨 목록은 `ROADMAP.md`
