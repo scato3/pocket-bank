@@ -21,6 +21,9 @@ repositories {
     mavenCentral()
 }
 
+// Spring Modulith 버전 (Initializr가 Boot 4.1.2에 맞춰 고른 값)
+extra["springModulithVersion"] = "2.1.1"
+
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
@@ -38,7 +41,18 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
     // 실제 포트로 API를 호출하는 테스트 클라이언트 (Spring Framework 7 RestTestClient)
     testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    // 모듈(계정계·채널계·대외계) 경계를 선언하는 어노테이션(@ApplicationModule)과 런타임 지원
+    implementation("org.springframework.modulith:spring-modulith-starter-core")
+    // 모듈 경계를 테스트로 검증 (ApplicationModules.verify, ArchUnit 포함)
+    testImplementation("org.springframework.modulith:spring-modulith-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+dependencyManagement {
+    imports {
+        // Modulith 관련 라이브러리 버전을 한 곳(BOM)에서 맞춘다
+        mavenBom("org.springframework.modulith:spring-modulith-bom:${property("springModulithVersion")}")
+    }
 }
 
 tasks.withType<Test> {
