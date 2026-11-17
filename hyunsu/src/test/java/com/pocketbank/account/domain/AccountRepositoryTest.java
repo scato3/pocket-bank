@@ -40,6 +40,18 @@ class AccountRepositoryTest {
     }
 
     @Test
+    void 시퀀스_최댓값은_계좌번호_형식의_최댓값과_같다() {
+        // DB 시퀀스의 MAXVALUE(V2 파일)와 자바 상수(AccountNumber.MAX_SEQUENCE)는 따로 적혀 있다
+        // 한쪽만 바꾸면: 시퀀스가 형식보다 큰 번호를 주거나(형식 오류), 형식이 허용하는 번호를 시퀀스가 못 준다
+        // pg_sequences: PostgreSQL 이 시퀀스 설정을 보여 주는 시스템 뷰
+        Object maxValue = entityManager
+                .createNativeQuery("SELECT max_value FROM pg_sequences WHERE sequencename = 'account_number_seq'")
+                .getSingleResult();
+
+        assertThat(((Number) maxValue).longValue()).isEqualTo(AccountNumber.MAX_SEQUENCE);
+    }
+
+    @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED) // 테스트가 여는 트랜잭션을 끈다: 서비스 없이 리포지토리를 바로 부르는 상황을 흉내 낸다
     void 트랜잭션_밖에서도_시퀀스_번호를_받을_수_있다() {
         // 리포지토리 메서드는 기본으로 읽기 전용 트랜잭션에서 실행된다. nextval 은 시퀀스 값을 바꾸는 "쓰기"라서

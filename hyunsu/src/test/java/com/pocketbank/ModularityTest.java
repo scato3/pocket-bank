@@ -11,7 +11,7 @@ import org.springframework.modulith.docs.Documenter;
 // 계정계 · 채널계 · 대외계의 경계를 검증한다. DB · 스프링 컨텍스트 없이 컴파일된 클래스만 분석하므로 빠르다
 class ModularityTest {
 
-    // com.pocketbank 바로 아래 패키지(account, channel, external, health)를 각각 하나의 모듈로 인식한다
+    // com.pocketbank 바로 아래 패키지(account, channel, external, health, shared)를 각각 하나의 모듈로 인식한다
     static final ApplicationModules modules = ApplicationModules.of(PocketBankApplication.class);
 
     @Test
