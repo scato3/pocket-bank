@@ -10,6 +10,7 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 - DB: **PostgreSQL**, 로컬은 docker compose + `spring-boot-docker-compose`, 테스트는 Testcontainers + `@ServiceConnection`
 - H2 사용 금지 (락 동작이 다르다)
 - 스키마는 Flyway로만 바꾼다. `ddl-auto`는 `validate`
+- 이름 규칙: JPA 엔티티 클래스는 `...Entity`로 끝낸다 (`AccountEntity`). 테이블과 연결된 클래스인 게 이름에서 드러나고, API 응답(`...Response`)·결과(`...Result`)와 섞이지 않는다
 - SQL 표기: 키워드는 대문자(`CREATE TABLE`, `NOT NULL`), 테이블·컬럼·제약 이름은 소문자 snake_case(`account_number`). 따옴표로 감싼 대문자 이름은 쓰지 않는다
 - `open-in-view: false`, 시간은 UTC로 저장 (Hibernate `jdbc.time_zone`, JVM `user.timezone`, DB 컨테이너 모두)
 - 비밀값은 커밋하지 않는 `.env`에 둔다. 커밋하는 건 `.env.example`
