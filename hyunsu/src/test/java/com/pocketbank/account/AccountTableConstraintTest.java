@@ -57,12 +57,12 @@ class AccountTableConstraintTest {
     void 잔액을_지정하지_않으면_0으로_저장된다() {
         // balance 컬럼을 빼고 넣는다 → DB 기본값(default 0)이 들어가는지 확인
         jdbcClient
-                .sql("insert into accounts (account_number, owner_name, status, opened_at)"
-                        + " values ('T-0000000004', '홍길동', 'ACTIVE', now())")
+                .sql("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                        + " VALUES ('T-0000000004', '홍길동', 'ACTIVE', now())")
                 .update();
 
         BigDecimal balance = jdbcClient
-                .sql("select balance from accounts where account_number = 'T-0000000004'")
+                .sql("SELECT balance FROM accounts WHERE account_number = 'T-0000000004'")
                 .query(BigDecimal.class) // numeric → BigDecimal 로 읽는다 (double 로 읽으면 금액 오차 가능)
                 .single();
         assertThat(balance)
@@ -72,10 +72,10 @@ class AccountTableConstraintTest {
     // 계좌 한 행을 SQL 로 넣는다. 테스트마다 바꾸는 값(계좌번호·잔액·상태)만 파라미터로 받는다
     private void insertAccount(String accountNumber, String balance, String status) {
         jdbcClient
-                .sql("insert into accounts (account_number, owner_name, balance, status, opened_at)"
-                        // cast: 파라미터가 문자열이라 numeric 으로 바꿔 줘야 한다 (안 하면 "numeric 컬럼에 varchar" 타입 오류)
+                .sql("INSERT INTO accounts (account_number, owner_name, balance, status, opened_at)"
+                        // CAST: 파라미터가 문자열이라 numeric 으로 바꿔 줘야 한다 (안 하면 "numeric 컬럼에 varchar" 타입 오류)
                         // 금액을 문자열로 넘기는 이유: double 을 거치지 않고 정확한 10진수 그대로 전달하려고
-                        + " values (:no, '홍길동', cast(:balance as numeric), :status, now())")
+                        + " VALUES (:no, '홍길동', CAST(:balance AS NUMERIC), :status, now())")
                 .param("no", accountNumber)
                 .param("balance", balance)
                 .param("status", status)

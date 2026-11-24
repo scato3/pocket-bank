@@ -15,6 +15,8 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 // 계좌 개설 서비스를 실제 PostgreSQL 에 붙여 검증한다: 번호 발급 → 엔티티 생성 → 저장
 // @DataJpaTest 는 JPA 관련 빈만 띄우므로, 서비스(AccountService)와 고정 시각 Clock 은 @Import 로 직접 넣는다
@@ -46,6 +48,24 @@ class AccountServiceTest {
 
     @Autowired
     EntityManager entityManager; // 1차 캐시를 비워 DB 에서 다시 읽게 할 때 쓴다
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // 테스트가 여는 큰 트랜잭션을 끈다: 운영처럼 서비스가 스스로 트랜잭션을 열고 커밋한다
+    void 트랜잭션_밖에서_개설하면_DB에_커밋되어_다른_조회에서도_보인다() {
+        // 다른 테스트들은 @DataJpaTest 가 감싼 트랜잭션 안에서 돌아서, 서비스의 트랜잭션 설정이 틀려도(예: readOnly) 통과한다
+        // 이 테스트는 그 감싸기를 끄고 서비스를 부른다 → 서비스 트랜잭션이 읽기 전용이 아니라 쓰기·커밋이 되는지 확인한다
+        //   (확인: 서비스를 readOnly = true 로 바꾸면 "cannot execute nextval() in a read-only transaction" 으로 실패한다)
+        // 한계: @Transactional 을 아예 지우면 이 테스트도 통과한다(직접 실행해 확인). save() 가 자기 트랜잭션으로 커밋하기 때문이다
+        //   여러 저장을 한 트랜잭션으로 묶어야 하는 단계(입금 + 원장)에서 "중간 실패 시 전부 롤백" 테스트로 따로 잡는다
+        String accountNumber = accountService.open("박영희").getAccountNumber();
+        try {
+            // 서비스와 다른 트랜잭션(다른 DB 세션)에서 조회한다. 커밋이 안 됐으면 여기서 찾지 못한다
+            assertThat(accountRepository.findByAccountNumber(accountNumber)).isPresent();
+        } finally {
+            // 진짜로 커밋된 데이터라 롤백되지 않는다. 지우지 않으면 같은 컨테이너를 쓰는 다른 테스트에 남는다
+            accountRepository.findByAccountNumber(accountNumber).ifPresent(accountRepository::delete);
+        }
+    }
 
     @Test
     void 계좌를_개설하면_발급한_계좌번호로_저장된다() {
