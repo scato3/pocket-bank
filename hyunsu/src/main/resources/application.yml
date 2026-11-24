@@ -4,32 +4,25 @@ spring:
 
   datasource:
     hikari:
-      # 커넥션을 꺼낼 때 auto-commit 을 끈 상태로 준다.
-      # 켜져 있으면 Hibernate 가 트랜잭션 시작마다 setAutoCommit(false) 를 따로 호출한다
+      # 아래 provider_disables_autocommit 과 짝: 트랜잭션마다 setAutoCommit(false) 호출을 건너뛰고 커넥션을 늦게 잡는다
       auto-commit: false
 
   jpa:
-    # OSIV 끄기: 켜져 있으면 HTTP 요청이 끝날 때까지 DB 커넥션을 붙잡아 둔다.
-    # 외부 API 를 기다리는 동안에도 커넥션을 쥐고 있어서, 트래픽이 몰리면 커넥션 풀이 바닥난다
+    # 켜 두면 HTTP 요청이 끝날 때까지 DB 커넥션을 붙잡아, 트래픽이 몰리면 커넥션 풀이 바닥난다
     open-in-view: false
     hibernate:
-      # 테이블은 Flyway 만 만든다. Hibernate 는 엔티티와 테이블이 맞는지 검사만 한다.
-      # update 로 두면 운영 DB 스키마가 기록 없이 바뀌고, 컬럼 삭제·이름 변경은 반영도 안 된다
+      # 테이블은 Flyway 만 만든다. Hibernate 는 엔티티와 테이블이 맞는지 검사만 한다
       ddl-auto: validate
     properties:
       hibernate:
-        # 시각을 DB 에 저장·조회할 때 UTC 로 변환한다. JVM 시간대가 달라도 저장값이 흔들리지 않는다
         jdbc:
           time_zone: UTC
-        # 위 hikari auto-commit:false 와 짝. Hibernate 가 auto-commit 확인을 건너뛰고 커넥션을 늦게 잡는다
         connection:
           provider_disables_autocommit: true
 
   flyway:
-    # 마이그레이션 파일 위치 (V1__xxx.sql 형식). 첫 테이블(accounts)은 레슨 2에서 만들었다
     locations: classpath:db/migration
 
   mvc:
     problemdetails:
-      # 에러 응답을 RFC 9457 ProblemDetail 형식(JSON)으로 통일한다
       enabled: true

@@ -6,7 +6,6 @@
  *   <li>잔액을 직접 바꾸지 않는다. 돈의 변경은 항상 계정계에 요청한다
  * </ul>
  */
-// allowedDependencies: 채널계가 의존해도 되는 모듈 목록. 목록에 없는 모듈을 쓰면 ModularityTest 가 실패한다
 @ApplicationModule(
         displayName = "채널계 (channel)",
         allowedDependencies = {"account", "external"})

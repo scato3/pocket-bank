@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.account.AccountResult;
+import com.pocketbank.account.AccountStatus;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Instant;
@@ -57,7 +59,7 @@ class AccountServiceTest {
         //   (확인: 서비스를 readOnly = true 로 바꾸면 "cannot execute nextval() in a read-only transaction" 으로 실패한다)
         // 한계: @Transactional 을 아예 지우면 이 테스트도 통과한다(직접 실행해 확인). save() 가 자기 트랜잭션으로 커밋하기 때문이다
         //   여러 저장을 한 트랜잭션으로 묶어야 하는 단계(입금 + 원장)에서 "중간 실패 시 전부 롤백" 테스트로 따로 잡는다
-        String accountNumber = accountService.open("박영희").getAccountNumber();
+        String accountNumber = accountService.open("박영희").accountNumber();
         try {
             // 서비스와 다른 트랜잭션(다른 DB 세션)에서 조회한다. 커밋이 안 됐으면 여기서 찾지 못한다
             assertThat(accountRepository.findByAccountNumber(accountNumber)).isPresent();
@@ -69,34 +71,38 @@ class AccountServiceTest {
 
     @Test
     void 계좌를_개설하면_발급한_계좌번호로_저장된다() {
-        AccountEntity opened = accountService.open("홍길동");
+        AccountResult opened = accountService.open(" 홍길동 "); // 엔티티가 아니라 결과 객체를 받는다 (앞뒤 공백은 개설 때 제거된다)
 
         entityManager.flush(); // INSERT 를 DB 로 보낸다
         entityManager.clear(); // 1차 캐시를 비운다. 안 비우면 아래 조회가 DB 가 아니라 메모리 객체를 돌려준다
 
         // 발급 형식(100- + 10자리)을 따르는지
-        assertThat(opened.getAccountNumber()).matches("100-\\d{10}");
+        assertThat(opened.accountNumber()).matches("100-\\d{10}");
+        // 결과 객체의 나머지 필드도 엔티티에서 제대로 옮겨졌는지 (toResult 에서 필드를 잘못 옮기면 여기서 실패)
+        assertThat(opened.ownerName()).isEqualTo("홍길동"); // 공백 제거까지 결과에 전달된다
+        assertThat(opened.balance()).isEqualByComparingTo("0");
+        assertThat(opened.status()).isEqualTo(AccountStatus.ACTIVE);
         // DB 에서 그 번호로 다시 찾을 수 있는지 (저장이 실제로 됐는지)
         AccountEntity found =
-                accountRepository.findByAccountNumber(opened.getAccountNumber()).orElseThrow();
+                accountRepository.findByAccountNumber(opened.accountNumber()).orElseThrow();
         assertThat(found.getOwnerName()).isEqualTo("홍길동");
         assertThat(found.getBalance()).isEqualByComparingTo("0"); // 개설 시 잔액 0
     }
 
     @Test
     void 개설_시각은_주입받은_Clock의_시각이다() {
-        AccountEntity opened = accountService.open("홍길동");
+        AccountResult opened = accountService.open("홍길동");
 
         // 서비스가 Instant.now() 를 직접 부르면 실제 현재 시각이 들어가서 이 단언이 실패한다
         // Clock 을 주입받아 쓰면 테스트가 정한 시각이 들어가므로, 시각에 따라 달라지는 로직도 검증할 수 있다
-        assertThat(opened.getOpenedAt()).isEqualTo(FIXED_NOW);
+        assertThat(opened.openedAt()).isEqualTo(FIXED_NOW);
     }
 
     @Test
     void 두_번_개설하면_서로_다른_계좌번호가_발급된다() {
         // 같은 사람이 두 번 개설해도 계좌번호는 달라야 한다. 같으면 DB UNIQUE 제약에서 두 번째 저장이 실패한다
-        String first = accountService.open("김철수").getAccountNumber();
-        String second = accountService.open("김철수").getAccountNumber();
+        String first = accountService.open("김철수").accountNumber();
+        String second = accountService.open("김철수").accountNumber();
 
         assertThat(first).isNotEqualTo(second);
     }
