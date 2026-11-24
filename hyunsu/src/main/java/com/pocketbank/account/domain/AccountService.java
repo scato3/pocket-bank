@@ -6,7 +6,7 @@ import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-// 다음 단계에서 계정계 루트의 공개 API(AccountApi)가 부르려고 public 으로 둔다
+// 계정계 루트의 정문(AccountApi)이 부르려고 public 으로 둔다
 @Service
 public class AccountService {
 
