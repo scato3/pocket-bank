@@ -38,3 +38,6 @@ out/
 
 ### 로컬 비밀값 (커밋 금지. 형식은 .env.example 참고) ###
 .env
+
+### java-code-review 스킬이 만드는 리뷰 결과 (로컬 확인용, 커밋하지 않음) ###
+/review.md

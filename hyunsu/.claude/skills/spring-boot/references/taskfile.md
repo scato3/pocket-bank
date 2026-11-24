@@ -37,7 +37,7 @@ version: '3'
 
 vars:
   GOOS: "{{default OS .GOOS}}"
-  MVNW: '{{if eq .GOOS "windows"}}mvnw.cmd{{else}}./mvnw{{end}}'
+  GRADLEW: '{{if eq .GOOS "windows"}}gradlew.bat{{else}}./gradlew{{end}}'
   SLEEP_CMD: '{{if eq .GOOS "windows"}}timeout{{else}}sleep{{end}}'
   BACKEND_DIR: "."
   COMPOSE_DIR: "."
@@ -52,13 +52,13 @@ tasks:
     dir: "{{.BACKEND_DIR}}"
     desc: Run all the tests and build the application
     cmds:
-      - "{{.MVNW}} clean spotless:apply verify"
+      - "{{.GRADLEW}} clean spotlessApply check"
 
   build_docker_image:
     dir: "{{.BACKEND_DIR}}"
     desc: Build Docker Image using Buildpacks
     cmds:
-      - "{{.MVNW}} clean compile spring-boot:build-image -DskipTests"
+      - "{{.GRADLEW}} clean bootBuildImage"
 
   start:
     desc: Start the application

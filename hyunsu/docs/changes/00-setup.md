@@ -1,6 +1,11 @@
 # 00. 프로젝트 뼈대
 
-- 커밋: `8619349` (브랜치 `hyunsu/setup`)
+> 이 문서는 작성 당시(Maven) 기준 기록이다. 이후 바뀐 것:
+> - 빌드 도구는 `00-1-gradle.md`에서 Gradle(Kotlin DSL)로 바꿨다. 지금 명령은 `./mvnw verify` → `./gradlew check`, `./mvnw spring-boot:run` → `./gradlew bootRun`
+> - ROADMAP은 이후 확장됐다(`02-roadmap-expansion.md`). 아래 "레슨 22개"는 당시 숫자다
+> - 브랜치 `hyunsu/setup`은 이후 `hyunsu`로 이름을 바꿨다
+
+- 커밋: `8619349` (작성 당시 브랜치 `hyunsu/setup`, 지금은 `hyunsu`)
 - 검증: `./mvnw verify` 종료 코드 0. 테스트 1개 통과, 커버리지 기준 충족, 포맷 검사 통과
 - 로컬 실행 확인: `./mvnw spring-boot:run`을 실행하면 compose로 PostgreSQL 18.7이 뜨고, `GET /api/health`가 `{"status":"UP","checkedAt":"2026-11-17T01:21:59Z"}`를 응답
 

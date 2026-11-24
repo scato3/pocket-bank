@@ -2,6 +2,7 @@
 
 - 검증: `./gradlew check` 종료 코드 0. 테스트 1개 통과, 라인 커버리지 100%(18줄 중 18줄), spotless 통과
 - 로컬 실행 확인: `./gradlew bootRun`을 실행하면 compose로 PostgreSQL 18.7이 뜨고(임의 포트), `GET /api/health`가 `{"status":"UP",...Z}`를 응답
+- 테스트 실패 → 통과 과정: 해당 없음. 기능이 아니라 빌드 도구를 바꾼 작업이라, 같은 테스트가 Maven 때와 똑같이 통과하는지(회귀 없음)로 확인했다
 
 ---
 
@@ -9,7 +10,7 @@
 
 | 변경 | 이유 (한 줄) |
 |---|---|
-| `pom.xml`, `mvnw`, `.mvn/` 삭제 → `build.gradle.kts`, `settings.gradle.kts`, `gradlew`, `gradle/` 추가 | 요즘 Spring 신규 프로젝트의 기본값(Initializr 기본이 Gradle)이고, 회사 Kotlin 프로젝트와 같은 도구 |
+| `pom.xml`, `mvnw`, `.mvn/` 삭제 → `build.gradle.kts`, `settings.gradle.kts`, `gradlew`, `gradle/` 추가 | 요즘 Spring 신규 프로젝트의 기본값(Initializr 기본이 Gradle)이고, Kotlin 프로젝트에서 흔히 쓰는 도구 |
 | Maven 플러그인 설정을 Gradle로 옮김 | spotless·jacoco·UTC 설정을 그대로 유지 |
 | 커밋 기준 `./mvnw verify` → `./gradlew check` | Gradle에서 테스트·포맷·커버리지 검사를 한 번에 돌리는 작업 |
 | spring-boot 스킬의 Maven 문서 → Gradle 문서 | 스킬이 Maven 기준으로 안내하지 않게 |

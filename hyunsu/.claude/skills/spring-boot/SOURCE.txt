@@ -6,3 +6,4 @@ Local modifications (pocket-bank):
 - Maven -> Gradle Kotlin DSL: references/spring-boot-maven-config.md replaced by references/spring-boot-gradle-config.md
 - SKILL.md, spring-boot-docker-compose.md, spring-boot-rest-api-testing.md: Maven snippets changed to Gradle
 - SKILL.md: Gradle translation note for remaining Maven XML snippets
+- references/taskfile.md: Maven wrapper commands changed to Gradle (./gradlew clean spotlessApply check, bootBuildImage)
