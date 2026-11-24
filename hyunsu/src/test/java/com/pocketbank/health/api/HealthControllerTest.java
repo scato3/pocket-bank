@@ -1,9 +1,11 @@
 package com.pocketbank.health.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 import com.pocketbank.TestcontainersConfiguration;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -18,7 +20,7 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 @AutoConfigureRestTestClient // 띄운 서버 주소로 연결된 RestTestClient 를 주입해 준다
 class HealthControllerTest {
 
-    @Autowired
+    @Autowired // 테스트 클래스는 필드 주입을 쓰는 관례. @AutoConfigureRestTestClient 가 띄운 서버 주소로 연결된 클라이언트를 넣어 준다
     RestTestClient restTestClient;
 
     @Test
@@ -33,7 +35,11 @@ class HealthControllerTest {
                 .jsonPath("$.status")
                 .isEqualTo("UP")
                 // 시각 문자열이 Z(UTC)로 끝나는지 확인: 오프셋 없는 시각이 나가면 실패
+                // Instant.parse 로 읽히는지도 확인: "abcZ" 처럼 Z 로만 끝나는 엉뚱한 값이면 여기서 예외로 실패한다
                 .jsonPath("$.checkedAt")
-                .value(String.class, checkedAt -> assertThat(checkedAt).endsWith("Z"));
+                .value(String.class, checkedAt -> {
+                    assertThat(checkedAt).endsWith("Z");
+                    assertThatCode(() -> Instant.parse(checkedAt)).doesNotThrowAnyException();
+                });
     }
 }

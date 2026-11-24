@@ -8,7 +8,8 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
 // 엔티티의 개설 규칙만 검사하는 단위 테스트. DB·스프링 없이 돌아서 빠르다
-// (엔티티와 테이블이 맞는지는 앱 전체를 띄우는 HealthControllerTest 가 스키마 검증으로 확인한다)
+// (엔티티와 테이블이 맞는지는 JPA 를 띄우는 테스트들 — AccountRepositoryTest·AccountServiceTest·HealthControllerTest — 가
+//  시작할 때 ddl-auto: validate 스키마 검증으로 확인한다)
 class AccountEntityTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z"); // 테스트용 고정 시각
@@ -41,6 +42,30 @@ class AccountEntityTest {
 
         // 공백을 안 지우면 "홍길동"과 " 홍길동"이 다른 이름으로 저장되어 검색·비교가 어긋난다
         assertThat(account.getOwnerName()).isEqualTo("홍길동");
+    }
+
+    @Test
+    void 전각_공백도_앞뒤에서_제거된다() {
+        // 한글 입력기에서 쉽게 들어가는 전각 공백(U+3000, "　")도 공백이다
+        // strip() 은 유니코드 공백을 모두 지우지만, 예전 방식인 trim() 은 U+0020 이하(ASCII 공백·탭·줄바꿈 같은 제어문자)만 지운다
+        // trim() 으로 바꾸면 "　홍길동　" 이 그대로 저장되어, "홍길동"으로 찾을 때 안 나온다
+        AccountEntity account = AccountEntity.open("100-0000000001", "\u3000홍길동\u3000", NOW);
+
+        assertThat(account.getOwnerName()).isEqualTo("홍길동");
+    }
+
+    @Test
+    void 이름_길이는_DB와_같은_기준인_글자_수로_잰다() {
+        // "𠀀"(U+20000)처럼 BMP 밖 문자(확장 한자, 대부분의 이모지)는 자바 String.length() 로는 2,
+        // PostgreSQL VARCHAR(UTF8 DB 기준) 로는 1글자다
+        String extendedHan = "\uD840\uDC00"; // "𠀀" 한 글자 (자바 내부에서는 char 2개)
+        // 50글자는 DB(VARCHAR(50))에 들어가므로 허용해야 한다. length() 로 재면 100으로 세어 잘못 거부한다
+        assertThat(AccountEntity.open("100-0000000001", extendedHan.repeat(50), NOW)
+                        .getOwnerName())
+                .hasSize(100); // 자바 char 수는 100 — 그래도 글자 수 50이라 통과한 것
+        // 51글자는 DB 에 안 들어가므로 거부해야 한다
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", extendedHan.repeat(51), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

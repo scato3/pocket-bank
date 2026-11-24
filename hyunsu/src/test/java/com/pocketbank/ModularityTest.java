@@ -37,7 +37,8 @@ class ModularityTest {
                 .should()
                 .dependOnClassesThat()
                 .resideInAnyPackage("com.pocketbank.channel..", "com.pocketbank.external..")
-                .allowEmptyShould(true) // 아직 계정계 클래스가 없어도 실패하지 않게
+                // allowEmptyShould 를 두지 않는다: 계정계 클래스가 이제 있으므로, 검사 대상이 0개가 되면(패키지 이름 오타 등) 실패해야 한다
+                // 두면: 규칙이 아무것도 검사하지 않는데도 통과해서, 경계 검사가 꺼진 걸 모르게 된다
                 .check(classes);
 
         // 대외계는 외부 통신만 한다. 대외계가 계정계를 직접 바꾸면, 외부 장애가 곧 잔액 장애가 된다
@@ -47,13 +48,14 @@ class ModularityTest {
                 .should()
                 .dependOnClassesThat()
                 .resideInAnyPackage("com.pocketbank.account..", "com.pocketbank.channel..")
-                .allowEmptyShould(true)
+                .allowEmptyShould(true) // 대외계 클래스는 아직 없다(13번 레슨부터). 첫 클래스가 생기면 이 줄을 지운다
                 .check(classes);
     }
 
     @Test
     void 모듈_구조를_문서로_남긴다() {
-        // build/spring-modulith-docs 에 모듈 관계도(PlantUML)를 만든다. 구조가 바뀌면 문서도 같이 바뀐다
+        // 검증 테스트가 아니다: 단언 없이 build/spring-modulith-docs 에 모듈 관계도(PlantUML)를 만들기만 한다
+        // 테스트로 둔 이유: ./gradlew check 때마다 문서가 현재 구조로 다시 만들어진다
         new Documenter(modules).writeDocumentation();
     }
 }

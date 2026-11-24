@@ -68,7 +68,9 @@ tasks.bootRun {
     jvmArgs("-Duser.timezone=UTC")
 }
 
-// main() 진입점: @SpringBootTest 는 main() 을 거치지 않고 앱을 띄워서 측정할 수 없다. 로직이 없으므로 제외
+// main() 진입점: @SpringBootTest 는 main() 을 거치지 않고 앱을 띄워서 측정할 수 없다
+// main() 에는 TimeZone.setDefault(UTC) 가 있지만, 테스트 JVM 은 jvmArgs("-Duser.timezone=UTC") 로 같은 효과를 얻는다
+// (그래서 main() 의 시간대 설정을 지워도 테스트는 실패하지 않는다. 운영 실행에서만 의미가 있다)
 val jacocoExcludes = listOf("com/pocketbank/PocketBankApplication.class")
 
 tasks.jacocoTestReport {
