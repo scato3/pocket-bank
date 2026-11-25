@@ -13,13 +13,14 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
-// setter 는 두지 않는다. 계좌는 open() 으로만 만들고, 잔액은 이름 있는 도메인 메서드로만 바꾼다(입금은 레슨 3부터)
+// setter 는 두지 않는다. 계좌는 open() 으로만 만들고, 잔액은 이름 있는 도메인 메서드(deposit 등)로만 바꾼다
 @Entity
 @Table(name = "accounts")
 class AccountEntity {
 
     static final int ACCOUNT_NUMBER_MAX_LENGTH = 20; // V1 의 VARCHAR(20) 과 같아야 한다
     static final int OWNER_NAME_MAX_LENGTH = 50; // V1 의 VARCHAR(50) 과 같아야 한다
+    static final BigDecimal MAX_BALANCE = new BigDecimal("9999999999999999999"); // V1 의 NUMERIC(19, 0) 최댓값
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -108,6 +109,34 @@ class AccountEntity {
 
     private static boolean isSpace(char c) {
         return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    }
+
+    // 동시 입금으로 최댓값을 넘는 경우는 락(레슨 5) 전이라 DB 의 numeric field overflow 가 마지막 방어선이다
+    void deposit(BigDecimal amount) {
+        BigDecimal won = requireWholeWon(amount);
+        BigDecimal newBalance = balance.add(won);
+        if (newBalance.compareTo(MAX_BALANCE) > 0) {
+            throw new IllegalArgumentException("balance must be at most " + MAX_BALANCE);
+        }
+        this.balance = newBalance;
+    }
+
+    // NUMERIC(19,0) 은 소수를 거부하지 않고 반올림해 저장한다(100.5 → 101). 그래서 저장 전에 여기서 거부한다
+    // 100.0, 1E+3 처럼 소수부가 0인 표현은 정수로 보고 scale 0 으로 맞춘다
+    private static BigDecimal requireWholeWon(BigDecimal amount) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+        // setScale 보다 먼저 본다. 지수가 큰 값은 setScale 이 10 의 거듭제곱을 실제로 계산한다
+        // (확인: 1E+2147483647 은 ArithmeticException, 1E+100000000 은 약 33초). compareTo 는 바로 끝난다
+        if (amount.compareTo(MAX_BALANCE) > 0) {
+            throw new IllegalArgumentException("amount must be at most " + MAX_BALANCE);
+        }
+        BigDecimal stripped = amount.stripTrailingZeros();
+        if (stripped.scale() > 0) {
+            throw new IllegalArgumentException("amount must be a whole number of won");
+        }
+        return stripped.setScale(0);
     }
 
     String getAccountNumber() {

@@ -2,8 +2,11 @@ package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.pocketbank.account.AccountStatus;
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
@@ -134,5 +137,68 @@ class AccountEntityTest {
     void 개설_시각이_없으면_개설할_수_없다() {
         assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍길동", null))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 입금하면_잔액이_늘어난다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        account.deposit(new BigDecimal("1000"));
+        account.deposit(new BigDecimal("500"));
+
+        assertThat(account.getBalance()).isEqualByComparingTo("1500");
+    }
+
+    @Test
+    void 소수부가_0인_금액은_정수로_받는다() {
+        // JSON 의 100.0, 1E+3 도 원 단위 정수다. 저장 전 값과 다시 읽은 값의 scale 이 달라지지 않게 정수로 맞춘다
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        account.deposit(new BigDecimal("100.0"));
+        account.deposit(new BigDecimal("1E+3"));
+
+        assertThat(account.getBalance()).isEqualTo(new BigDecimal("1100")); // scale 까지 같은지 equals 로 본다
+    }
+
+    @Test
+    void 소수_금액은_거부하고_잔액은_그대로다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        assertThatThrownBy(() -> account.deposit(new BigDecimal("100.5"))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void 영원_이하나_없는_금액은_거부한다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        for (String amount : new String[] {"0", "-1000"}) {
+            assertThatThrownBy(() -> account.deposit(new BigDecimal(amount)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> account.deposit(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void 입금_후_잔액이_NUMERIC_19_0_최댓값을_넘으면_거부한다() {
+        // 넘는 값을 그대로 두면 저장할 때 DB 가 numeric field overflow 로 거부해 500 이 된다
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("9999999999999999999"));
+
+        assertThatThrownBy(() -> account.deposit(BigDecimal.ONE)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(account.getBalance()).isEqualByComparingTo("9999999999999999999");
+    }
+
+    @Test
+    void 지수가_큰_금액은_계산하지_않고_바로_거부한다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        for (String amount : new String[] {"1E+1000000000", "1E+2147483647"}) {
+            assertTimeoutPreemptively(
+                    Duration.ofSeconds(1), () -> assertThatThrownBy(() -> account.deposit(new BigDecimal(amount)))
+                            .isInstanceOf(IllegalArgumentException.class));
+        }
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 }

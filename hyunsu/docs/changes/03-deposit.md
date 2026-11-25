@@ -1,7 +1,7 @@
 # 03. 입금 + 원장 (진행 중)
 
-- 커밋: `b1da65a`(①), `f303391`(②-a), ②-b는 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 57개 통과
+- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), ③-a는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 64개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
 
@@ -23,6 +23,7 @@
 | ① | `V3__create_journal.sql`: 전표 헤더 `journal_entries` + 분개 줄 `journal_lines` | 입금을 "차변 현금 / 대변 고객예금" 두 줄로 남길 자리. 잘못된 줄은 DB가 막는다 |
 | ②-a | `JournalEntryEntity`, `JournalLineEntity` | 입금 전표를 두 줄과 함께 한 번에 만든다. 만든 뒤 바꾸는 메서드는 없다 |
 | ②-b | `JournalEntryRepository`, 줄 `@OrderBy("id")` | 저장·조회만 열어 원장을 지울 길을 막는다. 다시 읽은 줄 순서를 고정한다 |
+| ③-a | `AccountEntity.deposit` 금액 규칙 | 소수는 DB가 반올림해 버리고, 최댓값 초과는 DB 오류(500)가 된다. 저장 전에 엔티티가 거부한다 |
 
 입금 1,000원이 원장에 남는 모양(③에서 만든다):
 
@@ -118,6 +119,31 @@ private List<JournalLineEntity> lines = new ArrayList<>();
 - **함정:** id가 이미 있는 엔티티를 `save`에 넘기면 `persist`가 아니라 `merge`로 간다. 지금은 모든 컬럼이 `updatable = false`라 UPDATE가 나가지 않지만, 원장은 새 전표만 `save`한다
 - **안 하면:** 원장 줄을 지우는 코드가 아무 경고 없이 들어올 수 있고, 줄 순서를 믿는 코드가 가끔 틀린 결과를 낸다
 
+### 2-4. `AccountEntity.deposit` — 입금 금액 규칙 (③-a)
+
+```java
+void deposit(BigDecimal amount) {
+    BigDecimal won = requireWholeWon(amount);
+    BigDecimal newBalance = balance.add(won);
+    if (newBalance.compareTo(MAX_BALANCE) > 0) throw new IllegalArgumentException(...);
+    this.balance = newBalance;
+}
+
+private static BigDecimal requireWholeWon(BigDecimal amount) {
+    if (amount == null || amount.signum() <= 0) throw ...;          // 0 이하
+    if (amount.compareTo(MAX_BALANCE) > 0) throw ...;              // 큰 지수를 계산하기 전에
+    BigDecimal stripped = amount.stripTrailingZeros();
+    if (stripped.scale() > 0) throw ...;                            // 100.5
+    return stripped.setScale(0);                                    // 100.0, 1E+3 → 정수
+}
+```
+
+- **왜 소수를 거부하나:** `NUMERIC(19,0)`은 100.5를 오류 없이 101로 저장한다(테스트로 확인). 고객이 보낸 금액과 장부 금액이 달라진다
+- **왜 `stripTrailingZeros().scale()`로 보나:** `BigDecimal`의 scale은 표현 방식에 따라 다르다. `100.0`은 scale 1이지만 정수이고, `1E+3`은 scale −3이다. 뒤의 0을 지운 뒤에도 scale이 양수면 진짜 소수가 있다
+- **왜 금액 최댓값을 먼저 보나:** `setScale`은 `1E+2147483647`을 실제 정수로 만들려다 `ArithmeticException`이 나거나 오래 걸린다. 짧은 입력 하나로 CPU를 묶을 수 있다. `compareTo`는 바로 끝난다
+- **왜 검사가 모두 끝난 뒤 잔액을 바꾸나:** 중간에 예외가 나도 잔액이 그대로다
+- **한계:** 동시 입금 두 건이 각자 최댓값 이하로 계산하면 합친 결과가 넘을 수 있다. 락(5번) 전까지는 DB 오류가 마지막 방어선이다
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -130,6 +156,10 @@ private List<JournalLineEntity> lines = new ArrayList<>();
 | ②-a | 컬럼 이름을 `ledger_acount`로 일부러 틀림: `missing column [ledger_acount] in table [journal_lines]` | `ddl-auto: validate`가 새 엔티티도 V3와 맞춰 본다는 확인. 되돌림 |
 | ②-b | 큰 id 줄을 먼저 넣고 다시 읽음: `[CUSTOMER_DEPOSIT, CASH]` | `@OrderBy("id")` 후 통과 |
 | ②-b | 저장소를 `JpaRepository`로 바꾸거나 `removeById`를 더함: 허용 목록 테스트 실패 | `Repository` + `save`·`findById`만 선언. 되돌림 |
+| ③-a | 규칙 없이 `balance.add(amount)`: 100.5·0·최댓값 초과가 들어가고, 100.0 입금 결과가 `1100.0` | 금액 규칙 추가 후 통과 |
+| ③-a | 100.5를 SQL로 저장: 101로 반올림 | 테스트로 고정(앱에서 거부하는 근거) |
+| ③-a | 10^19 저장: `numeric field overflow` | 임시 테스트로 확인 후 삭제 |
+| ③-a | 검증 지적: `1E+2147483647`이 `ArithmeticException` | `setScale` 전에 최댓값 비교 |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
 ---
@@ -166,5 +196,11 @@ private List<JournalLineEntity> lines = new ArrayList<>();
 **Q10. `ORDER BY` 없이 조회하면 넣은 순서대로 나오지 않나요?**
 SQL은 `ORDER BY`가 없으면 순서를 보장하지 않는다. PostgreSQL은 보통 디스크에 놓인 순서로 주지만, 행이 갱신·삭제되거나 실행 계획이 바뀌면 달라진다. 순서가 의미 있으면 JPA에서는 `@OrderBy`, SQL에서는 `ORDER BY`를 쓴다.
 
-**Q11. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
+**Q11. `BigDecimal`이 정수인지는 어떻게 확인하나요?**
+`scale() == 0`만 보면 `100.0`(scale 1)을 소수로, `1E+3`(scale −3)을 이상한 값으로 오판한다. `stripTrailingZeros()`로 뒤의 0을 지운 뒤 `scale() <= 0`이면 정수다. 금액 비교는 `equals`가 아니라 `compareTo`나 `signum()`으로 한다.
+
+**Q12. DB 제약이 있는데 앱에서 또 검사하는 이유는요?**
+DB가 모든 잘못된 값을 거부하지는 않는다. `NUMERIC(19,0)`은 소수를 반올림해 조용히 저장한다. 거부하는 경우(범위 초과)에도 오류가 500으로 나가서 고객에게 이유를 알려 줄 수 없다. 앱은 업무 규칙으로 먼저 거부하고, DB 제약은 앱 버그·수동 SQL을 막는 마지막 방어선으로 둔다.
+
+**Q13. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
 PostgreSQL은 트랜잭션 안에서 오류가 한 번 나면 그 트랜잭션을 실패 상태로 두고, `ROLLBACK` 전까지 모든 SQL을 `current transaction is aborted`로 거부한다. `@JdbcTest`는 테스트 메서드 전체를 한 트랜잭션으로 감싸므로, 거부되는 INSERT는 테스트 하나에 하나만 둔다(필요하면 savepoint를 쓴다).

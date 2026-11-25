@@ -61,6 +61,17 @@ class AccountTableConstraintTest {
         assertThat(balance).isEqualByComparingTo("0"); // equals 는 0 과 0.00 을 다르게 본다
     }
 
+    @Test
+    void 소수_잔액은_DB가_거부하지_않고_반올림해_저장한다() {
+        insertAccount("T-0000000005", "100.5", "ACTIVE");
+
+        BigDecimal balance = jdbcClient
+                .sql("SELECT balance FROM accounts WHERE account_number = 'T-0000000005'")
+                .query(BigDecimal.class)
+                .single();
+        assertThat(balance).isEqualByComparingTo("101");
+    }
+
     private void insertAccount(String accountNumber, String balance, String status) {
         jdbcClient
                 .sql("INSERT INTO accounts (account_number, owner_name, balance, status, opened_at)"
