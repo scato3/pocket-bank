@@ -3,10 +3,15 @@ package com.pocketbank.channel.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
+import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,7 +20,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 // HealthControllerTest 와 같은 설정이라 스프링 컨텍스트를 함께 쓴다
 @SpringBootTest(webEnvironment = RANDOM_PORT)
@@ -32,18 +36,16 @@ class AccountControllerTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    // 실제 HTTP 요청이라 계좌가 커밋된다. 이 테스트가 만든 계좌만 원장과 함께 지운다
+    // (전부 지우면 다른 테스트 클래스의 데이터도 건드리고, 원장이 남은 계좌에서 외래 키 위반이 난다)
+    final List<String> createdAccountNumbers = new ArrayList<>();
+
     @AfterEach
     void 커밋된_계좌_지우기() {
-        // 실제 HTTP 요청이라 계좌가 커밋된다. 공유 컨테이너 규칙에 따라 테스트가 만든 계좌를 지운다
-        // 트랜잭션 안에서 지워야 커밋된다. 이유는 AccountServiceTest.deleteCommitted
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> jdbcClient
-                .sql("DELETE FROM accounts WHERE account_number LIKE '100-%'")
-                .update());
-        assertThat(jdbcClient
-                        .sql("SELECT COUNT(*) FROM accounts WHERE account_number LIKE '100-%'")
-                        .query(Long.class)
-                        .single())
-                .isZero();
+        for (String accountNumber : createdAccountNumbers) {
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
+        }
     }
 
     @Test
@@ -58,7 +60,10 @@ class AccountControllerTest {
                 .isCreated()
                 .expectBody()
                 .jsonPath("$.accountNumber")
-                .value(String.class, no -> assertThat(no).matches("100-\\d{10}"))
+                .value(String.class, no -> {
+                    createdAccountNumbers.add(no);
+                    assertThat(no).matches("100-\\d{10}");
+                })
                 .jsonPath("$.ownerName")
                 .isEqualTo("홍길동")
                 .jsonPath("$.balance")
@@ -133,5 +138,93 @@ class AccountControllerTest {
                     .jsonPath("$.detail")
                     .isEqualTo("Invalid account request."); // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
         }
+    }
+
+    @Test
+    void 입금하면_200과_늘어난_잔액을_돌려준다() {
+        String accountNumber = openAccount();
+
+        restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("amount", 1234))
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.accountNumber")
+                .isEqualTo(accountNumber)
+                .jsonPath("$.balance")
+                .isEqualTo(1234);
+        assertThat(jdbcClient
+                        .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
+                        .param("no", accountNumber)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("1234");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"amount\": null}", "{\"amount\": 0}", "{\"amount\": -1000}"})
+    void 금액이_없거나_0_이하면_400_ProblemDetail을_돌려준다(String body) {
+        String accountNumber = openAccount();
+
+        expectDepositRejected(accountNumber, body, "Invalid request content.");
+    }
+
+    @ParameterizedTest
+    // 요청 검증은 통과하지만 엔티티 금액 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
+    @ValueSource(strings = {"{\"amount\": 100.5}", "{\"amount\": 10000000000000000000}", "{\"amount\": 1E+2147483647}"})
+    void 소수거나_최댓값을_넘는_금액이면_400_ProblemDetail을_돌려준다(String body) {
+        String accountNumber = openAccount();
+
+        expectDepositRejected(accountNumber, body, "Invalid account request.");
+        assertThat(jdbcClient
+                        .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
+                        .param("no", accountNumber)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("0");
+    }
+
+    @Test
+    void 없는_계좌에_입금하면_400_ProblemDetail을_돌려준다() {
+        // 레슨 4 에서 업무 오류(계좌 없음)로 바꾸며 404 로 고친다. 지금은 임시 처리기가 400 으로 돌려준다
+        expectDepositRejected("100-9999999999", "{\"amount\": 1000}", "Invalid account request.");
+    }
+
+    private String openAccount() {
+        String accountNumber = restTestClient
+                .post()
+                .uri("/api/accounts")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("ownerName", "홍길동"))
+                .exchange()
+                .expectStatus()
+                .isCreated()
+                .returnResult(Map.class)
+                .getResponseBody()
+                .get("accountNumber")
+                .toString();
+        createdAccountNumbers.add(accountNumber);
+        return accountNumber;
+    }
+
+    // detail 로 거부 경로를 구분한다. 요청 검증은 "Invalid request content.", 엔티티 규칙은 처리기의 고정 문구다
+    private void expectDepositRejected(String accountNumber, String body, String detail) {
+        restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange()
+                .expectStatus()
+                .isBadRequest()
+                .expectHeader()
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.detail")
+                .isEqualTo(detail);
     }
 }

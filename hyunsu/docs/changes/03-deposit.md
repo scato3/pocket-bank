@@ -1,7 +1,7 @@
-# 03. 입금 + 원장 (진행 중)
+# 03. 입금 + 원장
 
-- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), `aa1ad46`(③-b), `2033ac0`(테스트 정리 수정), ④-a
-- 검증: `./gradlew check` 종료 코드 0, 테스트 71개 통과
+- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), `aa1ad46`(③-b), `2033ac0`(테스트 정리 수정), `416c94a`(④-a), ④-b는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 80개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
 
@@ -26,6 +26,7 @@
 | ③-a | `AccountEntity.deposit` 금액 규칙 | 소수는 DB가 반올림해 버리고, 최댓값 초과는 DB 오류(500)가 된다. 저장 전에 엔티티가 거부한다 |
 | ③-b | `AccountService.deposit` (`@Transactional`) | 원장 저장이 실패하면 잔액 변경도 함께 롤백된다. 원장에는 엔티티가 검사한 금액을 적는다 |
 | ④-a | `AccountApi.deposit` | 채널계는 계정계 `domain`을 볼 수 없다. 정문을 거쳐서만 입금한다 |
+| ④-b | `POST /api/accounts/{accountNumber}/deposits` | 고객 앱이 부르는 입구. 빈 값·0 이하는 요청 검증, 소수·최댓값 초과는 엔티티 규칙이 400으로 거부한다 |
 
 입금 1,000원이 원장에 남는 모양(③에서 만든다):
 
@@ -178,6 +179,23 @@ public AccountResult deposit(String accountNumber, BigDecimal amount) {
 - **왜 정문에 트랜잭션을 걸지 않나:** 트랜잭션 경계는 서비스가 갖는다. 정문에 `readOnly`를 얹으면 서비스가 읽기 전용 트랜잭션에 합류해 입금 INSERT가 `cannot execute INSERT in a read-only transaction`으로 실패한다(뮤테이션으로 확인)
 - **계좌는 계좌번호로 찾는다:** 내부 id는 결과 객체에도, 정문 인자에도 나가지 않는다
 
+### 2-7. `AccountController.deposit` — 채널계 HTTP 입금 API (④-b)
+
+```java
+@PostMapping("/{accountNumber}/deposits")
+AccountResponse deposit(@PathVariable String accountNumber, @Valid @RequestBody DepositRequest request) {
+    return AccountResponse.from(accountApi.deposit(accountNumber, request.amount()));
+}
+
+record DepositRequest(@NotNull @Positive BigDecimal amount) {}
+```
+
+- **실제 요청:** `POST /api/accounts/100-0000000004/deposits` `{"amount": 1234}` → 200 `{"accountNumber": "100-0000000004", "balance": 1234, ...}`
+- **거부 경로가 둘이다:** 빈 값·0·음수는 요청 검증(`@NotNull`, `@Positive`)에서 `Invalid request content.`로, 100.5·10^19·`1E+2147483647`은 엔티티 금액 규칙에서 임시 처리기가 `Invalid account request.`로 돌려준다. 테스트는 detail 문구로 어느 경로인지까지 확인한다
+- **왜 소수·최댓값을 요청 검증에 다시 쓰지 않나:** 규칙은 엔티티 한 곳에 둔다. 두 곳에 쓰면 한쪽만 고쳐져 어긋난다. 엔티티 거부가 500이 아니라 400으로 나가는 것은 테스트가 지킨다
+- **아직 없는 것:** 멱등키(같은 요청을 다시 보내면 두 번 입금된다. 레슨 9), 없는 계좌 404(레슨 4), 문자열 `"1000"` 거부(레슨 10)
+- **확인한 개인정보 노출:** 400 응답의 `instance`에 `/api/accounts/100-…/deposits` 경로가 그대로 실린다. Spring이 채우는 값이라 레슨 4의 전역 처리기에서 막는다
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -200,6 +218,9 @@ public AccountResult deposit(String accountNumber, BigDecimal amount) {
 | ③-b | 트랜잭션 밖 `JdbcClient` DELETE가 `deleted=2` 후에도 행이 남음(`auto-commit: false`) | 테스트 정리를 `TransactionTemplate` 안에서 실행 |
 | ④-a | 정문 입금 테스트 먼저 작성: `deposit` 없어 컴파일 실패 | 정문에 위임 메서드 추가 후 통과 |
 | ④-a | 정문 `deposit`에 `@Transactional(readOnly = true)`: `cannot execute INSERT in a read-only transaction` | 되돌림. 테스트 주석에 기록 |
+| ④-b | 입금 API 테스트 먼저 작성: 9개가 `404 NOT_FOUND` | 엔드포인트 추가 후 통과 |
+| ④-b | `@Positive` 제거: 0·음수가 엔티티 경로로 빠져 detail 단언 실패 | 되돌림 |
+| ④-b | 응답 `instance` 출력: 계좌번호가 든 요청 경로 | 레슨 4로 넘김(ROADMAP) |
 | 정리 | 기존 `AccountApiTest`·`AccountControllerTest` 정리 뒤 "남은 계좌 0건" 단언: 6개 모두 `expected 0 but was 1` | 정리 DELETE를 `TransactionTemplate` 안에서 실행(`03-review-fixes.md`) |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
@@ -257,3 +278,9 @@ Hibernate가 트랜잭션마다 `setAutoCommit(false)`를 부르지 않아도 �
 
 **Q17. 모듈의 정문(공개 API)은 왜 두나요? 서비스를 바로 부르면 안 되나요?**
 다른 모듈이 서비스·엔티티·저장소를 직접 쓰면 그 내부 구조가 모듈 간 약속이 되어, 테이블이나 엔티티를 바꿀 때 다른 모듈까지 고쳐야 한다. 정문은 계좌번호·금액 같은 값과 결과 객체만 주고받는다. 내부는 자유롭게 바꾸고, 정문의 시그니처만 지키면 된다. Spring Modulith는 이 경계를 테스트로 검사한다.
+
+**Q18. 같은 검증을 채널계와 계정계 양쪽에 둬야 하나요?**
+형식 검증(값이 있는가, 양수인가)은 채널계에서 일찍 거절하면 계정계까지 가지 않아도 된다. 업무 규칙(원 단위 정수, 잔액 최댓값)은 계정계 엔티티 한 곳에만 둔다. 채널은 앱·ATM·대외계처럼 여러 개가 생기는데, 규칙을 채널마다 복사하면 하나만 고쳐져 어긋난다. 대신 엔티티가 거부한 경우도 4xx로 나가는지를 채널 테스트로 지킨다.
+
+**Q19. 입금 API를 재시도하면 어떻게 되나요?**
+지금은 두 번 입금된다. 클라이언트가 응답을 못 받으면 같은 요청을 다시 보내는 건 정상 동작이라, 서버가 "같은 요청"을 알아봐야 한다. 요청마다 멱등키를 받아 DB 유니크 제약으로 한 번만 처리하고, 두 번째에는 첫 결과를 그대로 돌려준다(레슨 9).
