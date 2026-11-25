@@ -1,7 +1,7 @@
 # 03. 입금 + 원장 (진행 중)
 
-- 커밋: `b1da65a`(①), ②-a는 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 54개 통과
+- 커밋: `b1da65a`(①), `f303391`(②-a), ②-b는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 57개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
 
@@ -22,6 +22,7 @@
 |---|---|---|
 | ① | `V3__create_journal.sql`: 전표 헤더 `journal_entries` + 분개 줄 `journal_lines` | 입금을 "차변 현금 / 대변 고객예금" 두 줄로 남길 자리. 잘못된 줄은 DB가 막는다 |
 | ②-a | `JournalEntryEntity`, `JournalLineEntity` | 입금 전표를 두 줄과 함께 한 번에 만든다. 만든 뒤 바꾸는 메서드는 없다 |
+| ②-b | `JournalEntryRepository`, 줄 `@OrderBy("id")` | 저장·조회만 열어 원장을 지울 길을 막는다. 다시 읽은 줄 순서를 고정한다 |
 
 입금 1,000원이 원장에 남는 모양(③에서 만든다):
 
@@ -97,7 +98,25 @@ private List<JournalLineEntity> lines = new ArrayList<>();
 - **`mappedBy`의 뜻:** 외래 키 컬럼(`journal_entry_id`)은 `journal_lines`에 있다. 그래서 연결을 저장하는 쪽은 줄의 `journalEntry` 필드다. 전표의 `lines`는 읽기용 거울이라, 줄에 전표를 넣어 주지 않으면 INSERT가 NOT NULL로 실패한다
 - **왜 계좌는 `Long accountId`인가:** 줄을 읽을 때 계좌 정보가 필요 없고, 원장이 계좌 엔티티 구조에 묶이지 않는다. 계좌가 실제로 있는지는 DB 외래 키가 지킨다
 - **안 하면:** setter나 수정 메서드를 열면 저장된 원장 금액을 코드에서 바꿀 수 있고, 잔액과 원장 합계를 맞춰 볼 근거가 사라진다
-- **주의(②-b에서 처리):** DB에서 다시 읽을 때 줄 순서는 `@OrderBy` 없이는 보장되지 않는다. `getLines()`는 지연 로딩 목록을 읽으므로 트랜잭션 밖(`open-in-view: false`)에서 부르면 `LazyInitializationException`이 난다
+- **주의:** `getLines()`는 지연 로딩 목록을 읽으므로 트랜잭션 밖(`open-in-view: false`)에서 부르면 `LazyInitializationException`이 난다. 결과 객체 변환은 서비스 트랜잭션 안에서 한다(③)
+
+### 2-3. `JournalEntryRepository` — 원장 저장소 (②-b)
+
+```java
+interface JournalEntryRepository extends Repository<JournalEntryEntity, Long> {
+    JournalEntryEntity save(JournalEntryEntity entry);
+    Optional<JournalEntryEntity> findById(Long id);
+}
+
+@OneToMany(mappedBy = "journalEntry", cascade = CascadeType.PERSIST)
+@OrderBy("id")
+private List<JournalLineEntity> lines = new ArrayList<>();
+```
+
+- **왜 `JpaRepository`가 아닌가:** `JpaRepository`는 `delete`·`deleteAll` 등을 함께 연다. 아무 메서드도 없는 `Repository`를 상속하고 필요한 것만 선언하면, Spring Data가 같은 이름의 기본 구현으로 연결해 준다. 원장을 지우는 코드는 컴파일부터 안 된다
+- **왜 `@OrderBy("id")`:** `ORDER BY` 없는 SELECT의 결과 순서는 SQL이 보장하지 않는다. PostgreSQL은 보통 디스크에 놓인 순서로 주는데, 이 순서가 id와 다를 수 있다(재현함)
+- **함정:** id가 이미 있는 엔티티를 `save`에 넘기면 `persist`가 아니라 `merge`로 간다. 지금은 모든 컬럼이 `updatable = false`라 UPDATE가 나가지 않지만, 원장은 새 전표만 `save`한다
+- **안 하면:** 원장 줄을 지우는 코드가 아무 경고 없이 들어올 수 있고, 줄 순서를 믿는 코드가 가끔 틀린 결과를 낸다
 
 ---
 
@@ -109,6 +128,8 @@ private List<JournalLineEntity> lines = new ArrayList<>();
 | ① | 검증에서 지적: 처음 제약(`<> 'CUSTOMER_DEPOSIT' OR account_id IS NOT NULL`)은 현금 줄에 계좌를 넣어도 통과시켰다. 거부 테스트를 추가하고 옛 제약으로 돌려 보니 그 테스트만 실패 | 양방향 제약으로 바꿔 10개 통과 |
 | ②-a | 테스트 먼저 작성: 엔티티가 없어 컴파일 실패 | 엔티티 추가 후 5개 통과 |
 | ②-a | 컬럼 이름을 `ledger_acount`로 일부러 틀림: `missing column [ledger_acount] in table [journal_lines]` | `ddl-auto: validate`가 새 엔티티도 V3와 맞춰 본다는 확인. 되돌림 |
+| ②-b | 큰 id 줄을 먼저 넣고 다시 읽음: `[CUSTOMER_DEPOSIT, CASH]` | `@OrderBy("id")` 후 통과 |
+| ②-b | 저장소를 `JpaRepository`로 바꾸거나 `removeById`를 더함: 허용 목록 테스트 실패 | `Repository` + `save`·`findById`만 선언. 되돌림 |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
 ---
@@ -139,5 +160,11 @@ private List<JournalLineEntity> lines = new ArrayList<>();
 **Q8. `cascade = CascadeType.ALL`을 쓰면 안 되나요?**
 `ALL`에는 `REMOVE`도 들어 있어 부모를 지우면 자식도 지워진다. 원장처럼 지우면 안 되는 데이터에는 필요한 것(`PERSIST`)만 건다.
 
-**Q9. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
+**Q9. Spring Data에서 삭제 메서드 없는 저장소는 어떻게 만드나요?**
+`JpaRepository`·`CrudRepository` 대신 빈 `Repository<T, ID>`를 상속하고 필요한 메서드(`save`, `findById`)만 선언한다. 선언한 시그니처가 기본 구현과 같으면 Spring Data가 그 구현으로 연결한다. 원장처럼 지우면 안 되는 데이터에 쓴다.
+
+**Q10. `ORDER BY` 없이 조회하면 넣은 순서대로 나오지 않나요?**
+SQL은 `ORDER BY`가 없으면 순서를 보장하지 않는다. PostgreSQL은 보통 디스크에 놓인 순서로 주지만, 행이 갱신·삭제되거나 실행 계획이 바뀌면 달라진다. 순서가 의미 있으면 JPA에서는 `@OrderBy`, SQL에서는 `ORDER BY`를 쓴다.
+
+**Q11. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
 PostgreSQL은 트랜잭션 안에서 오류가 한 번 나면 그 트랜잭션을 실패 상태로 두고, `ROLLBACK` 전까지 모든 SQL을 `current transaction is aborted`로 거부한다. `@JdbcTest`는 테스트 메서드 전체를 한 트랜잭션으로 감싸므로, 거부되는 INSERT는 테스트 하나에 하나만 둔다(필요하면 savepoint를 쓴다).

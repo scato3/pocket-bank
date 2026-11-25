@@ -11,6 +11,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -35,7 +36,9 @@ class JournalEntryEntity {
     private Instant postedAt;
 
     // PERSIST 만 건다. ALL 에 들어 있는 REMOVE 는 전표를 지울 때 줄까지 지운다(원장은 지우지 않는다)
+    // 순서를 정하지 않으면 DB 는 디스크에 놓인 순서로 돌려준다(id 와 다를 수 있다. JournalEntryRepositoryTest 가 확인)
     @OneToMany(mappedBy = "journalEntry", cascade = CascadeType.PERSIST)
+    @OrderBy("id")
     private List<JournalLineEntity> lines = new ArrayList<>();
 
     protected JournalEntryEntity() {}

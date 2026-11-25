@@ -1,0 +1,107 @@
+package com.pocketbank.account.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
+
+import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
+import com.pocketbank.account.domain.JournalLineEntity.Side;
+import jakarta.persistence.EntityManager;
+import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Arrays;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.context.annotation.Import;
+
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import(TestcontainersConfiguration.class)
+class JournalEntryRepositoryTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-25T01:02:03.123456789Z");
+
+    @Autowired
+    JournalEntryRepository journalEntryRepository;
+
+    @Autowired
+    EntityManager entityManager;
+
+    long accountId;
+
+    @BeforeEach
+    void 계좌_준비() {
+        // AccountEntity 는 id 를 내보내지 않아 SQL 로 만든다
+        accountId = ((Number) entityManager
+                        .createNativeQuery("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                                + " VALUES ('T-0000000201', '홍길동', 'ACTIVE', now()) RETURNING id")
+                        .getSingleResult())
+                .longValue();
+    }
+
+    @Test
+    void 입금_전표를_저장하면_두_줄도_함께_저장된다() {
+        JournalEntryEntity saved =
+                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
+        entityManager.flush();
+        entityManager.clear();
+
+        JournalEntryEntity found =
+                journalEntryRepository.findById(saved.getId()).orElseThrow();
+
+        assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.DEPOSIT);
+        assertThat(found.getPostedAt()).isEqualTo(Instant.parse("2026-11-25T01:02:03.123456Z"));
+        assertThat(found.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CASH, Side.DEBIT, null, "1000"),
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, accountId, "1000"));
+    }
+
+    @Test
+    void 다시_읽은_줄은_id_순서다() {
+        // 디스크에 놓이는 순서가 id 와 반대가 되도록 큰 id 를 먼저 넣는다
+        long entryId = ((Number) entityManager
+                        .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at)"
+                                + " VALUES ('DEPOSIT', now()) RETURNING id")
+                        .getSingleResult())
+                .longValue();
+        insertLine(9_000_000_002L, entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT");
+        insertLine(9_000_000_001L, entryId, "CASH", null, "DEBIT");
+        entityManager.clear();
+
+        JournalEntryEntity found = journalEntryRepository.findById(entryId).orElseThrow();
+
+        assertThat(found.getLines())
+                .extracting(JournalLineEntity::getLedgerAccount)
+                .containsExactly(LedgerAccount.CASH, LedgerAccount.CUSTOMER_DEPOSIT);
+    }
+
+    @Test
+    void 원장_저장소는_저장과_조회만_연다() {
+        // 금지 이름을 고르는 대신 허용 목록으로 본다. remove… 나 @Modifying 쿼리처럼 다른 이름으로 생긴 길도 잡는다
+        assertThat(Arrays.stream(JournalEntryRepository.class.getMethods()).map(Method::getName))
+                .containsExactlyInAnyOrder("save", "findById");
+    }
+
+    private void insertLine(long id, long entryId, String ledgerAccount, Long lineAccountId, String side) {
+        entityManager
+                .createNativeQuery(
+                        "INSERT INTO journal_lines (id, journal_entry_id, ledger_account, account_id, side, amount)"
+                                + " VALUES (:id, :entryId, :ledgerAccount, :accountId, :side, 1000)")
+                .setParameter("id", id)
+                .setParameter("entryId", entryId)
+                .setParameter("ledgerAccount", ledgerAccount)
+                .setParameter("accountId", lineAccountId)
+                .setParameter("side", side)
+                .executeUpdate();
+    }
+}
