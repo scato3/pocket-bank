@@ -14,14 +14,23 @@ import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @JdbcTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import(TestcontainersConfiguration.class)
 class JournalTableConstraintTest {
 
+    private static final String BALANCE_TRIGGERS = "ck_journal_entry_balanced_lines, ck_journal_entry_balanced_entries";
+
     @Autowired
     JdbcClient jdbcClient;
+
+    @Autowired
+    PlatformTransactionManager transactionManager;
 
     long accountId;
     long entryId;
@@ -113,6 +122,113 @@ class JournalTableConstraintTest {
         assertThatThrownBy(() -> insertLine(entryId, "CUSTOMER_DEPOSIT", -1L, "CREDIT", "1000"))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("fk_journal_lines_account");
+    }
+
+    // 차대 일치는 커밋 직전에 검사한다(지연 제약). 테스트 트랜잭션은 커밋하지 않고 롤백되므로 검사 시점을 지금으로 당겨 본다
+    @Test
+    void 차변과_대변_합계가_같은_전표는_차대_검사를_통과한다() {
+        insertLine(entryId, "CASH", null, "DEBIT", "1000");
+        insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "1000");
+
+        checkDeferredConstraintsNow();
+    }
+
+    @Test
+    void 차변과_대변_합계가_다른_전표는_DB가_거부한다() {
+        insertLine(entryId, "CASH", null, "DEBIT", "1000");
+        insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "900");
+
+        assertThatThrownBy(this::checkDeferredConstraintsNow)
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_journal_entry_balanced");
+    }
+
+    @Test
+    void 한쪽_줄만_있는_전표는_DB가_거부한다() {
+        insertLine(entryId, "CASH", null, "DEBIT", "1000");
+
+        assertThatThrownBy(this::checkDeferredConstraintsNow)
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_journal_entry_balanced");
+    }
+
+    @Test
+    void 줄이_없는_전표_헤더는_DB가_거부한다() {
+        // 줄이 없으면 차변·대변이 둘 다 0 이라 합계만 비교하면 통과한다
+        assertThatThrownBy(this::checkDeferredConstraintsNow)
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_journal_entry_balanced");
+    }
+
+    @Test
+    void 이미_맞춘_전표의_금액을_바꿔_차대가_어긋나면_DB가_거부한다() {
+        insertLine(entryId, "CASH", null, "DEBIT", "1000");
+        insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "1000");
+        checkDeferredConstraintsNow();
+
+        jdbcClient
+                .sql("UPDATE journal_lines SET amount = 900 WHERE journal_entry_id = :id AND side = 'CREDIT'")
+                .param("id", entryId)
+                .update();
+
+        assertThatThrownBy(this::checkDeferredConstraintsNow)
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_journal_entry_balanced");
+    }
+
+    @Test
+    void 전표와_줄을_함께_지우면_차대_검사를_통과한다() {
+        // 테스트 정리(CommittedAccounts)는 줄 → 전표 순서로 지운다. 줄만 지운 순간에는 빈 전표지만, 커밋 시점에 전표도 없으면 통과해야 한다
+        insertLine(entryId, "CASH", null, "DEBIT", "1000");
+        insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "1000");
+        checkDeferredConstraintsNow();
+
+        jdbcClient
+                .sql("DELETE FROM journal_lines WHERE journal_entry_id = :id")
+                .param("id", entryId)
+                .update();
+        jdbcClient
+                .sql("DELETE FROM journal_entries WHERE id = :id")
+                .param("id", entryId)
+                .update();
+
+        checkDeferredConstraintsNow();
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 차대가_어긋난_전표는_커밋할_때_거부되고_아무것도_남지_않는다() {
+        // 위 테스트들은 검사 시점을 당겼다. 운영처럼 커밋 시점에 실제로 검사되는지 본다
+        // 실패하면 전부 롤백되므로 지울 데이터가 없다
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        String marker = "2001-01-01T00:00:00Z";
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+                    long unbalancedEntryId = jdbcClient
+                            .sql("INSERT INTO journal_entries (entry_type, posted_at)"
+                                    + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ)) RETURNING id")
+                            .param("at", marker)
+                            .query(Long.class)
+                            .single();
+                    insertLine(unbalancedEntryId, "CASH", null, "DEBIT", "1000");
+                    insertLine(unbalancedEntryId, "CASH", null, "CREDIT", "900");
+                }))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_journal_entry_balanced");
+
+        assertThat(jdbcClient
+                        .sql("SELECT COUNT(*) FROM journal_entries WHERE posted_at = CAST(:at AS TIMESTAMPTZ)")
+                        .param("at", marker)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+    }
+
+    // IMMEDIATE 는 트랜잭션이 끝날 때까지 남아 이후 문장을 하나씩 검사한다. 검사 뒤 DEFERRED 로 돌려 운영과 같게 둔다
+    // ALL 대신 이름을 쓴다. ALL DEFERRED 는 원래 즉시 검사하는 다른 지연 가능 제약까지 미룬다
+    private void checkDeferredConstraintsNow() {
+        jdbcClient.sql("SET CONSTRAINTS " + BALANCE_TRIGGERS + " IMMEDIATE").update();
+        jdbcClient.sql("SET CONSTRAINTS " + BALANCE_TRIGGERS + " DEFERRED").update();
     }
 
     private void insertLine(long journalEntryId, String ledgerAccount, Long accountId, String side, String amount) {
