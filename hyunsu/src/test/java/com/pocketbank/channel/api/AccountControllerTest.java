@@ -88,7 +88,7 @@ class AccountControllerTest {
 
     @Test
     void 전각_공백만_있는_이름도_400을_돌려준다() {
-        // 엔티티는 isBlank() 로 전각 공백(U+3000)도 빈 값으로 본다. 요청 검증이 이걸 놓치면 엔티티 예외가 500 으로 나간다
+        // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다. 요청 검증이 이걸 놓치면 엔티티 예외가 500 으로 나간다
         // 확인: Hibernate Validator 9.1.5 의 @NotBlank 는 전각 공백만 있는 값도 거부한다(응답 detail "Invalid request content.")
         restTestClient
                 .post()
@@ -100,5 +100,25 @@ class AccountControllerTest {
                 .isBadRequest()
                 .expectHeader()
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON);
+    }
+
+    @Test
+    void 엔티티가_거부하는_숨은_문자_이름도_400_ProblemDetail을_돌려준다() {
+        // 요청 검증(@NotBlank·@Size)은 통과하지만 엔티티 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
+        for (String ownerName : new String[] {"홍\u0000길동", "\u00A0\u00A0", "홍\n길동"}) {
+            restTestClient
+                    .post()
+                    .uri("/api/accounts")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("ownerName", ownerName))
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest()
+                    .expectHeader()
+                    .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                    .expectBody()
+                    .jsonPath("$.detail")
+                    .isEqualTo("Invalid account request."); // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
+        }
     }
 }

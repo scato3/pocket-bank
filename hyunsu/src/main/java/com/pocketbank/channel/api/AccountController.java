@@ -8,7 +8,11 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,6 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/accounts")
 class AccountController {
+
+    private static final Logger log = LoggerFactory.getLogger(AccountController.class);
 
     private final AccountApi accountApi;
 
@@ -29,6 +35,16 @@ class AccountController {
     @ResponseStatus(HttpStatus.CREATED)
     AccountResponse open(@Valid @RequestBody OpenAccountRequest request) {
         return AccountResponse.from(accountApi.open(request.ownerName()));
+    }
+
+    // 계정계 엔티티가 거부한 입력(숨은 문자 등)을 500 대신 400 으로 돌려준다
+    // 임시 처리(레슨 4 에서 업무 오류 전용 예외로 바꾼다). 한계: 코드 버그로 나는 IllegalArgumentException
+    // (예: 시퀀스 상한과 MAX_SEQUENCE 불일치)도 400 으로 보인다. 그래서 응답과 별개로 로그를 남긴다
+    // 예외 메시지에는 입력값이 들어가지 않는다. 응답에는 고정 문구만 쓴다
+    @ExceptionHandler(IllegalArgumentException.class)
+    ProblemDetail handleInvalidInput(IllegalArgumentException e) {
+        log.warn("account open rejected: {}", e.getMessage());
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid account request.");
     }
 
     record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}

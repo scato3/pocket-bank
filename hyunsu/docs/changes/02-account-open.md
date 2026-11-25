@@ -1,9 +1,9 @@
-# 02. 계좌 개설 (진행 중: ①~③ 완료, ④·⑤ 남음)
+# 02. 계좌 개설 (완료)
 
-- 커밋: `e021569`(①), `39a27b1`(②·③-a), `9ed2ec4`(③-b), `9249609`·`c439b01`(검토 반영)
-- 검증: `./gradlew check` 종료 코드 0, 테스트 30개 통과
+- 커밋: `e021569`(①), `39a27b1`(②·③-a), `9ed2ec4`(③-b), `9249609`·`c439b01`(검토 반영), `e76a45a`(④-a·주석 정리), `7325ffb`(④-b), `78ea489`(⑤-a·b), ⑤-c는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 39개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
-- 검토 반영 묶음의 파일별 diff는 `02-review-fixes.md`, `02-review-fixes-2.md`에 있다
+- 묶음별 diff는 `02-review-fixes*.md`, `02-account-open-4a/4b/5a/5b/5c.md`, `02-comment-cleanup*.md`에 있다
 
 ---
 
@@ -16,8 +16,13 @@
 | ③-a | `AccountRepository`, `V2__create_account_number_seq.sql` | 저장·조회 통로와, 동시 요청에도 겹치지 않는 번호 발급기 |
 | ③-b | `AccountNumber`, `AccountService`, `shared/ClockConfig` | 번호 → 계좌번호 형식, 번호 발급부터 저장까지 한 트랜잭션, 현재 시각 주입 |
 | 검토 | `HealthController` Clock 주입, 테스트 DB 컨테이너 UTC·공유 등 | 검토 에이전트 4개가 찾은 규칙 위반과 테스트 빈틈 |
+| ④-a | `AccountResult`, 서비스가 결과 객체 반환 | 엔티티는 `domain` 밖에서 보이지 않고, 넘기면 DB 구조가 모듈 간 약속이 된다 |
+| ④-b | `AccountApi` (계정계 정문) | 다른 모듈은 정문만 쓴다. 계정계 내부를 나눠도 다른 모듈은 바뀌지 않는다 |
+| ⑤-a | `AccountController` `POST /api/accounts` | 고객이 HTTP로 개설. 요청 검증 후 정문에 맡긴다 |
+| ⑤-b | 엔티티가 숨은 문자 거부 | NUL이 모든 검사를 통과한 뒤 DB 저장에서 500이 났다 |
+| ⑤-c | 컨트롤러에서 엔티티 거부를 400으로 | 엔티티가 거부해도 HTTP 응답은 500이었다 |
 
-요청 흐름 (④·⑤가 끝나면 완성):
+요청 흐름:
 
 ```
 POST /api/accounts (채널계, ⑤) → AccountApi (계정계 공개 API, ④) → AccountService.open
@@ -78,13 +83,14 @@ static AccountEntity open(String accountNumber, String ownerName, Instant opened
 
 - `protected` 기본 생성자, setter 없음, getter는 패키지 안에서만 사용
   - 안 하면: `public` 생성자와 setter가 열려 있으면 어느 코드든 잔액을 바꾸거나 필수값 없는 계좌를 만들 수 있다
-- `requireText`: 빈 값 거부, `strip()`으로 앞뒤 공백(전각 공백 포함) 제거, 길이는 `codePointCount`로 DB와 같은 글자 수 기준
+- `requireText`: 앞뒤 유니코드 공백·줄바꿈·탭 제거(NBSP 포함) → 빈 값 거부 → 제어·서식 문자, 줄·문단 구분자, 짝 없는 서로게이트 거부(⑤-b) → 길이는 `codePointCount`로 DB와 같은 글자 수 기준
+  - 서식 문자를 모두 거부하므로 ZWNJ가 들어간 이름(페르시아어 등)과 ZWJ 이모지 시퀀스도 거부된다. 국내 실명 예금주는 한글·여권 영문으로 받는 것을 전제로 한 결정이다
 - `@Enumerated(EnumType.STRING)`: enum 이름을 저장. 기본값 ORDINAL은 순서가 바뀌면 데이터 의미가 바뀐다
 - 이름 규칙: 엔티티 클래스는 `...Entity`로 끝낸다
 
 ### 2-4. `AccountStatus` — 계좌 상태
 
-계정계 모듈 루트에 둔 public enum이다. 나중에 채널계가 응답에 상태를 담아야 해서 `domain`(내부) 밖에 뒀다. 지금은 `ACTIVE`만 있고, 정지·해지는 8번 레슨에서 추가하면서 DB `CHECK` 제약도 새 마이그레이션으로 바꾼다.
+계정계 모듈 루트에 둔 public enum이다. 채널계 응답(`AccountResponse`)에 상태를 담기 때문에 `domain`(내부) 밖에 뒀다. 지금은 `ACTIVE`만 있고, 정지·해지는 8번 레슨에서 추가하면서 DB `CHECK` 제약도 새 마이그레이션으로 바꾼다.
 
 안 하면: `domain` 안에 두면 채널계가 응답에 상태를 담는 순간 `ModularityTest`가 경계 위반으로 실패한다. enum 대신 문자열을 쓰면 `"ACTIV"` 같은 오타를 컴파일러가 잡지 못한다.
 
@@ -111,18 +117,19 @@ static String format(long sequence) {
 
 ```java
 @Transactional
-public AccountEntity open(String ownerName) {
+public AccountResult open(String ownerName) {
     long sequence = accountRepository.nextAccountSequence();
     String accountNumber = AccountNumber.format(sequence);
     Instant now = Instant.now(clock);
     AccountEntity account = AccountEntity.open(accountNumber, ownerName, now);
-    return accountRepository.save(account);
+    AccountEntity saved = accountRepository.save(account);
+    return toResult(saved);
 }
 ```
 
 - 역할 나누기: 계좌 자신의 규칙(잔액 0, 이름 검사)은 엔티티가 지키고, 엔티티 혼자 못 하는 일(DB 시퀀스로 번호 받기, 저장)은 서비스가 한다
 - 쓰기 트랜잭션(`readOnly` 아님). 시퀀스 번호를 받고 INSERT를 하기 때문이다
-- 지금은 엔티티를 돌려주지만, 엔티티와 getter가 `domain` 밖에서 보이지 않아서 다른 모듈은 이 결과를 쓸 수 없다. ④에서 결과 객체 `AccountResult`로 바꾼다
+- 엔티티 대신 결과 객체 `AccountResult`를 돌려준다(④-a). 엔티티 getter가 `domain` 안에서만 보여서 변환도 여기서 한다
 
 ### 2-8. `shared/ClockConfig` — 현재 시각
 
@@ -131,6 +138,50 @@ public AccountEntity open(String ownerName) {
 안 하면: 코드 곳곳에서 `Instant.now()`를 부르게 되어, 시각에 따라 달라지는 규칙(개설 시각, 오래된 거래 닫기)을 테스트로 고정해 검증할 수 없다.
 
 ---
+
+### 2-9. `AccountResult` — 결과 객체 (④-a)
+
+```java
+public record AccountResult(
+        String accountNumber, String ownerName, BigDecimal balance, AccountStatus status, Instant openedAt) {}
+```
+
+계정계가 다른 모듈에 돌려주는 읽기 전용 값이다. 모듈 루트 패키지에 있어서 공개된다. 내부 `id`는 싣지 않는다.
+
+### 2-10. `AccountApi` — 계정계 정문 (④-b)
+
+```java
+@Component
+public class AccountApi {
+    public AccountResult open(String ownerName) {
+        return accountService.open(ownerName);
+    }
+}
+```
+
+- 다른 모듈은 계정계에 일을 시킬 때 이것만 쓴다. `domain`의 서비스를 직접 쓰면 `ModularityTest`가 막는다(임시 클래스로 재현)
+- 트랜잭션은 정문이 아니라 서비스 메서드가 갖는다. 정문에 클래스 단위 `readOnly`를 걸면 `nextval`이 실패한다(`AccountApiTest`로 확인)
+- 입력이 하나라 `...Cmd` 객체는 아직 쓰지 않는다. 입력이 여러 개가 되는 레슨 3부터 쓴다
+
+### 2-11. `AccountController` — 채널계 HTTP API (⑤)
+
+```java
+@PostMapping
+@ResponseStatus(HttpStatus.CREATED)
+AccountResponse open(@Valid @RequestBody OpenAccountRequest request) {
+    return AccountResponse.from(accountApi.open(request.ownerName()));
+}
+
+@ExceptionHandler(IllegalArgumentException.class)   // 엔티티가 거부한 입력 → 400 (레슨 4에서 교체)
+ProblemDetail handleInvalidInput(IllegalArgumentException e) { ... }
+
+record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
+```
+
+- 요청 검증(`@NotBlank`, `@Size`)으로 빈 이름·긴 이름은 400 `ProblemDetail`
+- 요청 검증은 통과하지만 엔티티가 거부하는 값(NUL, NBSP만 있는 이름, 가운데 줄바꿈)도 400으로 돌려준다. 컨트롤러 안의 임시 처리라서, 코드 버그로 나는 `IllegalArgumentException`(예: 시퀀스 상한과 `MAX_SEQUENCE` 불일치)도 400으로 보이는 한계가 있다. 그래서 응답과 별개로 경고 로그를 남긴다. 레슨 4의 업무 오류 전용 예외로 바꾼다(ROADMAP 4번에 할 일로 적었다)
+- 응답은 계정계 결과를 API 전용 record로 옮긴다. 채널계 서비스는 할 일(멱등키)이 생기는 9번에서 만든다
+- 남은 것: JSON 타입 강제 변환(`{"ownerName": 123}` → `"123"`)은 레슨 10, 유니코드 정규화(NFC)는 범위 밖으로 기록
 
 ## 3. 재현 → 수정 기록
 
@@ -142,6 +193,11 @@ public AccountEntity open(String ownerName) {
 | ③-b | `"100-" + 번호` → `100-7` / 서버 언어가 페르시아어면 `100-۰۰۰۰۰۰۰۰۰۷` | 10자리 0 채움, `Locale.ROOT` → 통과 |
 | ③-b | 서비스가 `Instant.now()` → 고정 시각 `09:00:00` 대신 실제 시각 `09:54:14` | `Clock` 주입 → 통과 |
 | 검토 | 서비스를 `readOnly = true`로 잘못 바꿔도 기존 테스트 4개 모두 통과 | 커밋까지 가는 테스트 추가 → `cannot execute nextval() in a read-only transaction`으로 잡음 |
+| ④-b | 채널계가 `domain`의 서비스를 직접 쓰면 → `Module 'channel' depends on non-exposed type` | 정문 `AccountApi`를 거치게 → 통과 |
+| ④-b | 정문에 `readOnly` 트랜잭션을 걸면 → `AccountApiTest`가 `nextval` 오류로 실패 | 정문에는 트랜잭션을 두지 않는다 |
+| ⑤-a | 가정: 전각 공백만 있는 이름이 500이 날 것 | 실제 400. Hibernate Validator 9.1.5의 `@NotBlank`는 `isBlank()`로 검사한다. **가정이 틀려서 처리 추가 없음** |
+| ⑤-b | `"홍\u0000길동"` → 모든 검사 통과 후 DB 저장에서 500 / NBSP만 있는 이름 저장 | 엔티티가 숨은 문자 거부, 유니코드 공백 제거 |
+| ⑤-c | 엔티티가 거부해도 HTTP 응답은 500 | 컨트롤러에서 400 `ProblemDetail`로 |
 
 ---
 
@@ -182,3 +238,18 @@ public AccountEntity open(String ownerName) {
 
 **Q12. Flyway에서 이미 적용한 마이그레이션 파일을 고치면 어떻게 되나?**
 > Flyway는 적용한 파일의 체크섬을 기록해 두고, 내용이 바뀌면 앱 시작 시 검증에서 실패한다. 변경은 항상 새 버전 파일(`V2__...`)로 추가한다.
+
+**Q13. 모듈의 정문(facade)을 두는 이유는? 서비스를 바로 공개하면 안 되나?**
+> 다른 모듈이 볼 수 있는 기능을 한 클래스에 모으고, 모듈 내부 구현을 숨기기 위해서다. 정문이 있으면 내부 서비스를 입금·출금·이체로 나눠도 다른 모듈 코드는 바뀌지 않는다. 서비스를 바로 공개해도 동작은 같지만, 내부 구조를 바꿀 때 다른 모듈까지 고쳐야 할 수 있다.
+
+**Q14. 정문(facade)에 `@Transactional(readOnly = true)`를 클래스 단위로 걸면 어떤 문제가 생기나?**
+> 정문의 메서드가 먼저 읽기 전용 트랜잭션을 열고, 그 안에서 부른 서비스의 쓰기 트랜잭션(`REQUIRED`)이 거기에 합류한다. 그래서 쓰기 작업까지 읽기 전용이 되어 PostgreSQL이 `cannot execute nextval() in a read-only transaction`으로 거부한다. 트랜잭션 경계는 실제 작업을 하는 서비스 메서드에 둔다.
+
+**Q15. 요청 검증(`@Valid`)이 있는데 엔티티에서도 검증하는 이유는?**
+> 요청 검증은 HTTP 입구만 지킨다. 배치나 다른 모듈처럼 HTTP를 거치지 않는 경로가 생기면 엔티티 규칙만 남는다. 또 두 검증의 기준이 다를 수 있다. 이 레슨에서는 NUL 문자가 요청 검증과 엔티티를 모두 통과한 뒤 DB에서 500이 났다. 마지막 규칙은 엔티티에 두고, 엔티티가 거부한 입력이 500이 아니라 400으로 나가게 처리해야 한다.
+
+**Q16. 사용자 이름 같은 문자열에서 조심할 문자는?**
+> 제어 문자(NUL은 PostgreSQL이 저장을 거부), 서식 문자(폭 없는 공백처럼 화면에 안 보임), 줄·문단 구분자, 짝 없는 서로게이트(깨진 글자), NBSP 같은 유니코드 공백(`trim()`·`strip()`·`isWhitespace`가 공백으로 보지 않는 경우가 있음)이다. 글자 수는 `length()`(UTF-16 단위)가 아니라 `codePointCount`로 DB 기준과 맞춘다. 같은 글자의 다른 표현(NFC·NFD)을 맞추는 정규화도 필요할 수 있다.
+
+**Q17. 새 자원을 만드는 POST에 200이 아니라 201을 돌려주는 이유는?**
+> 201 Created는 "요청으로 새 자원이 만들어졌다"는 뜻이라 클라이언트가 결과를 구분할 수 있다. 보통 `Location` 헤더에 새 자원의 주소를 함께 준다. 이 프로젝트는 아직 계좌 조회 API가 없어서 `Location`은 계좌 조회 API를 만들 때 붙인다.
