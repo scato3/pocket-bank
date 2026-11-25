@@ -88,10 +88,46 @@ class JournalTableConstraintTest {
     }
 
     @Test
-    void 정의되지_않은_계정과목은_DB가_거부한다() {
+    void 계정과목표에_없는_계정과목은_DB가_거부한다() {
         assertThatThrownBy(() -> insertLine(entryId, "CASHH", null, "DEBIT", "1000"))
                 .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_lines_ledger_account");
+                .hasMessageContaining("fk_journal_lines_ledger_account");
+    }
+
+    @Test
+    void 계정과목표에는_입금에_쓰는_두_계정이_종류와_정상_잔액_방향과_함께_있다() {
+        assertThat(jdbcClient
+                        .sql(
+                                "SELECT code || ':' || account_type || ':' || normal_side FROM ledger_accounts ORDER BY code")
+                        .query(String.class)
+                        .list())
+                .containsExactly("CASH:ASSET:DEBIT", "CUSTOMER_DEPOSIT:LIABILITY:CREDIT");
+    }
+
+    @Test
+    void 정의되지_않은_계정_종류는_DB가_거부한다() {
+        assertThatThrownBy(() -> insertLedgerAccount("TEST_ACCOUNT", "ASSETS", "DEBIT"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_ledger_accounts_account_type");
+    }
+
+    @Test
+    void 정의되지_않은_정상_잔액_방향은_DB가_거부한다() {
+        assertThatThrownBy(() -> insertLedgerAccount("TEST_ACCOUNT", "ASSET", "DEBET"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_ledger_accounts_normal_side");
+    }
+
+    @Test
+    void 자산이지만_대변이_정상인_차감_계정도_만들_수_있다() {
+        // 대손충당금처럼 자산을 깎는 계정은 대변이 정상이다. 종류로 방향을 강제하면 이런 계정을 못 만든다
+        insertLedgerAccount("TEST_ALLOWANCE", "ASSET", "CREDIT");
+
+        assertThat(jdbcClient
+                        .sql("SELECT normal_side FROM ledger_accounts WHERE code = 'TEST_ALLOWANCE'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CREDIT");
     }
 
     @Test
@@ -229,6 +265,16 @@ class JournalTableConstraintTest {
     private void checkDeferredConstraintsNow() {
         jdbcClient.sql("SET CONSTRAINTS " + BALANCE_TRIGGERS + " IMMEDIATE").update();
         jdbcClient.sql("SET CONSTRAINTS " + BALANCE_TRIGGERS + " DEFERRED").update();
+    }
+
+    private void insertLedgerAccount(String code, String accountType, String normalSide) {
+        jdbcClient
+                .sql("INSERT INTO ledger_accounts (code, name, account_type, normal_side)"
+                        + " VALUES (:code, '테스트', :accountType, :normalSide)")
+                .param("code", code)
+                .param("accountType", accountType)
+                .param("normalSide", normalSide)
+                .update();
     }
 
     private void insertLine(long journalEntryId, String ledgerAccount, Long accountId, String side, String amount) {

@@ -11,6 +11,7 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,6 +84,18 @@ class JournalEntryRepositoryTest {
         assertThat(found.getLines())
                 .extracting(JournalLineEntity::getLedgerAccount)
                 .containsExactly(LedgerAccount.CASH, LedgerAccount.CUSTOMER_DEPOSIT);
+    }
+
+    @Test
+    void 코드의_계정과목과_DB_계정과목표가_같다() {
+        // 한쪽에만 추가하면 저장 때 외래 키 위반(코드에만) 또는 쓰이지 않는 계정(DB 에만)이 생긴다
+        List<String> codes = entityManager
+                .createNativeQuery("SELECT code FROM ledger_accounts", String.class)
+                .getResultList();
+
+        assertThat(codes)
+                .containsExactlyInAnyOrderElementsOf(
+                        Arrays.stream(LedgerAccount.values()).map(Enum::name).toList());
     }
 
     @Test

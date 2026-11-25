@@ -76,7 +76,7 @@ class JournalLineEntity {
         return amount;
     }
 
-    // 레슨 3a 에서 계정과목 테이블로 옮긴다. 그 전까지 값을 추가하면 V3 의 CHECK 도 새 마이그레이션으로 바꾼다
+    // 값을 추가하면 ledger_accounts 에 행을 넣는 마이그레이션도 함께 만든다 (JournalEntryRepositoryTest 가 둘을 비교한다)
     enum LedgerAccount {
         CASH,
         CUSTOMER_DEPOSIT
