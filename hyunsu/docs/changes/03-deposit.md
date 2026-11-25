@@ -1,7 +1,7 @@
 # 03. 입금 + 원장 (진행 중)
 
-- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), `aa1ad46`(③-b), 테스트 정리 수정은 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 70개 통과
+- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), `aa1ad46`(③-b), `2033ac0`(테스트 정리 수정), ④-a
+- 검증: `./gradlew check` 종료 코드 0, 테스트 71개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
 
@@ -25,6 +25,7 @@
 | ②-b | `JournalEntryRepository`, 줄 `@OrderBy("id")` | 저장·조회만 열어 원장을 지울 길을 막는다. 다시 읽은 줄 순서를 고정한다 |
 | ③-a | `AccountEntity.deposit` 금액 규칙 | 소수는 DB가 반올림해 버리고, 최댓값 초과는 DB 오류(500)가 된다. 저장 전에 엔티티가 거부한다 |
 | ③-b | `AccountService.deposit` (`@Transactional`) | 원장 저장이 실패하면 잔액 변경도 함께 롤백된다. 원장에는 엔티티가 검사한 금액을 적는다 |
+| ④-a | `AccountApi.deposit` | 채널계는 계정계 `domain`을 볼 수 없다. 정문을 거쳐서만 입금한다 |
 
 입금 1,000원이 원장에 남는 모양(③에서 만든다):
 
@@ -165,6 +166,18 @@ public AccountResult deposit(String accountNumber, BigDecimal amount) {
 - **`@Transactional`이면:** 트랜잭션 안에서 읽은 엔티티는 커밋할 때 바뀐 필드를 찾아 UPDATE된다(변경 감지). 그래서 `save`가 필요 없다. 중간에 RuntimeException이 나면 전부 롤백된다
 - **테스트 함정:** 테스트 메서드가 트랜잭션 안이면 서비스에 `@Transactional`이 없어도 통과한다. 커밋을 확인하는 테스트는 `Propagation.NOT_SUPPORTED`로 테스트 트랜잭션을 끄고, 커밋된 데이터는 직접 지운다. 이 프로젝트는 `auto-commit: false`라 지우는 SQL도 트랜잭션 안에서 실행해야 실제로 지워진다
 
+### 2-6. `AccountApi.deposit` — 계정계 정문 (④-a)
+
+```java
+public AccountResult deposit(String accountNumber, BigDecimal amount) {
+    return accountService.deposit(accountNumber, amount);
+}
+```
+
+- **왜 정문을 거치나:** 채널계는 Spring Modulith 규칙상 계정계 모듈 루트(`com.pocketbank.account`)의 공개 타입만 쓸 수 있다. `AccountService`, 엔티티, 저장소는 `domain` 안이라 볼 수 없다(`ModularityTest`가 검사)
+- **왜 정문에 트랜잭션을 걸지 않나:** 트랜잭션 경계는 서비스가 갖는다. 정문에 `readOnly`를 얹으면 서비스가 읽기 전용 트랜잭션에 합류해 입금 INSERT가 `cannot execute INSERT in a read-only transaction`으로 실패한다(뮤테이션으로 확인)
+- **계좌는 계좌번호로 찾는다:** 내부 id는 결과 객체에도, 정문 인자에도 나가지 않는다
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -185,6 +198,8 @@ public AccountResult deposit(String accountNumber, BigDecimal amount) {
 | ③-b | `save(account)`로 메움: 원장 저장 실패에도 잔액 `1000` | `save`를 빼고 `@Transactional`로 롤백 확인 |
 | ③-b | 원장에 받은 `1E+3`을 그대로 넘김: 정수 금액 테스트 실패 | 엔티티가 돌려준 `won`(scale 0)을 넘김 |
 | ③-b | 트랜잭션 밖 `JdbcClient` DELETE가 `deleted=2` 후에도 행이 남음(`auto-commit: false`) | 테스트 정리를 `TransactionTemplate` 안에서 실행 |
+| ④-a | 정문 입금 테스트 먼저 작성: `deposit` 없어 컴파일 실패 | 정문에 위임 메서드 추가 후 통과 |
+| ④-a | 정문 `deposit`에 `@Transactional(readOnly = true)`: `cannot execute INSERT in a read-only transaction` | 되돌림. 테스트 주석에 기록 |
 | 정리 | 기존 `AccountApiTest`·`AccountControllerTest` 정리 뒤 "남은 계좌 0건" 단언: 6개 모두 `expected 0 but was 1` | 정리 DELETE를 `TransactionTemplate` 안에서 실행(`03-review-fixes.md`) |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
@@ -239,3 +254,6 @@ PostgreSQL은 트랜잭션 안에서 오류가 한 번 나면 그 트랜잭션�
 
 **Q16. 커넥션 풀의 auto-commit을 끄면 무엇이 달라지나요?**
 Hibernate가 트랜잭션마다 `setAutoCommit(false)`를 부르지 않아도 되어 조금 빨라진다(`provider_disables_autocommit`). 대신 트랜잭션 밖에서 실행한 SQL은 커밋되지 않고, 커넥션을 풀에 돌려줄 때 롤백된다. `JdbcTemplate`으로 테스트 데이터를 지울 때도 트랜잭션 안에서 해야 한다.
+
+**Q17. 모듈의 정문(공개 API)은 왜 두나요? 서비스를 바로 부르면 안 되나요?**
+다른 모듈이 서비스·엔티티·저장소를 직접 쓰면 그 내부 구조가 모듈 간 약속이 되어, 테이블이나 엔티티를 바꿀 때 다른 모듈까지 고쳐야 한다. 정문은 계좌번호·금액 같은 값과 결과 객체만 주고받는다. 내부는 자유롭게 바꾸고, 정문의 시그니처만 지키면 된다. Spring Modulith는 이 경계를 테스트로 검사한다.
