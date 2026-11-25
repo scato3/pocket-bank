@@ -1,7 +1,7 @@
-# 03a. 복식부기 — 전표와 차대 일치 (진행 중)
+# 03a. 복식부기 — 전표와 차대 일치
 
-- 커밋: `ab7f249`(①), `63e3a6f`(②), ③은 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 102개 통과
+- 커밋: `ab7f249`(①), `63e3a6f`(②), `4104904`(③), ④는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 107개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03a-double-entry-1.md`부터 있다
 
@@ -14,6 +14,7 @@
 | ① | `V4__check_journal_entry_balanced.sql`: 커밋 직전에 전표마다 차변 합계 = 대변 합계를 검사하는 지연 제약 트리거 | 차대가 어긋난 전표는 장부 전체를 틀리게 만든다. 앱 버그·수동 SQL 실수도 DB가 마지막에 막는다 |
 | ② | `V5__create_ledger_accounts.sql`: 계정과목표 `ledger_accounts`(종류·정상 잔액 방향) + 분개 줄 외래 키 | 계정을 늘릴 때 CHECK를 다시 만들지 않고 행을 넣는다. 계정 잔액을 어느 방향으로 계산할지 DB가 안다 |
 | ③ | `JournalEntryEntity.of` + `Line` 검증 | 어긋난 전표를 만드는 순간 거부한다. 출금·이체 전표도 같은 길로 만든다 |
+| ④ | `LedgerReconciliation.findAccountsWithBalanceMismatch` | 계좌 잔액이 원장과 다른 계좌를 찾는다. 잔액을 계좌 행에 따로 두는 설계의 안전장치 |
 
 차대가 어긋난 전표의 예 (DB가 거부한다):
 
@@ -79,6 +80,25 @@ static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> l
 - **원 단위 검사가 왜 전표에도 필요한가:** 100.5원 줄을 양쪽에 넣으면 차대가 맞아 트리거도 통과하고, DB가 둘 다 101로 반올림해 저장한다. 고객이 낸 돈과 장부가 조용히 달라진다(서브 에이전트 지적, 테스트로 재현)
 - **`compareTo`인 이유:** `equals`는 scale까지 비교해 1000과 1000.0을 다르다고 본다(뮤테이션으로 확인)
 
+### 2-4. `LedgerReconciliation` — 원장 ↔ 잔액 대사 (④)
+
+```sql
+SELECT a.account_number
+  FROM accounts a
+  LEFT JOIN journal_lines l ON l.account_id = a.id AND l.ledger_account = 'CUSTOMER_DEPOSIT'
+  LEFT JOIN ledger_accounts la ON la.code = l.ledger_account
+ GROUP BY a.id, a.account_number, a.balance
+HAVING a.balance <> COALESCE(SUM(CASE WHEN l.side = la.normal_side THEN l.amount
+                                       WHEN l.side IS NOT NULL THEN -l.amount END), 0)
+```
+
+- **실제 예:** 1,000원 입금 뒤 누가 SQL로 잔액을 1,001원으로 바꿨다 → 원장 잔액 1,000 ≠ 계좌 잔액 1,001 → 이 계좌가 나온다
+- **왜 필요한가:** 잔액을 계좌 행에 따로 두면(출금 때 락으로 지키기 쉽다) 원장과 어긋날 수 있다. 이 조회가 어긋난 계좌를 찾는다. 은행은 이런 대사를 매일 돌린다(레슨 11)
+- **정상 방향 사용:** 고객예금은 대변이 정상이라 대변 줄은 더하고 차변 줄(출금)은 뺀다. ②의 `normal_side`를 처음 쓰는 곳이다
+- **LEFT JOIN:** 원장 줄이 하나도 없는데 잔액만 있는 계좌도 찾아야 한다
+- **계좌별 ⇒ 전체:** 고객예금 줄은 모두 계좌를 가리키므로 계좌마다 맞으면 고객예금 계정 전체 잔액 = 계좌 잔액 합계다
+- **나중에 볼 것:** 데이터가 많아지면 전체 스캔이 무겁다(기준 시각, 증분 처리). 결과 계좌번호를 로그에 남길 때는 가린다
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -93,6 +113,8 @@ static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> l
 | ③ | `compareTo` → `equals`: 처음 테스트 값 `1.0E+3`으로는 통과(0에 더하면 scale 0) | 테스트 값을 `1000.0`으로 바꾸자 실패. 되돌림 |
 | ③ | 검증 지적: 100.5 양쪽, 고객예금 줄 계좌 없음, null 계정·방향, null 전표 종류 → 전표가 만들어짐(4개 실패) | `Line` 생성자와 `of`에 검사 추가 |
 | ③ | JPA 트랜잭션에서 트리거 위반 | 커밋 때 `DataIntegrityViolationException`, SQLState 23514 |
+| ④ | 테스트 먼저 작성: `LedgerReconciliation`이 없어 컴파일 실패 | 조회 추가 후 통과 |
+| ④ | LEFT JOIN → JOIN / 방향 무시 / 방향 반대 | 각각 해당 테스트 실패. 되돌림 |
 | ① | 트리거 부분을 하나씩 제거(줄 0개 조건, 전표 삭제 가드, DEFERRABLE, 헤더 트리거, UPDATE 감시) | 매번 해당 테스트가 실패. 되돌림 |
 
 ---
@@ -122,3 +144,6 @@ CHECK는 한 행만 본다. PostgreSQL에서는 제약 트리거(`CREATE CONSTRA
 
 **Q8. 지연 제약에 걸리면 JPA에서는 언제, 어떤 예외가 나나요?**
 `flush` 때가 아니라 커밋할 때다. 이 프로젝트(Spring Boot 4.1, Hibernate)에서는 `DataIntegrityViolationException`("Unable to commit against JDBC Connection")으로 나오고, 원인 예외의 SQLState는 23514(check_violation)다. 서비스 메서드 안의 try-catch로는 잡을 수 없고 트랜잭션 경계 밖에서 받게 된다.
+
+**Q9. 잔액을 계좌 행에 두면서 원장과 맞는지는 어떻게 보장하나요?**
+쓰기 쪽에서는 잔액 변경과 원장 저장을 한 트랜잭션에 묶는다(레슨 3). 그래도 수동 SQL, 버그, 부분 장애로 어긋날 수 있으니 읽기 쪽에서 정기적으로 대사한다. 계좌마다 "정상 방향 합계 − 반대 방향 합계"를 계산해 계좌 잔액과 비교하고, 다른 계좌를 찾아 원인을 조사한다. 대사는 고치지 않고 찾기만 한다. 고치는 것은 원장에 정정 전표를 넣는 일이다.
