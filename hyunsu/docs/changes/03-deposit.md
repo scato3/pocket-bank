@@ -1,7 +1,7 @@
 # 03. 입금 + 원장 (진행 중)
 
-- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), ③-a는 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 64개 통과
+- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), ③-b는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 70개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
 
@@ -24,6 +24,7 @@
 | ②-a | `JournalEntryEntity`, `JournalLineEntity` | 입금 전표를 두 줄과 함께 한 번에 만든다. 만든 뒤 바꾸는 메서드는 없다 |
 | ②-b | `JournalEntryRepository`, 줄 `@OrderBy("id")` | 저장·조회만 열어 원장을 지울 길을 막는다. 다시 읽은 줄 순서를 고정한다 |
 | ③-a | `AccountEntity.deposit` 금액 규칙 | 소수는 DB가 반올림해 버리고, 최댓값 초과는 DB 오류(500)가 된다. 저장 전에 엔티티가 거부한다 |
+| ③-b | `AccountService.deposit` (`@Transactional`) | 원장 저장이 실패하면 잔액 변경도 함께 롤백된다. 원장에는 엔티티가 검사한 금액을 적는다 |
 
 입금 1,000원이 원장에 남는 모양(③에서 만든다):
 
@@ -146,6 +147,26 @@ private static BigDecimal requireWholeWon(BigDecimal amount) {
 
 ---
 
+### 2-5. `AccountService.deposit` — 입금 서비스 (③-b)
+
+```java
+@Transactional
+public AccountResult deposit(String accountNumber, BigDecimal amount) {
+    AccountEntity account = accountRepository.findByAccountNumber(accountNumber).orElseThrow(...);
+    BigDecimal won = account.deposit(amount);              // 잔액 변경 (검사 통과한 금액을 돌려받음)
+    journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
+    return toResult(account);                              // 트랜잭션 안에서 변환
+}
+```
+
+- **실제 흐름:** 1,000원 입금 → 계좌 조회 → 잔액 0 → 1000 → 전표 INSERT(헤더 1, 줄 2) → 커밋할 때 잔액 UPDATE. 전표 INSERT가 잔액 UPDATE보다 먼저 나간다. 키가 IDENTITY라 `save` 시점에 바로 INSERT해야 id를 받기 때문이다. 순서와 상관없이 한 트랜잭션이라 함께 커밋되거나 함께 롤백된다
+- **트랜잭션이 없으면:** 조회가 끝난 계좌는 영속성 컨텍스트에서 떨어져(detached) 잔액 변경이 아예 저장되지 않는다. 원장만 남는다
+- **`save(account)`로 메우면:** 그 `save`가 자기 트랜잭션으로 먼저 커밋된다. 원장 저장이 실패해도 잔액만 늘어난다. 장부에 근거 없는 돈이 생긴다
+- **`@Transactional`이면:** 트랜잭션 안에서 읽은 엔티티는 커밋할 때 바뀐 필드를 찾아 UPDATE된다(변경 감지). 그래서 `save`가 필요 없다. 중간에 RuntimeException이 나면 전부 롤백된다
+- **테스트 함정:** 테스트 메서드가 트랜잭션 안이면 서비스에 `@Transactional`이 없어도 통과한다. 커밋을 확인하는 테스트는 `Propagation.NOT_SUPPORTED`로 테스트 트랜잭션을 끄고, 커밋된 데이터는 직접 지운다. 이 프로젝트는 `auto-commit: false`라 지우는 SQL도 트랜잭션 안에서 실행해야 실제로 지워진다
+
+---
+
 ## 3. 재현 → 수정 기록
 
 | 단계 | 재현 (실패) | 수정 후 |
@@ -160,6 +181,10 @@ private static BigDecimal requireWholeWon(BigDecimal amount) {
 | ③-a | 100.5를 SQL로 저장: 101로 반올림 | 테스트로 고정(앱에서 거부하는 근거) |
 | ③-a | 10^19 저장: `numeric field overflow` | 임시 테스트로 확인 후 삭제 |
 | ③-a | 검증 지적: `1E+2147483647`이 `ArithmeticException` | `setScale` 전에 최댓값 비교 |
+| ③-b | `@Transactional` 없이 입금: 커밋 후 잔액 `0`(원장만 저장) | `@Transactional` 후 통과 |
+| ③-b | `save(account)`로 메움: 원장 저장 실패에도 잔액 `1000` | `save`를 빼고 `@Transactional`로 롤백 확인 |
+| ③-b | 원장에 받은 `1E+3`을 그대로 넘김: 정수 금액 테스트 실패 | 엔티티가 돌려준 `won`(scale 0)을 넘김 |
+| ③-b | 트랜잭션 밖 `JdbcClient` DELETE가 `deleted=2` 후에도 행이 남음(`auto-commit: false`) | 테스트 정리를 `TransactionTemplate` 안에서 실행 |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
 ---
@@ -204,3 +229,12 @@ DB가 모든 잘못된 값을 거부하지는 않는다. `NUMERIC(19,0)`은 소�
 
 **Q13. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
 PostgreSQL은 트랜잭션 안에서 오류가 한 번 나면 그 트랜잭션을 실패 상태로 두고, `ROLLBACK` 전까지 모든 SQL을 `current transaction is aborted`로 거부한다. `@JdbcTest`는 테스트 메서드 전체를 한 트랜잭션으로 감싸므로, 거부되는 INSERT는 테스트 하나에 하나만 둔다(필요하면 savepoint를 쓴다).
+
+**Q14. `@Transactional` 없이 엔티티 값을 바꾸면 어떻게 되나요?**
+트랜잭션이 없으면 저장소 메서드 호출이 끝날 때 영속성 컨텍스트도 닫힌다. 돌려받은 엔티티는 분리(detached) 상태라 값을 바꿔도 DB에 반영되지 않는다. `save`를 다시 부르면 반영되지만, 그 `save`가 따로 커밋되어 여러 변경을 함께 롤백할 수 없다.
+
+**Q15. 테스트가 통과했는데 운영에서 트랜잭션이 안 걸릴 수 있나요?**
+있다. 테스트 메서드에 `@Transactional`이 있으면 테스트가 연 트랜잭션에 서비스가 합류한다. 서비스에서 `@Transactional`을 지워도 테스트는 통과한다. 커밋 여부를 보는 테스트는 테스트 트랜잭션을 끄고(`NOT_SUPPORTED`) 다른 연결로 DB를 다시 읽어 확인한다.
+
+**Q16. 커넥션 풀의 auto-commit을 끄면 무엇이 달라지나요?**
+Hibernate가 트랜잭션마다 `setAutoCommit(false)`를 부르지 않아도 되어 조금 빨라진다(`provider_disables_autocommit`). 대신 트랜잭션 밖에서 실행한 SQL은 커밋되지 않고, 커넥션을 풀에 돌려줄 때 롤백된다. `JdbcTemplate`으로 테스트 데이터를 지울 때도 트랜잭션 안에서 해야 한다.

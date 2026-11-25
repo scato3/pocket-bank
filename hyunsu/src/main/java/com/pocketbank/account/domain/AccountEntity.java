@@ -112,13 +112,15 @@ class AccountEntity {
     }
 
     // 동시 입금으로 최댓값을 넘는 경우는 락(레슨 5) 전이라 DB 의 numeric field overflow 가 마지막 방어선이다
-    void deposit(BigDecimal amount) {
+    // 검사를 통과한 금액(scale 0)을 돌려준다. 원장에는 이 값을 적어 잔액과 원장이 같은 금액을 쓰게 한다
+    BigDecimal deposit(BigDecimal amount) {
         BigDecimal won = requireWholeWon(amount);
         BigDecimal newBalance = balance.add(won);
         if (newBalance.compareTo(MAX_BALANCE) > 0) {
             throw new IllegalArgumentException("balance must be at most " + MAX_BALANCE);
         }
         this.balance = newBalance;
+        return won;
     }
 
     // NUMERIC(19,0) 은 소수를 거부하지 않고 반올림해 저장한다(100.5 → 101). 그래서 저장 전에 여기서 거부한다
@@ -137,6 +139,10 @@ class AccountEntity {
             throw new IllegalArgumentException("amount must be a whole number of won");
         }
         return stripped.setScale(0);
+    }
+
+    Long getId() {
+        return id;
     }
 
     String getAccountNumber() {
