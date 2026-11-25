@@ -1,7 +1,7 @@
 # 03. 입금 + 원장 (진행 중)
 
-- 커밋: ①은 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 49개 통과
+- 커밋: `b1da65a`(①), ②-a는 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 54개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
 
@@ -21,6 +21,7 @@
 | 단계 | 변경 | 이유 (한 줄) |
 |---|---|---|
 | ① | `V3__create_journal.sql`: 전표 헤더 `journal_entries` + 분개 줄 `journal_lines` | 입금을 "차변 현금 / 대변 고객예금" 두 줄로 남길 자리. 잘못된 줄은 DB가 막는다 |
+| ②-a | `JournalEntryEntity`, `JournalLineEntity` | 입금 전표를 두 줄과 함께 한 번에 만든다. 만든 뒤 바꾸는 메서드는 없다 |
 
 입금 1,000원이 원장에 남는 모양(③에서 만든다):
 
@@ -74,6 +75,30 @@ CREATE INDEX ix_journal_lines_account_id ON journal_lines (account_id);
 - **안 하면:** 원장이 없으면 잔액이 왜 그 값인지 설명할 수 없다. 제약이 없으면 0원 줄, 계좌 없는 고객예금 줄, 오타 계정과목이 배치·수동 SQL로 그대로 들어온다
 - **아직 안 막는 것:** 차변 합계 ≠ 대변 합계인 전표(3a), 원장 행의 UPDATE·DELETE(엔티티에 수정 메서드를 두지 않는 것으로 막는다. DB 권한·트리거는 확인 안 함)
 
+### 2-2. `JournalEntryEntity`·`JournalLineEntity` — 원장 엔티티 (②-a)
+
+```java
+static JournalEntryEntity deposit(long accountId, BigDecimal amount, Instant postedAt) {
+    // null 검사 생략
+    JournalEntryEntity entry = new JournalEntryEntity();
+    entry.entryType = EntryType.DEPOSIT;
+    entry.postedAt = postedAt.truncatedTo(ChronoUnit.MICROS);
+    entry.lines.add(new JournalLineEntity(entry, LedgerAccount.CASH, null, Side.DEBIT, amount));
+    entry.lines.add(new JournalLineEntity(entry, LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.CREDIT, amount));
+    return entry;
+}
+
+@OneToMany(mappedBy = "journalEntry", cascade = CascadeType.PERSIST)
+private List<JournalLineEntity> lines = new ArrayList<>();
+```
+
+- **왜 전표가 줄을 만드나:** 입금은 항상 두 줄이 짝이다. 서비스가 줄을 하나씩 만들게 하면 한 줄을 빠뜨린 전표가 생길 수 있다. 전표(묶음의 대표)만 저장소를 갖고, 줄은 전표를 저장할 때 함께 저장된다
+- **왜 `cascade = PERSIST`만:** `ALL`에는 `REMOVE`가 들어 있어 전표를 지우면 줄까지 지운다. 원장은 지우지 않는다
+- **`mappedBy`의 뜻:** 외래 키 컬럼(`journal_entry_id`)은 `journal_lines`에 있다. 그래서 연결을 저장하는 쪽은 줄의 `journalEntry` 필드다. 전표의 `lines`는 읽기용 거울이라, 줄에 전표를 넣어 주지 않으면 INSERT가 NOT NULL로 실패한다
+- **왜 계좌는 `Long accountId`인가:** 줄을 읽을 때 계좌 정보가 필요 없고, 원장이 계좌 엔티티 구조에 묶이지 않는다. 계좌가 실제로 있는지는 DB 외래 키가 지킨다
+- **안 하면:** setter나 수정 메서드를 열면 저장된 원장 금액을 코드에서 바꿀 수 있고, 잔액과 원장 합계를 맞춰 볼 근거가 사라진다
+- **주의(②-b에서 처리):** DB에서 다시 읽을 때 줄 순서는 `@OrderBy` 없이는 보장되지 않는다. `getLines()`는 지연 로딩 목록을 읽으므로 트랜잭션 밖(`open-in-view: false`)에서 부르면 `LazyInitializationException`이 난다
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -82,6 +107,8 @@ CREATE INDEX ix_journal_lines_account_id ON journal_lines (account_id);
 |---|---|---|
 | ① | 테스트 먼저 작성: `relation "journal_entries" does not exist`로 6개 모두 실패 | `V3` 추가 후 9개 통과 |
 | ① | 검증에서 지적: 처음 제약(`<> 'CUSTOMER_DEPOSIT' OR account_id IS NOT NULL`)은 현금 줄에 계좌를 넣어도 통과시켰다. 거부 테스트를 추가하고 옛 제약으로 돌려 보니 그 테스트만 실패 | 양방향 제약으로 바꿔 10개 통과 |
+| ②-a | 테스트 먼저 작성: 엔티티가 없어 컴파일 실패 | 엔티티 추가 후 5개 통과 |
+| ②-a | 컬럼 이름을 `ledger_acount`로 일부러 틀림: `missing column [ledger_acount] in table [journal_lines]` | `ddl-auto: validate`가 새 엔티티도 V3와 맞춰 본다는 확인. 되돌림 |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
 ---
@@ -106,5 +133,11 @@ CREATE INDEX ix_journal_lines_account_id ON journal_lines (account_id);
 **Q6. "A이면 B"를 CHECK로 어떻게 거나요? 양방향은요?**
 "A이면 B"는 `NOT A OR B`로 쓴다(`ledger_account <> 'CUSTOMER_DEPOSIT' OR account_id IS NOT NULL`). 이건 한쪽만 막아서 "고객예금이 아닌데 계좌가 있는" 줄은 통과한다. "A일 때만 B"까지 막으려면 두 조건의 참·거짓이 같아야 한다고 쓴다: `(ledger_account = 'CUSTOMER_DEPOSIT') = (account_id IS NOT NULL)`.
 
-**Q7. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
+**Q7. `@OneToMany(mappedBy = ...)`에서 연관관계의 주인은 누구인가요?**
+외래 키 컬럼을 가진 쪽이다. 분개 줄 테이블에 `journal_entry_id`가 있으니 줄의 `@ManyToOne journalEntry`가 주인이다. 주인 쪽 필드에 값을 넣어야 DB에 저장되고, `mappedBy` 쪽 목록에만 넣으면 외래 키가 비어 저장되지 않는다.
+
+**Q8. `cascade = CascadeType.ALL`을 쓰면 안 되나요?**
+`ALL`에는 `REMOVE`도 들어 있어 부모를 지우면 자식도 지워진다. 원장처럼 지우면 안 되는 데이터에는 필요한 것(`PERSIST`)만 건다.
+
+**Q9. 테스트에서 제약 위반을 두 번 연달아 확인했더니 두 번째가 이상한 오류로 실패했습니다. 왜인가요?**
 PostgreSQL은 트랜잭션 안에서 오류가 한 번 나면 그 트랜잭션을 실패 상태로 두고, `ROLLBACK` 전까지 모든 SQL을 `current transaction is aborted`로 거부한다. `@JdbcTest`는 테스트 메서드 전체를 한 트랜잭션으로 감싸므로, 거부되는 INSERT는 테스트 하나에 하나만 둔다(필요하면 savepoint를 쓴다).
