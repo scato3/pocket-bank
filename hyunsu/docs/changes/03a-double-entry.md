@@ -1,7 +1,7 @@
 # 03a. 복식부기 — 전표와 차대 일치 (진행 중)
 
-- 커밋: `ab7f249`(①), ②는 커밋 전
-- 검증: `./gradlew check` 종료 코드 0, 테스트 92개 통과
+- 커밋: `ab7f249`(①), `63e3a6f`(②), ③은 커밋 전
+- 검증: `./gradlew check` 종료 코드 0, 테스트 102개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03a-double-entry-1.md`부터 있다
 
@@ -13,6 +13,7 @@
 |---|---|---|
 | ① | `V4__check_journal_entry_balanced.sql`: 커밋 직전에 전표마다 차변 합계 = 대변 합계를 검사하는 지연 제약 트리거 | 차대가 어긋난 전표는 장부 전체를 틀리게 만든다. 앱 버그·수동 SQL 실수도 DB가 마지막에 막는다 |
 | ② | `V5__create_ledger_accounts.sql`: 계정과목표 `ledger_accounts`(종류·정상 잔액 방향) + 분개 줄 외래 키 | 계정을 늘릴 때 CHECK를 다시 만들지 않고 행을 넣는다. 계정 잔액을 어느 방향으로 계산할지 DB가 안다 |
+| ③ | `JournalEntryEntity.of` + `Line` 검증 | 어긋난 전표를 만드는 순간 거부한다. 출금·이체 전표도 같은 길로 만든다 |
 
 차대가 어긋난 전표의 예 (DB가 거부한다):
 
@@ -57,6 +58,27 @@ CUSTOMER_DEPOSIT  고객예금  LIABILITY     CREDIT
 - **운영 규모라면:** `ADD FOREIGN KEY`는 테이블 전체를 검증하는 동안 쓰기를 막는다. 큰 테이블은 `NOT VALID`로 추가한 뒤 `VALIDATE CONSTRAINT`를 따로, 인덱스는 `CREATE INDEX CONCURRENTLY`로 만든다
 - **미뤄 둔 것:** V3의 "고객예금 줄에만 계좌" CHECK는 아직 계정 코드를 직접 적는다(두 번째 보조원장 계정이 생길 때 옮긴다). 계정과목 행의 방향·종류 변경은 아직 막지 않는다
 
+### 2-3. `JournalEntryEntity.of` · `Line` — Java 차대 검증 (③)
+
+```java
+static JournalEntryEntity deposit(long accountId, BigDecimal amount, Instant postedAt) {
+    return of(EntryType.DEPOSIT, postedAt, List.of(
+            new Line(LedgerAccount.CASH, null, Side.DEBIT, amount),
+            new Line(LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.CREDIT, amount)));
+}
+
+static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> lines) {
+    ...
+    requireBalanced(lines);   // 줄이 있고, 차변 합계.compareTo(대변 합계) == 0
+    ...
+}
+```
+
+- **두 층으로 나눴다:** 줄 하나의 규칙(계정·방향 필수, 고객예금 줄에만 계좌, 금액은 양수·원 단위)은 `Line`을 만들 때, 여러 줄에 걸친 규칙(차대 일치)은 `of`에서 본다. DB의 V3 CHECK·V4 트리거와 같은 나눔이다
+- **왜 DB 검사가 있는데 Java에서도 하나:** DB 위반은 커밋 때 `DataIntegrityViolationException`으로 터진다(JPA 경로에서 확인). 원인 찾기가 어렵고 오류 처리에서 예상 못 한 오류(5xx)로 섞인다. Java에서 먼저 막으면 어느 전표가 왜 틀렸는지 바로 알 수 있다
+- **원 단위 검사가 왜 전표에도 필요한가:** 100.5원 줄을 양쪽에 넣으면 차대가 맞아 트리거도 통과하고, DB가 둘 다 101로 반올림해 저장한다. 고객이 낸 돈과 장부가 조용히 달라진다(서브 에이전트 지적, 테스트로 재현)
+- **`compareTo`인 이유:** `equals`는 scale까지 비교해 1000과 1000.0을 다르다고 본다(뮤테이션으로 확인)
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -67,6 +89,10 @@ CUSTOMER_DEPOSIT  고객예금  LIABILITY     CREDIT
 | ① | 테스트에서 `SET CONSTRAINTS ... IMMEDIATE` 뒤 UPDATE·DELETE가 바로 검사되어 실패 | IMMEDIATE는 트랜잭션 끝까지 남는다. 검사 뒤 DEFERRED로 되돌림 |
 | ② | 테스트 먼저 작성: `ledger_accounts`가 없어 6개 실패 | V5 추가 후 통과 |
 | ② | enum에만 `FEE_INCOME` 추가: 코드·DB 비교 테스트 실패 | 되돌림 |
+| ③ | 검증 없는 `of`: 어긋난·빈·한쪽만·0 이하 섞인 줄로 전표가 만들어짐(4개 실패) | `requireBalanced` 추가 |
+| ③ | `compareTo` → `equals`: 처음 테스트 값 `1.0E+3`으로는 통과(0에 더하면 scale 0) | 테스트 값을 `1000.0`으로 바꾸자 실패. 되돌림 |
+| ③ | 검증 지적: 100.5 양쪽, 고객예금 줄 계좌 없음, null 계정·방향, null 전표 종류 → 전표가 만들어짐(4개 실패) | `Line` 생성자와 `of`에 검사 추가 |
+| ③ | JPA 트랜잭션에서 트리거 위반 | 커밋 때 `DataIntegrityViolationException`, SQLState 23514 |
 | ① | 트리거 부분을 하나씩 제거(줄 0개 조건, 전표 삭제 가드, DEFERRABLE, 헤더 트리거, UPDATE 감시) | 매번 해당 테스트가 실패. 되돌림 |
 
 ---
@@ -90,3 +116,9 @@ CHECK는 한 행만 본다. PostgreSQL에서는 제약 트리거(`CREATE CONSTRA
 
 **Q6. 정상 잔액 방향(normal balance)이 뭔가요?**
 계정 잔액이 늘어나는 쪽이다. 자산·비용은 차변, 부채·자본·수익은 대변이다. 계정 잔액은 정상 방향 합계에서 반대 방향 합계를 뺀다. 은행의 고객예금은 부채라서 대변 − 차변이 고객에게 돌려줄 돈이다.
+
+**Q7. 같은 규칙을 Java와 DB 양쪽에 두면 중복 아닌가요?**
+역할이 다르다. Java 검증은 잘못된 전표를 만드는 순간 이유와 함께 거부해 개발자와 오류 응답에 쓸모 있는 정보를 준다. DB 제약은 앱을 거치지 않는 쓰기(배치, 수동 SQL, 다른 서비스)까지 막는 마지막 방어선이다. 대신 둘이 어긋나지 않게 같은 경우를 양쪽 테스트로 확인한다.
+
+**Q8. 지연 제약에 걸리면 JPA에서는 언제, 어떤 예외가 나나요?**
+`flush` 때가 아니라 커밋할 때다. 이 프로젝트(Spring Boot 4.1, Hibernate)에서는 `DataIntegrityViolationException`("Unable to commit against JDBC Connection")으로 나오고, 원인 예외의 SQLState는 23514(check_violation)다. 서비스 메서드 안의 try-catch로는 잡을 수 없고 트랜잭션 경계 밖에서 받게 된다.

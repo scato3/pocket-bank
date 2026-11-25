@@ -45,18 +45,54 @@ class JournalEntryEntity {
 
     // 고객이 맡긴 돈은 은행이 돌려줘야 할 부채라 대변 고객예금, 들어온 현금은 자산이라 차변
     static JournalEntryEntity deposit(long accountId, BigDecimal amount, Instant postedAt) {
-        if (amount == null) {
-            throw new IllegalArgumentException("amount must not be null");
+        return of(
+                EntryType.DEPOSIT,
+                postedAt,
+                List.of(
+                        new Line(LedgerAccount.CASH, null, Side.DEBIT, amount),
+                        new Line(LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.CREDIT, amount)));
+    }
+
+    // 전표 종류마다 이름 있는 팩토리(deposit 등)가 이 메서드로 줄을 조합한다
+    static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> lines) {
+        if (entryType == null) {
+            throw new IllegalArgumentException("entryType must not be null");
         }
         if (postedAt == null) {
             throw new IllegalArgumentException("postedAt must not be null");
         }
+        requireBalanced(lines);
         JournalEntryEntity entry = new JournalEntryEntity();
-        entry.entryType = EntryType.DEPOSIT;
+        entry.entryType = entryType;
         entry.postedAt = postedAt.truncatedTo(ChronoUnit.MICROS); // 이유는 AccountEntity.open 과 같다
-        entry.lines.add(new JournalLineEntity(entry, LedgerAccount.CASH, null, Side.DEBIT, amount));
-        entry.lines.add(new JournalLineEntity(entry, LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.CREDIT, amount));
+        for (Line line : lines) {
+            entry.lines.add(
+                    new JournalLineEntity(entry, line.ledgerAccount(), line.accountId(), line.side(), line.amount()));
+        }
         return entry;
+    }
+
+    // V4 트리거도 커밋 때 같은 규칙을 본다. 여기서 먼저 막아 잘못된 전표가 DB 까지 가지 않게 한다
+    // 줄마다 금액이 양수이므로(Line 이 검사) 차변 합계 = 대변 합계면 차변·대변 줄이 각각 하나 이상 있다
+    private static void requireBalanced(List<Line> lines) {
+        if (lines == null || lines.isEmpty()) {
+            throw new IllegalArgumentException("journal entry must have lines");
+        }
+        BigDecimal debit = BigDecimal.ZERO;
+        BigDecimal credit = BigDecimal.ZERO;
+        for (Line line : lines) {
+            if (line == null) {
+                throw new IllegalArgumentException("journal line must not be null");
+            }
+            if (line.side() == Side.DEBIT) {
+                debit = debit.add(line.amount());
+            } else {
+                credit = credit.add(line.amount());
+            }
+        }
+        if (debit.compareTo(credit) != 0) {
+            throw new IllegalArgumentException("journal entry is not balanced");
+        }
     }
 
     Long getId() {
@@ -78,5 +114,25 @@ class JournalEntryEntity {
     // 값을 추가하면 V3 의 ck_journal_entries_entry_type 도 새 마이그레이션으로 함께 바꾼다
     enum EntryType {
         DEPOSIT
+    }
+
+    // 저장 전의 분개 줄 한 칸. V3 의 줄 단위 CHECK 와 같은 규칙을 만들 때 확인해 flush 때 DB 예외가 되기 전에 막는다
+    record Line(LedgerAccount ledgerAccount, Long accountId, Side side, BigDecimal amount) {
+
+        Line {
+            if (ledgerAccount == null || side == null) {
+                throw new IllegalArgumentException("ledgerAccount and side must not be null");
+            }
+            if ((ledgerAccount == LedgerAccount.CUSTOMER_DEPOSIT) != (accountId != null)) {
+                throw new IllegalArgumentException("only customer deposit lines must have an account");
+            }
+            if (amount == null || amount.signum() <= 0) {
+                throw new IllegalArgumentException("line amount must be positive");
+            }
+            // 소수는 DB 가 반올림해 저장한다(AccountEntity.requireWholeWon 참고). 차대가 맞아도 다른 금액이 남는다
+            if (amount.stripTrailingZeros().scale() > 0) {
+                throw new IllegalArgumentException("line amount must be a whole number of won");
+            }
+        }
     }
 }

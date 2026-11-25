@@ -1,14 +1,17 @@
 package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
+import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
 import jakarta.persistence.EntityManager;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -18,6 +21,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -31,6 +41,12 @@ class JournalEntryRepositoryTest {
 
     @Autowired
     EntityManager entityManager;
+
+    @Autowired
+    PlatformTransactionManager transactionManager;
+
+    @Autowired
+    JdbcClient jdbcClient;
 
     long accountId;
 
@@ -84,6 +100,45 @@ class JournalEntryRepositoryTest {
         assertThat(found.getLines())
                 .extracting(JournalLineEntity::getLedgerAccount)
                 .containsExactly(LedgerAccount.CASH, LedgerAccount.CUSTOMER_DEPOSIT);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void JPA_트랜잭션에서_DB_차대_검사에_걸리면_커밋할_때_예외가_난다() {
+        // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 금액을 바꿔 DB 트리거만 걸리게 한다
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        String accountNumber = "T-0000000202";
+        try {
+            assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+                        long newAccountId = ((Number) entityManager
+                                        .createNativeQuery(
+                                                "INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                                                        + " VALUES (:no, '홍길동', 'ACTIVE', now()) RETURNING id")
+                                        .setParameter("no", accountNumber)
+                                        .getSingleResult())
+                                .longValue();
+                        JournalEntryEntity saved = journalEntryRepository.save(
+                                JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW));
+                        entityManager.flush();
+                        entityManager
+                                .createNativeQuery("UPDATE journal_lines SET amount = 900"
+                                        + " WHERE journal_entry_id = :id AND side = 'CREDIT'")
+                                .setParameter("id", saved.getId())
+                                .executeUpdate();
+                    }))
+                    // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
+                    // (확인: 메시지 "Unable to commit against JDBC Connection")
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .satisfies(
+                            e -> assertThat(((SQLException) NestedExceptionUtils.getMostSpecificCause(e)).getSQLState())
+                                    .isEqualTo("23514")); // check_violation. V4 가 내는 오류 코드
+
+            // 계좌·전표·줄이 모두 롤백됐다
+            assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
+        } finally {
+            // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        }
     }
 
     @Test
