@@ -13,8 +13,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 // 정문이 서비스에 제대로 연결되고, 정문에 트랜잭션 설정을 잘못 얹지 않았는지 확인한다
 // (확인: AccountApi 에 @Transactional(readOnly = true)를 걸면 "cannot execute nextval() in a read-only transaction"으로 이 테스트가
@@ -38,6 +40,9 @@ class AccountApiTest {
     @Autowired
     JdbcClient jdbcClient;
 
+    @Autowired
+    PlatformTransactionManager transactionManager;
+
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED) // 운영처럼 정문 → 서비스가 스스로 트랜잭션을 연다
     void 정문으로_계좌를_개설하면_결과_객체를_받는다() {
@@ -56,10 +61,17 @@ class AccountApiTest {
                     .isEqualTo(1L);
         } finally {
             // 커밋된 데이터라 직접 지운다 (공유 컨테이너 규칙). 리포지토리는 domain 안이라 SQL 로 지운다
-            jdbcClient
+            // 트랜잭션 안에서 지워야 커밋된다. 이유는 AccountServiceTest.deleteCommitted
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> jdbcClient
                     .sql("DELETE FROM accounts WHERE account_number = :no")
                     .param("no", result.accountNumber())
-                    .update();
+                    .update());
+            assertThat(jdbcClient
+                            .sql("SELECT COUNT(*) FROM accounts WHERE account_number = :no")
+                            .param("no", result.accountNumber())
+                            .query(Long.class)
+                            .single())
+                    .isZero();
         }
     }
 }

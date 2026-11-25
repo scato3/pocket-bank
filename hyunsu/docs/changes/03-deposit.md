@@ -1,6 +1,6 @@
 # 03. 입금 + 원장 (진행 중)
 
-- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), ③-b는 커밋 전
+- 커밋: `b1da65a`(①), `f303391`(②-a), `590e830`(②-b), `12bcb12`(③-a), `aa1ad46`(③-b), 테스트 정리 수정은 커밋 전
 - 검증: `./gradlew check` 종료 코드 0, 테스트 70개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `03-deposit-1.md`부터 있다
@@ -185,6 +185,7 @@ public AccountResult deposit(String accountNumber, BigDecimal amount) {
 | ③-b | `save(account)`로 메움: 원장 저장 실패에도 잔액 `1000` | `save`를 빼고 `@Transactional`로 롤백 확인 |
 | ③-b | 원장에 받은 `1E+3`을 그대로 넘김: 정수 금액 테스트 실패 | 엔티티가 돌려준 `won`(scale 0)을 넘김 |
 | ③-b | 트랜잭션 밖 `JdbcClient` DELETE가 `deleted=2` 후에도 행이 남음(`auto-commit: false`) | 테스트 정리를 `TransactionTemplate` 안에서 실행 |
+| 정리 | 기존 `AccountApiTest`·`AccountControllerTest` 정리 뒤 "남은 계좌 0건" 단언: 6개 모두 `expected 0 but was 1` | 정리 DELETE를 `TransactionTemplate` 안에서 실행(`03-review-fixes.md`) |
 | ① | 한 테스트에서 거부되는 INSERT 두 번을 단언하자, 두 번째가 `UncategorizedSQLException`으로 실패 | PostgreSQL은 오류가 난 트랜잭션의 이후 SQL을 모두 거부한다(`current transaction is aborted`). 테스트 하나에 거부 INSERT 하나로 나눴다 |
 
 ---

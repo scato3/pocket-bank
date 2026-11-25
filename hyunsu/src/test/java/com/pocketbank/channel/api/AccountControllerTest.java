@@ -14,6 +14,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 // HealthControllerTest 와 같은 설정이라 스프링 컨텍스트를 함께 쓴다
 @SpringBootTest(webEnvironment = RANDOM_PORT)
@@ -27,10 +29,21 @@ class AccountControllerTest {
     @Autowired
     JdbcClient jdbcClient;
 
+    @Autowired
+    PlatformTransactionManager transactionManager;
+
     @AfterEach
     void 커밋된_계좌_지우기() {
         // 실제 HTTP 요청이라 계좌가 커밋된다. 공유 컨테이너 규칙에 따라 테스트가 만든 계좌를 지운다
-        jdbcClient.sql("DELETE FROM accounts WHERE account_number LIKE '100-%'").update();
+        // 트랜잭션 안에서 지워야 커밋된다. 이유는 AccountServiceTest.deleteCommitted
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> jdbcClient
+                .sql("DELETE FROM accounts WHERE account_number LIKE '100-%'")
+                .update());
+        assertThat(jdbcClient
+                        .sql("SELECT COUNT(*) FROM accounts WHERE account_number LIKE '100-%'")
+                        .query(Long.class)
+                        .single())
+                .isZero();
     }
 
     @Test
