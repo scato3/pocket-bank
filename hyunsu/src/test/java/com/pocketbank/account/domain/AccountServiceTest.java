@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
@@ -16,7 +17,6 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -29,7 +29,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -154,7 +153,7 @@ class AccountServiceTest {
             assertThat(balanceOf(accountId)).isEqualTo("1000");
             assertThat(journalLineCountOf(accountId)).isEqualTo(1L);
         } finally {
-            deleteCommitted(accountId);
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 
@@ -175,7 +174,7 @@ class AccountServiceTest {
             assertThat(balanceOf(accountId)).isEqualTo("0");
             assertThat(journalLineCountOf(accountId)).isZero();
         } finally {
-            deleteCommitted(accountId);
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 
@@ -231,32 +230,5 @@ class AccountServiceTest {
                 .param("id", accountId)
                 .query(Long.class)
                 .single();
-    }
-
-    // 커밋된 데이터라 직접 지운다. 외래 키 때문에 줄 → 전표 → 계좌 순서여야 한다
-    // 트랜잭션 안에서 지운다. application.yml 의 auto-commit: false 때문에 트랜잭션 밖의 JdbcClient DELETE 는
-    // 커밋되지 않고 커넥션 반납 때 사라진다(확인: 줄 DELETE 가 2행을 지웠다고 나온 뒤 다음 테스트에서 줄이 그대로 있었다)
-    private void deleteCommitted(long accountId) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            List<Long> entryIds = jdbcClient
-                    .sql("SELECT DISTINCT journal_entry_id FROM journal_lines WHERE account_id = :id")
-                    .param("id", accountId)
-                    .query(Long.class)
-                    .list();
-            if (!entryIds.isEmpty()) {
-                jdbcClient
-                        .sql("DELETE FROM journal_lines WHERE journal_entry_id IN (:ids)")
-                        .param("ids", entryIds)
-                        .update();
-                jdbcClient
-                        .sql("DELETE FROM journal_entries WHERE id IN (:ids)")
-                        .param("ids", entryIds)
-                        .update();
-            }
-            jdbcClient
-                    .sql("DELETE FROM accounts WHERE id = :id")
-                    .param("id", accountId)
-                    .update();
-        });
     }
 }

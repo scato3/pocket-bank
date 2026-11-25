@@ -2,11 +2,11 @@ package com.pocketbank.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.domain.AccountService;
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -18,7 +18,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 // 정문이 서비스에 제대로 연결되고, 정문에 트랜잭션 설정을 잘못 얹지 않았는지 확인한다
 // (확인: AccountApi 에 @Transactional(readOnly = true)를 걸면 개설은 "cannot execute nextval() in a read-only transaction",
@@ -93,36 +92,8 @@ class AccountApiTest {
         }
     }
 
-    // 커밋된 데이터라 직접 지운다(공유 컨테이너 규칙). 리포지토리는 domain 안이라 SQL 로 지운다
-    // 순서와 트랜잭션이 필요한 이유는 AccountServiceTest.deleteCommitted
     private void deleteCommitted(String accountNumber) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            List<Long> entryIds = jdbcClient
-                    .sql("SELECT DISTINCT journal_entry_id FROM journal_lines WHERE account_id ="
-                            + " (SELECT id FROM accounts WHERE account_number = :no)")
-                    .param("no", accountNumber)
-                    .query(Long.class)
-                    .list();
-            if (!entryIds.isEmpty()) {
-                jdbcClient
-                        .sql("DELETE FROM journal_lines WHERE journal_entry_id IN (:ids)")
-                        .param("ids", entryIds)
-                        .update();
-                jdbcClient
-                        .sql("DELETE FROM journal_entries WHERE id IN (:ids)")
-                        .param("ids", entryIds)
-                        .update();
-            }
-            jdbcClient
-                    .sql("DELETE FROM accounts WHERE account_number = :no")
-                    .param("no", accountNumber)
-                    .update();
-        });
-        assertThat(jdbcClient
-                        .sql("SELECT COUNT(*) FROM accounts WHERE account_number = :no")
-                        .param("no", accountNumber)
-                        .query(Long.class)
-                        .single())
-                .isZero();
+        CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
     }
 }
