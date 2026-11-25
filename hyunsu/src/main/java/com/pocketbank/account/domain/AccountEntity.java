@@ -62,15 +62,52 @@ class AccountEntity {
 
     // 채널계 검증과 별개로 여기서도 지킨다. 공백만 있는 문자열은 DB 의 NOT NULL 로 못 막는다
     private static String requireText(String value, String name, int maxLength) {
-        if (value == null || value.isBlank()) {
+        if (value == null) {
             throw new IllegalArgumentException(name + " must not be blank");
         }
-        String trimmed = value.strip(); // trim() 과 달리 전각 공백 같은 유니코드 공백도 지운다
+        // 앞뒤 공백·줄바꿈·탭은 지운다(복사·붙여넣기로 흔히 붙는다). 그 뒤 가운데 남은 숨은 문자는 거부한다
+        String trimmed = stripUnicodeSpaces(value);
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+        // 제어 문자(NUL 등)는 PostgreSQL 이 저장을 거부해 500 이 되고, 서식 문자(폭 없는 공백, ZWJ 등)·
+        // 줄·문단 구분자·짝 없는 서로게이트는 보이지 않거나 깨진 글자로 저장된다
+        // 서식 문자를 모두 거부하므로 ZWNJ 가 들어간 페르시아어 이름, 가족 이모지 시퀀스도 거부된다(의도한 결정)
+        if (trimmed.codePoints().anyMatch(AccountEntity::isForbiddenChar)) {
+            throw new IllegalArgumentException(name + " must not contain control or invisible characters");
+        }
         // length() 는 이모지·확장 한자를 2로 센다. VARCHAR 와 같은 글자 수 기준으로 센다
         if (trimmed.codePointCount(0, trimmed.length()) > maxLength) {
             throw new IllegalArgumentException(name + " must be at most " + maxLength + " characters");
         }
         return trimmed;
+    }
+
+    private static boolean isForbiddenChar(int codePoint) {
+        int type = Character.getType(codePoint);
+        return type == Character.CONTROL
+                || type == Character.FORMAT
+                || type == Character.SURROGATE
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR;
+    }
+
+    // strip() 은 NBSP(U+00A0) 같은 유니코드 공백을 지우지 못해서 isSpaceChar 까지 공백으로 본다
+    // 서로게이트 쌍의 반쪽은 공백으로 판정되지 않아 char 단위로 잘라도 글자가 깨지지 않는다
+    private static String stripUnicodeSpaces(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && isSpace(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && isSpace(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean isSpace(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
     String getAccountNumber() {

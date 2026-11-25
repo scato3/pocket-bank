@@ -41,7 +41,7 @@ class AccountEntityTest {
 
     @Test
     void 전각_공백도_앞뒤에서_제거된다() {
-        // 한글 입력기에서 들어가는 전각 공백(U+3000). trim() 은 U+0020 이하만 지워서 strip() 을 trim() 으로 바꾸면 실패한다
+        // 한글 입력기에서 들어가는 전각 공백(U+3000). 공백 제거를 trim() 으로 바꾸면 실패한다(trim() 은 U+0020 이하만 지운다)
         AccountEntity account = AccountEntity.open("100-0000000001", "\u3000홍길동\u3000", NOW);
 
         assertThat(account.getOwnerName()).isEqualTo("홍길동");
@@ -68,6 +68,44 @@ class AccountEntityTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AccountEntity.open("100-0000000001", null, NOW))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 이름에_제어_문자나_보이지_않는_문자가_있으면_개설할_수_없다() {
+        // NUL 은 검증을 다 통과한 뒤 PostgreSQL 이 저장을 거부해 500 이 났다(⑤-a 검증에서 확인)
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u0000길동", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u0007", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        // 폭 없는 공백(서식 문자)과 짝 없는 서로게이트는 화면에 안 보이거나 깨진 글자로 저장된다
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u200B길동", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\uD800", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        // 가운데 줄바꿈·줄 구분자는 화면에서 줄이 바뀌어 보인다
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\n길동", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u2028길동", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        // 서식 문자 전체 거부는 의도한 결정이다: ZWJ 로 이은 이모지 시퀀스도 거부된다
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "\uD83D\uDC68\u200D\uD83D\uDC69", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 앞뒤_줄바꿈과_탭은_지우고_저장한다() {
+        // 복사·붙여넣기로 끝에 줄바꿈이 붙는 경우가 흔하다. 앞뒤는 받아 주고 가운데만 거부한다
+        assertThat(AccountEntity.open("100-0000000001", "\t홍길동\r\n", NOW).getOwnerName())
+                .isEqualTo("홍길동");
+    }
+
+    @Test
+    void 유니코드_공백만_있는_이름은_빈_이름으로_본다() {
+        // NBSP(U+00A0)는 Character.isWhitespace 가 false 라 isBlank·strip 이 공백으로 보지 않는다
+        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "\u00A0\u00A0", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(AccountEntity.open("100-0000000001", "\u00A0홍길동\u00A0", NOW).getOwnerName())
+                .isEqualTo("홍길동");
     }
 
     @Test
