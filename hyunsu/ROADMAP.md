@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기 완료).
+- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀 완료).
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -170,7 +170,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ①-a 전역 오류 처리기 (`ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId`. Spring 기본 오류 본문을 버려 요청 경로(계좌번호)가 나가지 않음)
   - ✅ ①-b 성공 응답 감싸기 (`AccountController`의 개설·입금 응답을 `ApiResponse.success()`로. 채널계가 `shared`에 의존하도록 허용)
   - ✅ ①-b2 `HealthController` 응답도 `ApiResponse.success()`로 감싸기 (결정 5번 "성공·실패 모두"에 맞춘다. `/api/health`의 실패 응답은 이미 봉투다)
-  - ⬜ ①-c 업무 오류 (`BusinessException`, 없는 계좌는 404 `ACCOUNT_NOT_FOUND`)
+  - ✅ ①-c1 업무 오류의 틀 (`BusinessException` + 전역 처리기가 `ErrorCode`의 상태·코드로 응답, INFO 로그)
+  - ⬜ ①-c2 없는 계좌는 404 `ACCOUNT_NOT_FOUND` (`AccountService`가 `BusinessException`을 던짐)
   - ⬜ ①-d 임시 처리기 제거 (엔티티의 입력 거부를 업무 오류로, `AccountController`의 `IllegalArgumentException` 처리기 삭제)
   - ⬜ ② 출금 규칙과 전표 (`AccountEntity.withdraw`, 출금 전표, `entry_type` CHECK에 `WITHDRAWAL` 추가)
   - ⬜ ③ 출금 서비스·정문·HTTP API (422 `INSUFFICIENT_BALANCE`)

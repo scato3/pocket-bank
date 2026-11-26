@@ -1,6 +1,6 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b 완료(커밋 `fc613d2`), ①-b2 완료(커밋 전). ①-c 업무 오류, ①-d 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
+- 진행: ①-a·①-b 완료(커밋 `fc613d2`), ①-b2 완료(커밋 `b82bfcb`), ①-c1 완료(커밋 전). ①-c2 없는 계좌 404, ①-d 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
 - 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
@@ -14,6 +14,7 @@
 | ①-a | `ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId` | 프론트엔드가 오류를 한 방식으로 처리하고, 내부 예외 메시지와 요청 경로의 계좌번호는 응답으로 나가지 않는다 |
 | ①-b | `AccountController`의 개설·입금 응답을 `ApiResponse.success()`로 감쌈 | 성공과 실패가 같은 모양이라 프론트의 응답 처리 코드가 하나로 끝난다 |
 | ①-b2 | `HealthController` 응답도 `ApiResponse.success()`로 감쌈 | 같은 `/api/**` 아래에서 이 API만 다른 모양이면 프론트가 예외로 다뤄야 한다 |
+| ①-c1 | `BusinessException` + 전역 처리기의 업무 오류 처리 | 업무 규칙이 거부한 요청을 `ErrorCode`에 정한 4xx와 `code`로 응답한다. 500으로 떨어지지 않는다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -78,6 +79,28 @@ ApiResponse<AccountResponse> open(@Valid @RequestBody OpenAccountRequest request
 - **HTTP 상태도 그대로:** 개설은 201, 입금은 200이다. 봉투는 본문 모양만 바꾼다.
 - **모듈 의존 허용:** 채널계는 `allowedDependencies`에 적힌 모듈만 쓸 수 있다. `"shared"`를 넣지 않으면 `ModularityTest`가 실패한다(직접 확인). 허용 목록을 두는 이유는 채널계가 몰래 다른 모듈 내부를 쓰지 못하게 하기 위해서다.
 
+### 2-5. `BusinessException` — 업무 오류 (①-c1)
+
+```java
+public class BusinessException extends RuntimeException {
+    private final ErrorCode errorCode;
+    public BusinessException(ErrorCode errorCode) { super(errorCode.message()); this.errorCode = errorCode; }
+}
+
+@ExceptionHandler(BusinessException.class)
+ResponseEntity<Object> handleBusiness(BusinessException e) {
+    log.info("business error code={}", e.errorCode());
+    return json(e.errorCode().status(), new HttpHeaders(), ApiResponse.failure(e.errorCode()));
+}
+```
+
+- **업무 오류와 예상 못 한 오류를 나누는 이유:** "잔액이 부족합니다"는 고객이 금액을 바꾸면 해결되는 정상적인 거절이다. NPE나 DB 연결 끊김은 개발자가 고쳐야 하는 장애다. 둘을 같은 500·ERROR로 다루면 장애 알림이 정상 거절로 뒤덮여 진짜 장애를 놓친다.
+- **어떤 상태 코드인지는 `ErrorCode`가 정한다:** 서비스는 `throw new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND)`만 쓰고 HTTP를 모른다. 처리기가 `ErrorCode`에서 상태(404)와 `code`를 꺼내 응답한다.
+- **`RuntimeException`인 이유:** Spring의 `@Transactional`은 기본적으로 unchecked 예외에만 롤백한다. checked 예외로 만들면 잔액을 바꾼 뒤 던져도 그대로 커밋될 수 있다.
+- **4xx만 담는다:** 생성자가 5xx `ErrorCode`를 거부한다. 5xx를 업무 오류로 던지면 INFO 로그만 남고 `traceId` 없이 500이 나가, 장애를 놓친다.
+- **하위 클래스(`AccountNotFoundException` 등)를 만들지 않은 이유:** 응답에 필요한 정보는 `ErrorCode` 하나로 충분하다. 오류마다 클래스를 만들면 파일만 늘어난다. 오류에 따라 다른 추가 정보가 필요해지면 그때 나눈다.
+- **처리기 선택:** 같은 처리기 안에서는 예외 계층에서 더 가까운 처리기가 먼저 선택된다. `BusinessException`은 `Exception.class`보다 가까우므로 업무 오류는 `handleBusiness`로 간다. 이 처리기가 없으면 `handleUnexpected`로 떨어져 500이 된다(테스트로 확인).
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -91,6 +114,8 @@ ApiResponse<AccountResponse> open(@Valid @RequestBody OpenAccountRequest request
 | 개설·입금 응답에 `$.code`·`$.data`가 없음(9개 실패) | 컨트롤러가 `ApiResponse.success()`로 감싸 응답 | 통과 |
 | 채널계가 `shared`를 쓰자 `ModularityTest` 실패 | `allowedDependencies`에 `"shared"` 추가 | 통과 |
 | 헬스 체크 응답에 `$.code`·`$.data`가 없음(1개 실패) | `HealthController`가 `ApiResponse.success()`로 감싸 응답 | 통과 |
+| `BusinessException(NOT_FOUND)`를 던지면 404가 아니라 500 | `@ExceptionHandler(BusinessException.class)` 추가 | 통과 |
+| `BusinessException(INTERNAL_ERROR)`가 만들어짐 | 생성자에서 4xx가 아니면 거부 | 통과 |
 
 ---
 
@@ -113,3 +138,9 @@ Spring 기본 오류 본문은 요청 경로를 담습니다(`instance`, 없는 
 
 **Q6. 성공 응답까지 봉투로 감싸면 뭐가 좋고 뭐가 아쉬운가요?**
 프론트는 `code`·`message`·`data` 한 모양만 다루면 되고, 공통 응답 처리 코드를 하나로 만들 수 있습니다. 대신 본문이 한 겹 깊어지고(`data.balance`), HTTP 상태만으로 충분한 정보를 `code: "SUCCESS"`로 한 번 더 보냅니다. 이 프로젝트는 프론트 처리의 일관성을 골랐습니다.
+
+**Q7. 업무 오류와 시스템 오류를 왜 나누나요?**
+업무 오류(잔액 부족, 계좌 없음)는 클라이언트가 고칠 수 있는 4xx이고, 시스템 오류(NPE, DB 장애)는 서버가 고쳐야 하는 5xx입니다. 업무 오류는 INFO로만 남기고 알림을 보내지 않고, 시스템 오류만 ERROR 로그와 Sentry로 보냅니다. 섞으면 하루 수천 건의 잔액 부족이 알림을 덮어 진짜 장애를 놓칩니다.
+
+**Q8. 업무 예외를 checked 예외로 만들면 어떤 문제가 있나요?**
+Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 롤백합니다. checked 예외는 던져도 커밋됩니다. 출금 도중 잔액을 바꾼 뒤 checked 예외를 던지면 잔액 변경이 그대로 저장될 수 있습니다. `rollbackFor`를 매번 붙이는 대신 업무 예외를 `RuntimeException`으로 만듭니다.

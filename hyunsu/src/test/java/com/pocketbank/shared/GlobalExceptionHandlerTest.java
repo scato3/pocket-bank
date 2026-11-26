@@ -1,6 +1,7 @@
 package com.pocketbank.shared;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -47,6 +48,26 @@ class GlobalExceptionHandlerTest {
                 .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
         // 예외 메시지(SQL·내부 값)와 요청 경로의 계좌번호가 응답에 나가지 않는다
         assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
+    }
+
+    @Test
+    void 업무_오류는_ErrorCode의_상태와_코드로_응답한다() {
+        MvcTestResult result = mockMvc.get()
+                .uri("/test/accounts/{no}/business-error", ACCOUNT_NUMBER)
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.NOT_FOUND).hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON);
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("NOT_FOUND");
+        assertThat(result).bodyJson().extractingPath("$.message").isEqualTo("요청한 API 가 없습니다");
+        assertThat(result).bodyJson().extractingPath("$.data").isNull();
+        assertThat(result).bodyText().doesNotContain(ACCOUNT_NUMBER);
+    }
+
+    @Test
+    void 업무_오류는_5xx_코드로_만들_수_없다() {
+        // 5xx 를 업무 오류로 던지면 INFO 로그만 남고 traceId·ERROR 로그 없이 500 이 나간다
+        assertThatThrownBy(() -> new BusinessException(ErrorCode.INTERNAL_ERROR))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -117,6 +138,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/accounts/{no}/fail")
         void fail(@PathVariable String no) {
             throw new IllegalStateException("SELECT * FROM accounts WHERE account_number = '" + no + "'");
+        }
+
+        @GetMapping("/test/accounts/{no}/business-error")
+        void businessError(@PathVariable String no) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
         }
 
         @PostMapping("/test/accounts/{no}")

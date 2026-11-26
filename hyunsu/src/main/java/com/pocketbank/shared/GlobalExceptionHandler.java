@@ -18,6 +18,14 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    // 예상한 실패라 INFO 로만 남긴다. ERROR 로 남기면 잔액 부족 같은 정상 거절이 장애 알림을 뒤덮는다
+    // 없으면 아래 Exception 처리기로 떨어져 500 이 된다(테스트로 확인)
+    @ExceptionHandler(BusinessException.class)
+    ResponseEntity<Object> handleBusiness(BusinessException e) {
+        log.info("business error code={}", e.errorCode());
+        return json(e.errorCode().status(), new HttpHeaders(), ApiResponse.failure(e.errorCode()));
+    }
+
     // 처리기가 없으면 예외가 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> handleUnexpected(Exception e) {
