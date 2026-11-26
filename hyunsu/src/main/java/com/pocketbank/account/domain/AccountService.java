@@ -50,6 +50,17 @@ public class AccountService {
         return toResult(account);
     }
 
+    // 트랜잭션이 필요한 이유와 락이 없는 문제(레슨 5)는 deposit 과 같다. 동시 출금은 AccountEntity.withdraw 참고
+    @Transactional
+    public AccountResult withdraw(String accountNumber, BigDecimal amount) {
+        AccountEntity account = accountRepository
+                .findByAccountNumber(accountNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
+        BigDecimal won = account.withdraw(amount);
+        journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
+        return toResult(account);
+    }
+
     // 엔티티 getter 가 이 패키지 안에서만 보이므로 결과 객체로의 변환은 여기서 한다
     private static AccountResult toResult(AccountEntity account) {
         return new AccountResult(

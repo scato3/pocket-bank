@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -36,7 +37,12 @@ import org.springframework.transaction.annotation.Transactional;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 // @DataJpaTest 는 @Service 와 운영 ClockConfig 를 스캔하지 않아 직접 넣는다. Clock 빈은 FixedClockConfig 하나다
-@Import({TestcontainersConfiguration.class, AccountService.class, AccountServiceTest.FixedClockConfig.class})
+@Import({
+    TestcontainersConfiguration.class,
+    AccountService.class,
+    LedgerReconciliation.class,
+    AccountServiceTest.FixedClockConfig.class
+})
 class AccountServiceTest {
 
     static final Instant FIXED_NOW = Instant.parse("2026-11-17T09:00:00Z");
@@ -64,6 +70,9 @@ class AccountServiceTest {
 
     @Autowired
     JdbcClient jdbcClient;
+
+    @Autowired
+    LedgerReconciliation ledgerReconciliation;
 
     @Autowired
     PlatformTransactionManager transactionManager;
@@ -136,14 +145,7 @@ class AccountServiceTest {
         assertThat(result.balance()).isEqualByComparingTo("1000");
         long accountId = accountIdOf(accountNumber);
         assertThat(balanceOf(accountId)).isEqualTo("1000");
-        assertThat(jdbcClient
-                        .sql("SELECT l.ledger_account || ':' || l.side || ':' || l.amount FROM journal_lines l"
-                                + " WHERE l.journal_entry_id IN (SELECT journal_entry_id FROM journal_lines"
-                                + " WHERE account_id = :id) ORDER BY l.id")
-                        .param("id", accountId)
-                        .query(String.class)
-                        .list())
-                .containsExactly("CASH:DEBIT:1000", "CUSTOMER_DEPOSIT:CREDIT:1000");
+        assertThat(journalLinesOf(accountId)).containsExactly("CASH:DEBIT:1000", "CUSTOMER_DEPOSIT:CREDIT:1000");
     }
 
     @Test
@@ -225,6 +227,96 @@ class AccountServiceTest {
                         BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
 
         verify(journalEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void 출금하면_잔액이_줄고_차변_고객예금_대변_현금_전표가_남는다() {
+        String accountNumber = accountService.open("홍길동").accountNumber();
+        accountService.deposit(accountNumber, new BigDecimal("1000"));
+
+        AccountResult result = accountService.withdraw(accountNumber, new BigDecimal("300"));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(result.balance()).isEqualByComparingTo("700");
+        long accountId = accountIdOf(accountNumber);
+        assertThat(balanceOf(accountId)).isEqualTo("700");
+        assertThat(journalLinesOf(accountId))
+                .containsExactly(
+                        "CASH:DEBIT:1000",
+                        "CUSTOMER_DEPOSIT:CREDIT:1000",
+                        "CUSTOMER_DEPOSIT:DEBIT:300",
+                        "CASH:CREDIT:300");
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 트랜잭션_밖에서_출금하면_잔액과_원장이_함께_커밋되고_대사가_맞는다() {
+        // 커밋해야 V4 차대 트리거가 돈다. 대사는 원장으로 계산한 잔액(대변 1000 − 차변 300)과 계좌 잔액을 비교한다
+        String accountNumber = accountService.open("박영희").accountNumber();
+        long accountId = accountIdOf(accountNumber);
+        try {
+            accountService.deposit(accountNumber, new BigDecimal("1000"));
+            accountService.withdraw(accountNumber, new BigDecimal("300"));
+
+            assertThat(balanceOf(accountId)).isEqualTo("700");
+            assertThat(journalLineCountOf(accountId)).isEqualTo(2L);
+            assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+        } finally {
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 출금_원장_저장이_실패하면_잔액도_그대로다() {
+        String accountNumber = accountService.open("박영희").accountNumber();
+        long accountId = accountIdOf(accountNumber);
+        try {
+            accountService.deposit(accountNumber, new BigDecimal("1000"));
+            doThrow(new IllegalStateException("원장 저장 실패"))
+                    .when(journalEntryRepository)
+                    .save(any());
+
+            assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("300")))
+                    .isInstanceOf(IllegalStateException.class);
+
+            assertThat(balanceOf(accountId)).isEqualTo("1000");
+            assertThat(journalLineCountOf(accountId)).isEqualTo(1L); // 입금분만
+        } finally {
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        }
+    }
+
+    @Test
+    void 잔액보다_큰_출금은_INSUFFICIENT_BALANCE이고_원장을_쓰지_않는다() {
+        String accountNumber = accountService.open("홍길동").accountNumber();
+        accountService.deposit(accountNumber, new BigDecimal("1000"));
+
+        assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("1001")))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
+
+        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+    }
+
+    @Test
+    void 없는_계좌에서는_출금할_수_없다() {
+        assertThatThrownBy(() -> accountService.withdraw("100-9999999999", new BigDecimal("1000")))
+                .isInstanceOfSatisfying(
+                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
+
+        verify(journalEntryRepository, never()).save(any());
+    }
+
+    private List<String> journalLinesOf(long accountId) {
+        return jdbcClient
+                .sql("SELECT l.ledger_account || ':' || l.side || ':' || l.amount FROM journal_lines l"
+                        + " WHERE l.journal_entry_id IN (SELECT journal_entry_id FROM journal_lines"
+                        + " WHERE account_id = :id) ORDER BY l.id")
+                .param("id", accountId)
+                .query(String.class)
+                .list();
     }
 
     private long accountIdOf(String accountNumber) {

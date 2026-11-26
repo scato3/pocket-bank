@@ -1,7 +1,7 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`), ②-a(`7363a16`) 커밋. ②-b 완료(커밋 전). ③ 출금 API가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 125개 통과(②-b 기준)
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`), ②-a(`7363a16`), ②-b(`052b858`) 커밋. ③-a 완료(커밋 전). ③-b 출금 HTTP API가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 130개 통과(③-a 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
 
@@ -21,6 +21,7 @@
 | ①-d3 | `AccountController`의 임시 `IllegalArgumentException` 처리기 삭제 | 서버 버그가 400(고객 잘못)으로 숨지 않고 500 + `traceId` + ERROR 로그로 드러난다 |
 | ②-a | `AccountEntity.withdraw`: 금액 규칙은 입금과 같고, 잔액보다 크면 `INSUFFICIENT_BALANCE`(422) | 잔액이 음수가 되지 않는다. 금액 오류와 잔액 부족을 `code`로 나눠 안내한다 |
 | ②-b | 출금 전표(차변 고객예금 / 대변 현금) + V6에서 `entry_type` CHECK에 `WITHDRAWAL` 추가 | 출금도 원장에 남아, 원장 합계로 잔액을 다시 계산할 수 있다 |
+| ③-a | `AccountService.withdraw`(`@Transactional`): 잔액 차감 + 출금 전표 저장, 정문 `AccountApi.withdraw` | 잔액과 원장이 함께 바뀌거나 함께 그대로다. 출금 뒤에도 대사가 맞는다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -226,6 +227,25 @@ ALTER TABLE journal_entries
 - **빠뜨림을 막는 테스트:** `EntryType`의 모든 값을 DB에 넣어 보는 테스트를 두었다. 다음 전표 종류(이체 등)를 enum에 넣고 마이그레이션을 빠뜨리면 바로 실패한다.
 - **다른 검사는 그대로 맞는다:** 차대 일치 트리거(V4)는 방향과 상관없이 합계만 보고, 고객예금 줄에만 계좌가 있어야 한다는 V3 CHECK도 출금 전표가 지킨다.
 
+
+### 2-12. `AccountService.withdraw` — 잔액과 원장을 한 트랜잭션으로 (③-a)
+
+```java
+@Transactional
+public AccountResult withdraw(String accountNumber, BigDecimal amount) {
+    AccountEntity account = accountRepository.findByAccountNumber(accountNumber)
+            .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
+    BigDecimal won = account.withdraw(amount);
+    journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
+    return toResult(account);
+}
+```
+
+- **예시:** 1,000원 계좌에서 300원 출금. 계좌 잔액 700원, 원장에 [고객예금 차변 300 / 현금 대변 300] 전표가 남는다. 대사(`LedgerReconciliation`)로 원장 잔액(대변 1,000 − 차변 300)과 계좌 잔액이 같은지 확인한다.
+- **트랜잭션이 없으면:** 조회한 계좌가 영속성 컨텍스트에서 떨어져 잔액 변경이 저장되지 않는다(테스트에서 1,000원 그대로). 이를 `save`로 메우면 잔액 저장과 원장 저장이 따로 커밋돼, 원장 저장이 실패해도 잔액만 줄어든다. 입금과 같은 이유다(레슨 3).
+- **잔액 부족이면:** 엔티티가 잔액을 바꾸기 전에 `BusinessException`을 던지고 원장 저장 줄까지 가지 않는다. `RuntimeException`이라 트랜잭션도 롤백된다.
+- **정문(`AccountApi`):** 채널계는 계정계 내부(`domain` 패키지)를 직접 부르지 않고 정문만 부른다. 정문은 전달만 하고 트랜잭션은 서비스가 연다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -247,6 +267,7 @@ ALTER TABLE journal_entries
 | 정문이 서버 버그(`IllegalArgumentException`)를 던지면 500이 아니라 `ProblemDetail` 400(1개 실패) | 컨트롤러의 임시 처리기 삭제 | 통과 |
 | 검사 없는 `withdraw`: 잔액 1000원에서 1001원 출금이 통과해 잔액 −1, 0·소수 금액도 통과(3개 실패) | 금액 검사(`requireWholeWon`) 후 `compareTo`로 잔액 비교, 부족하면 `INSUFFICIENT_BALANCE` | 통과 |
 | enum에만 `WITHDRAWAL`을 넣고 출금 전표를 저장하자 `ck_journal_entries_entry_type` 위반(`DataIntegrityViolationException`) | V6에서 CHECK를 지우고 `WITHDRAWAL`을 포함해 다시 만듦 | 통과 |
+| 트랜잭션·원장 없는 첫 `withdraw`: 전표가 없고, 트랜잭션 밖에서는 잔액 변경이 저장되지 않음(1000 그대로), 원장 저장 실패를 만들어도 예외가 없음(3개 실패) | `@Transactional` + `JournalEntryEntity.withdrawal` 저장 | 통과 |
 
 ---
 
@@ -293,3 +314,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q14. 출금을 원장에 어떻게 적나요? 금액을 음수로 적으면 안 되나요?**
 출금은 입금의 반대 방향 전표입니다. 차변 고객예금(은행이 돌려줄 부채가 줄어듦), 대변 현금(자산이 나감)으로 같은 금액을 적습니다. 금액은 항상 양수이고 방향은 차변·대변으로만 나타냅니다. 음수를 허용하면 "차변 −300"과 "대변 300"처럼 같은 거래를 두 가지로 적을 수 있어서, 차대 합계 검사와 계정 잔액 계산이 표기 방식에 따라 달라집니다.
+
+**Q15. 잔액 변경과 원장 기록을 한 트랜잭션으로 묶지 않으면 어떤 일이 생기나요?**
+원장 저장이 실패했는데 잔액만 줄어든 상태로 커밋될 수 있습니다. 고객 돈은 나갔는데 왜 나갔는지 기록이 없어서, 원장으로 잔액을 다시 계산하면 계좌 잔액과 어긋납니다(대사 불일치). 반대로 잔액 저장이 실패하고 원장만 남아도 어긋납니다. 둘을 한 트랜잭션에 넣으면 둘 다 반영되거나 둘 다 롤백됩니다. 테스트에서는 원장 저장소가 예외를 던지게 만들어, 잔액이 그대로인지 확인합니다.
