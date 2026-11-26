@@ -1,6 +1,6 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b 완료(커밋 `fc613d2`), ①-b2 완료(커밋 `b82bfcb`), ①-c1 완료(커밋 `a75ab4d`), ①-c2 완료(커밋 전). ①-d 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`) 커밋. ①-d1 완료(커밋 전). ①-d2 금액 거부, ①-d3 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
 - 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
@@ -16,6 +16,7 @@
 | ①-b2 | `HealthController` 응답도 `ApiResponse.success()`로 감쌈 | 같은 `/api/**` 아래에서 이 API만 다른 모양이면 프론트가 예외로 다뤄야 한다 |
 | ①-c1 | `BusinessException` + 전역 처리기의 업무 오류 처리 | 업무 규칙이 거부한 요청을 `ErrorCode`에 정한 4xx와 `code`로 응답한다. 500으로 떨어지지 않는다 |
 | ①-c2 | 없는 계좌 입금을 `IllegalArgumentException`(400) 대신 `BusinessException(ACCOUNT_NOT_FOUND)`(404)로 | 프론트가 "입력이 틀렸다"와 "계좌가 없다"를 `code`로 구분해 다른 안내를 보여 줄 수 있다 |
+| ①-d1 | 엔티티가 이름을 거부하면 `BusinessException(INVALID_OWNER_NAME)`, 서버가 만든 값(계좌번호·개설 시각)은 `IllegalArgumentException` 그대로 | 고객이 고칠 수 있는 입력 오류(400)와 서버 버그(500)를 예외 종류로 나눈다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -114,6 +115,21 @@ AccountEntity account = accountRepository
 - **후:** 404 `ACCOUNT_NOT_FOUND`. 화면은 "계좌번호를 다시 확인해 주세요"처럼 따로 안내할 수 있다.
 - **계좌가 있는지 알려 줘도 되나:** 은행도 이체 전 수취인 조회로 알려 주는 정보다. 계좌번호를 하나씩 대 보는 열거 공격은 404를 숨기는 대신 인증·호출 횟수 제한·마스킹으로 막는다(레슨 22·23).
 
+### 2-7. `AccountEntity` — 고객 입력 오류와 서버 버그 나누기 (①-d1)
+
+```java
+// 계좌번호는 서버가 만든 값이라 틀리면 버그(500)이고, 이름은 고객 입력이라 업무 오류(400)다
+account.accountNumber = requireText(accountNumber, ACCOUNT_NUMBER_MAX_LENGTH,
+        reason -> new IllegalArgumentException("accountNumber " + reason));
+account.ownerName = requireText(ownerName, OWNER_NAME_MAX_LENGTH,
+        reason -> new BusinessException(ErrorCode.INVALID_OWNER_NAME));
+```
+
+- **왜 나누나:** 같은 "빈 문자열" 검사라도 누가 넣은 값이냐에 따라 의미가 다르다. 고객이 이름을 비우면 "이름을 확인해 주세요"(400)로 안내하면 된다. 서버가 계좌번호를 비워서 만들었다면 코드 버그라, 개발자가 알아야 한다(500 + ERROR 로그 + `traceId`).
+- **전에는:** 둘 다 `IllegalArgumentException`이라 컨트롤러의 임시 처리기가 모두 400으로 바꿨다. 서버 버그가 고객 잘못처럼 보였다.
+- **검사 로직은 하나로:** 공백 제거·숨은 문자·글자 수 검사는 그대로 공유하고, 실패했을 때 어떤 예외를 던질지만 호출하는 쪽이 넘긴다(`Function<String, RuntimeException>`).
+- **지금은 과도기:** 계좌번호 쪽 `IllegalArgumentException`은 아직 임시 처리기가 400으로 바꾼다. 처리기를 지우는 ①-d3부터 500이 된다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -130,6 +146,7 @@ AccountEntity account = accountRepository
 | `BusinessException(NOT_FOUND)`를 던지면 404가 아니라 500 | `@ExceptionHandler(BusinessException.class)` 추가 | 통과 |
 | `BusinessException(INTERNAL_ERROR)`가 만들어짐 | 생성자에서 4xx가 아니면 거부 | 통과 |
 | 없는 계좌 입금: 서비스는 `IllegalArgumentException`, API는 404 대신 400 | `AccountService`가 `BusinessException(ACCOUNT_NOT_FOUND)`를 던짐 | 통과 |
+| 이름 거부가 `IllegalArgumentException`, API는 `code` 없는 `ProblemDetail`(7개 실패) | 엔티티가 이름 거부에 `BusinessException(INVALID_OWNER_NAME)`을 던짐 | 통과 |
 
 ---
 
@@ -161,3 +178,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q9. 없는 계좌에 404를 주면 계좌번호를 하나씩 대 보는 공격에 쓰이지 않나요?**
 쓰일 수 있습니다. 하지만 은행도 이체 전에 수취인 조회로 계좌가 있는지와 가린 예금주 이름을 보여 줍니다. 그래서 응답을 숨기기보다 인증, 사용자별 호출 횟수 제한, 이름 마스킹으로 막습니다. 오히려 지금 코드에서 더 큰 문제는 인증 없이 입금하면 응답에 예금주 이름과 잔액이 그대로 실린다는 점이고, 인증·마스킹 레슨에서 막습니다.
+
+**Q10. 같은 검증 실패인데 어떤 건 400, 어떤 건 500으로 응답하는 이유는?**
+값을 누가 만들었는지가 기준입니다. 고객이 넣은 이름이 비었으면 고객이 고칠 수 있는 400입니다. 서버가 만든 계좌번호가 비었으면 서버 코드 버그라 500으로 내고 ERROR 로그와 `traceId`를 남깁니다. 서버 버그를 400으로 내면 고객 잘못처럼 보여 아무도 버그를 알아채지 못합니다.

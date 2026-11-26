@@ -114,7 +114,7 @@ class AccountControllerTest {
     }
 
     @Test
-    void 엔티티가_거부하는_숨은_문자_이름도_400_ProblemDetail을_돌려준다() {
+    void 엔티티가_거부하는_숨은_문자_이름은_400_INVALID_OWNER_NAME을_돌려준다() {
         // 요청 검증(@NotBlank·@Size)은 통과하지만 엔티티 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
         for (String ownerName : new String[] {"홍\u0000길동", "\u00A0\u00A0", "홍\n길동"}) {
             restTestClient
@@ -125,11 +125,12 @@ class AccountControllerTest {
                     .exchange()
                     .expectStatus()
                     .isBadRequest()
-                    .expectHeader()
-                    .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                     .expectBody()
-                    .jsonPath("$.detail")
-                    .isEqualTo("Invalid account request."); // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
+                    .jsonPath("$.code")
+                    .isEqualTo("INVALID_OWNER_NAME")
+                    // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
+                    .jsonPath("$.message")
+                    .isEqualTo("예금주 이름을 확인해 주세요");
         }
     }
 
@@ -232,7 +233,7 @@ class AccountControllerTest {
                 .isEqualTo("INVALID_REQUEST");
     }
 
-    // 엔티티 규칙 거부는 아직 컨트롤러의 임시 처리기가 ProblemDetail 로 응답한다(①-d 에서 업무 오류로 바꾼다)
+    // 엔티티 규칙 거부는 아직 컨트롤러의 임시 처리기가 ProblemDetail 로 응답한다(①-d2 에서 업무 오류로 바꾼다)
     private void expectDepositRejected(String accountNumber, String body, String detail) {
         restTestClient
                 .post()

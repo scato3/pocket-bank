@@ -5,9 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.pocketbank.account.AccountStatus;
+import com.pocketbank.shared.BusinessException;
+import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
 // 엔티티와 테이블이 맞는지는 여기서 보지 않는다. JPA 를 띄우는 테스트가 ddl-auto: validate 로 확인한다
@@ -58,41 +61,30 @@ class AccountEntityTest {
         assertThat(AccountEntity.open("100-0000000001", extendedHan.repeat(50), NOW)
                         .getOwnerName())
                 .hasSize(100);
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", extendedHan.repeat(51), NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", extendedHan.repeat(51), NOW));
     }
 
     @Test
     void 예금주_이름이_비어_있으면_개설할_수_없다() {
         // 공백만 있는 이름은 DB NOT NULL 로도 못 막는다
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "   ", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", null, NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "   ", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", null, NOW));
     }
 
     @Test
     void 이름에_제어_문자나_보이지_않는_문자가_있으면_개설할_수_없다() {
         // NUL 은 검증을 다 통과한 뒤 PostgreSQL 이 저장을 거부해 500 이 났다(⑤-a 검증에서 확인)
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u0000길동", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u0007", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u0000길동", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u0007", NOW));
         // 폭 없는 공백(서식 문자)과 짝 없는 서로게이트는 화면에 안 보이거나 깨진 글자로 저장된다
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u200B길동", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\uD800", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u200B길동", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\uD800", NOW));
         // 가운데 줄바꿈·줄 구분자는 화면에서 줄이 바뀌어 보인다
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\n길동", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍\u2028길동", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\n길동", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u2028길동", NOW));
         // 서식 문자 전체 거부는 의도한 결정이다: ZWJ 로 이은 이모지 시퀀스도 거부된다
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "\uD83D\uDC68\u200D\uD83D\uDC69", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "\uD83D\uDC68\u200D\uD83D\uDC69", NOW));
     }
 
     @Test
@@ -105,8 +97,7 @@ class AccountEntityTest {
     @Test
     void 유니코드_공백만_있는_이름은_빈_이름으로_본다() {
         // NBSP(U+00A0)는 Character.isWhitespace 가 false 라 isBlank·strip 이 공백으로 보지 않는다
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "\u00A0\u00A0", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "\u00A0\u00A0", NOW));
         assertThat(AccountEntity.open("100-0000000001", "\u00A0홍길동\u00A0", NOW).getOwnerName())
                 .isEqualTo("홍길동");
     }
@@ -114,8 +105,7 @@ class AccountEntityTest {
     @Test
     void 예금주_이름이_50자를_넘으면_개설할_수_없다() {
         // 엔티티에서 안 막으면 INSERT 때 DB 길이 초과로 원인을 알기 어려운 500 이 된다
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "가".repeat(51), NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", "가".repeat(51), NOW));
         assertThat(AccountEntity.open("100-0000000001", "가".repeat(50), NOW).getOwnerName())
                 .hasSize(50);
         // 길이는 공백을 지운 뒤에 잰다
@@ -200,5 +190,10 @@ class AccountEntityTest {
                             .isInstanceOf(IllegalArgumentException.class));
         }
         assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
+    private static void assertRejectedName(ThrowingCallable open) {
+        assertThatThrownBy(open).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                .isEqualTo(ErrorCode.INVALID_OWNER_NAME));
     }
 }

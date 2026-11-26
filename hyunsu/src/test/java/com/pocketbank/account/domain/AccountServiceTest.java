@@ -119,7 +119,9 @@ class AccountServiceTest {
 
     @Test
     void 예금주_이름이_비어_있으면_개설되지_않는다() {
-        assertThatThrownBy(() -> accountService.open("  ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> accountService.open("  "))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(ErrorCode.INVALID_OWNER_NAME));
     }
 
     @Test

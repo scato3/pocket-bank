@@ -48,8 +48,8 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.deposit(accountNumber, request.amount())));
     }
 
-    // 계정계 엔티티가 거부한 입력(숨은 문자 등)을 500 대신 400 으로 돌려준다
-    // 임시 처리(레슨 4 에서 업무 오류 전용 예외로 바꾼다). 한계: 코드 버그로 나는 IllegalArgumentException
+    // 계정계 엔티티가 거부한 금액(소수·최댓값 초과)을 500 대신 400 으로 돌려준다
+    // 임시 처리(레슨 4 ①-d2 에서 금액을 업무 오류로 바꾸고 ①-d3 에서 지운다). 한계: 코드 버그로 나는 IllegalArgumentException
     // (예: 시퀀스 상한과 MAX_SEQUENCE 불일치)도 400 으로 보인다. 그래서 응답과 별개로 로그를 남긴다
     // 예외 메시지에는 입력값이 들어가지 않는다. 응답에는 고정 문구만 쓴다
     @ExceptionHandler(IllegalArgumentException.class)
