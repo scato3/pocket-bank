@@ -26,7 +26,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -152,7 +152,7 @@ class AccountConcurrencyTest {
             long startedAt = System.nanoTime();
 
             assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("100")))
-                    .isInstanceOf(PessimisticLockingFailureException.class);
+                    .isInstanceOf(CannotAcquireLockException.class);
 
             // 바로 실패(NOWAIT 등)도 아니고 끝없이 기다리지도 않는다. 상한(3초)만큼 기다린 뒤 실패한다
             assertThat(Duration.ofNanos(System.nanoTime() - startedAt))

@@ -1,7 +1,7 @@
 # 05. 동시 출금 — lost update
 
-- 진행: ①(`e560d22`) 커밋. ②-a 락 대기 상한 완료(커밋 전). ②-b 409 응답, ③ 낙관적 락과 비교가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 144개 통과(②-a 기준)
+- 진행: ①(`e560d22`), ②-a(`d968f3b`) 커밋. ②-b 409 응답 완료(커밋 전). ③ 낙관적 락과 비교가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 145개 통과(②-b 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `05-lost-update-1.md`부터 있다
 
@@ -13,6 +13,7 @@
 |---|---|---|
 | ① | `AccountRepository.findForUpdateByAccountNumber`(`PESSIMISTIC_WRITE` → PostgreSQL `FOR NO KEY UPDATE`)를 입금·출금의 첫 조회로 | 같은 계좌의 잔액 변경이 한 줄로 서서, 잔액 확인과 변경 사이에 다른 요청이 끼어들지 못한다 |
 | ②-a | 커넥션마다 `lock_timeout=3s`(PgJDBC 접속 파라미터 `options`) | 한 거래가 계좌를 오래 잠가도 다른 요청이 무한정 기다리며 커넥션 풀을 바닥내지 않는다 |
+| ②-b | 락 대기 초과(`PessimisticLockingFailureException`)는 409 `CONCURRENT_TRANSACTION`, WARN 로그 | 혼잡이 500·ERROR(서버 장애)로 보이지 않고, 고객에게 "잠시 후 다시 시도"를 안내한다 |
 
 ---
 
@@ -102,6 +103,29 @@ spring:
 - **락마다 적용된다:** `lock_timeout`은 락 한 번 기다릴 때마다의 상한이다. 한 거래가 락을 여러 번 기다리면(레슨 6 이체) 최대 그 배수가 될 수 있다.
 - **3초인 이유:** 정상 입출금은 밀리초 단위로 끝난다. 3초를 기다려도 못 얻으면 앞 거래에 문제가 있는 것이라, 오래 기다리기보다 빨리 실패시키고 다시 시도하게 하는 편이 낫다.
 
+
+### 2-5. `GlobalExceptionHandler` — 락 대기 초과는 409 (②-b)
+
+```java
+@ExceptionHandler(PessimisticLockingFailureException.class)
+ResponseEntity<Object> handleLockConflict(PessimisticLockingFailureException e) {
+    log.warn("lock conflict: {}", e.getClass().getSimpleName());
+    ErrorCode code = ErrorCode.CONCURRENT_TRANSACTION; // 409
+    return json(code.status(), new HttpHeaders(), ApiResponse.failure(code));
+}
+```
+
+```json
+// HTTP 409
+{ "code": "CONCURRENT_TRANSACTION", "message": "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요", "data": null }
+```
+
+- **전에는:** 락 대기 초과가 `Exception` 처리기로 떨어져 500 + `traceId` + ERROR 로그였다. 같은 계좌에 요청이 몰리는 정상적인 혼잡이 "서버 버그"로 알림을 울린다.
+- **왜 409인가:** 요청 자체는 맞지만 지금 같은 자원(계좌)을 다른 거래가 쓰고 있어 충돌했다. 고객은 잠시 뒤 같은 요청을 다시 보내면 된다. 서버 장애(5xx)가 아니고, 고객 입력이 틀린 400도 아니다.
+- **다시 보내도 안전한가:** 락 대기 초과는 첫 조회(락)에서 나서 잔액·원장이 바뀌기 전이고, 트랜잭션도 롤백된다(②-a 테스트가 확인). 그래서 이 응답을 받은 요청은 처리되지 않았다. 다만 멱등키가 없어서 "응답을 못 받은" 요청을 다시 보내면 두 번 처리될 수 있다(레슨 9). 클라이언트 타임아웃이 락 대기 3초보다 짧으면 이런 경우가 생긴다. 그리고 이 보장은 요청 하나가 트랜잭션 하나일 때만 맞다. 지급 보류 → 송금처럼 여러 트랜잭션으로 나뉘는 흐름(레슨 12a·13)에서는 앞 단계가 이미 커밋됐을 수 있다.
+- **로그:** WARN, 예외 클래스 이름과 SQLState만. 예외 메시지에는 SQL이 있어서 응답에도 로그에도 싣지 않는다. 락 대기 초과(55P03)와 데드락(40P01)은 Spring 예외 클래스가 같아서(`CannotAcquireLockException`, 소스 기준) SQLState로 구분한다. 많이 쌓이면 락을 오래 쥐는 거래가 있다는 신호다.
+- **처리기 선택:** 전역 처리기 안에서 예외 계층이 더 가까운 처리기가 선택된다. `CannotAcquireLockException`은 `PessimisticLockingFailureException`의 하위 클래스라 `Exception` 처리기보다 이 처리기가 먼저다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -116,6 +140,7 @@ spring:
 | 재현 (실패) | 수정 | 결과 |
 |---|---|---|
 | `SHOW lock_timeout`이 `0`, 다른 거래가 10초 잠근 계좌의 출금이 10.1초 기다린 뒤 성공 | `connection-init-sql`의 `SET` → 여전히 `0`(효과 없음) → 접속 파라미터 `options=-c lock_timeout=3s` | `3s`, 출금이 3.06초 만에 `CannotAcquireLockException`, 잔액·원장 그대로 |
+| 락 대기 초과(`CannotAcquireLockException`)가 500 + `traceId`(`expected: 409 but was: 500`) | 전역 처리기에 `PessimisticLockingFailureException` 처리기 | 409 `CONCURRENT_TRANSACTION`, `data` null |
 
 ---
 
@@ -141,3 +166,6 @@ JPA 영속성 컨텍스트는 같은 트랜잭션에서 이미 읽은 엔티티�
 
 **Q7. 비관적 락을 쓰면 생기는 운영 위험은? 어떻게 줄였나요?**
 락을 쥔 트랜잭션이 오래 걸리면 같은 행을 원하는 요청이 모두 줄을 섭니다. 기다리는 요청마다 DB 커넥션을 쥐고 있어서 커넥션 풀이 바닥나면 상관없는 요청까지 멈춥니다. PostgreSQL 기본은 무한 대기라, 커넥션마다 `lock_timeout`(3초)을 걸어 그 이상은 기다리지 않고 실패시킵니다. 그리고 락을 쥔 트랜잭션은 짧게 유지합니다(트랜잭션 안에서 외부 API를 부르지 않기).
+
+**Q8. 락 대기 시간을 넘긴 요청에는 어떤 응답을 주나요?**
+409와 `CONCURRENT_TRANSACTION` "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"를 줍니다. 서버 버그가 아니라 같은 계좌를 다른 거래가 쓰고 있어서 생긴 충돌이라 5xx로 장애 알림을 울리지 않고 WARN 로그만 남깁니다. 실패한 요청은 잔액을 바꾸기 전에 롤백돼서 다시 보내도 됩니다. 다만 응답을 못 받은 요청의 재시도는 멱등키가 있어야 안전합니다.

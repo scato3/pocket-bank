@@ -1,9 +1,11 @@
 package com.pocketbank.shared;
 
+import java.sql.SQLException;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -24,6 +26,17 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> handleBusiness(BusinessException e) {
         log.info("business error code={}", e.errorCode());
         return json(e.errorCode().status(), new HttpHeaders(), ApiResponse.failure(e.errorCode()));
+    }
+
+    // 락 대기 상한(lock_timeout, 55P03)을 넘기면 CannotAcquireLockException 이 온다(AccountConcurrencyTest 가 확인)
+    // 데드락(40P01)도 소스상 같은 예외로 온다(실행 확인은 레슨 6). 클래스 이름이 같아 SQLState 로 둘을 구분한다
+    // 서버 버그가 아니라 혼잡이라 ERROR 대신 WARN 이다. 예외 메시지에는 SQL 이 있어 응답·로그에 싣지 않는다
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    ResponseEntity<Object> handleLockConflict(PessimisticLockingFailureException e) {
+        String sqlState = e.getMostSpecificCause() instanceof SQLException sql ? sql.getSQLState() : null;
+        log.warn("lock conflict: {} sqlState={}", e.getClass().getSimpleName(), sqlState);
+        ErrorCode code = ErrorCode.CONCURRENT_TRANSACTION;
+        return json(code.status(), new HttpHeaders(), ApiResponse.failure(code));
     }
 
     // 처리기가 없으면 예외가 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다

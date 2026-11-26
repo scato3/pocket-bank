@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -61,6 +62,19 @@ class GlobalExceptionHandlerTest {
         assertThat(result).bodyJson().extractingPath("$.message").isEqualTo("계좌를 찾을 수 없습니다");
         assertThat(result).bodyJson().extractingPath("$.data").isNull();
         assertThat(result).bodyText().doesNotContain(ACCOUNT_NUMBER);
+    }
+
+    @Test
+    void 락_대기_초과는_409_CONCURRENT_TRANSACTION이고_다시_시도하라고_안내한다() {
+        MvcTestResult result = mockMvc.get()
+                .uri("/test/accounts/{no}/lock-timeout", ACCOUNT_NUMBER)
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT).hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON);
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("CONCURRENT_TRANSACTION");
+        assertThat(result).bodyJson().extractingPath("$.message").isEqualTo("처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요");
+        assertThat(result).bodyJson().extractingPath("$.data").isNull(); // 서버 오류가 아니라 traceId 가 없다
+        assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
     }
 
     @Test
@@ -138,6 +152,13 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/accounts/{no}/fail")
         void fail(@PathVariable String no) {
             throw new IllegalStateException("SELECT * FROM accounts WHERE account_number = '" + no + "'");
+        }
+
+        // 실제 락 대기 초과(AccountConcurrencyTest)에서 Spring 이 던지는 예외와 같은 종류
+        @GetMapping("/test/accounts/{no}/lock-timeout")
+        void lockTimeout(@PathVariable String no) {
+            throw new CannotAcquireLockException(
+                    "SELECT ... FROM accounts WHERE account_number = '" + no + "' for no key update");
         }
 
         @GetMapping("/test/accounts/{no}/business-error")
