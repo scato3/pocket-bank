@@ -39,22 +39,22 @@ public class AccountService {
     // 잔액 변경과 원장 저장을 한 트랜잭션으로 묶는다. 원장 저장이 실패하면 잔액 변경도 롤백된다
     // 트랜잭션이 없으면 조회가 끝난 계좌는 영속성 컨텍스트에서 떨어져 잔액 변경이 저장되지 않고, 이를 save 로 메우면
     // 그 save 가 따로 커밋돼 원장 저장이 실패해도 잔액만 늘어난다 (AccountServiceTest 가 두 경우 모두 확인)
-    // 락 없이 읽으므로 같은 계좌에 동시에 입금하면 한쪽 변경이 사라질 수 있다. 레슨 5 에서 막는다
+    // 잠그고 읽는다. 락 없이 읽으면 동시 입금이 같은 잔액에 더해 한쪽 변경이 사라진다(AccountConcurrencyTest)
     @Transactional
     public AccountResult deposit(String accountNumber, BigDecimal amount) {
         AccountEntity account = accountRepository
-                .findByAccountNumber(accountNumber)
+                .findForUpdateByAccountNumber(accountNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
         BigDecimal won = account.deposit(amount);
         journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
         return toResult(account);
     }
 
-    // 트랜잭션이 필요한 이유와 락이 없는 문제(레슨 5)는 deposit 과 같다. 동시 출금은 AccountEntity.withdraw 참고
+    // 트랜잭션과 락이 필요한 이유는 deposit 과 같다
     @Transactional
     public AccountResult withdraw(String accountNumber, BigDecimal amount) {
         AccountEntity account = accountRepository
-                .findByAccountNumber(accountNumber)
+                .findForUpdateByAccountNumber(accountNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
         BigDecimal won = account.withdraw(amount);
         journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));

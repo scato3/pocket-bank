@@ -119,7 +119,6 @@ class AccountEntity {
         return Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
-    // 동시 입금으로 최댓값을 넘는 경우는 락(레슨 5) 전이라 DB 의 numeric field overflow 가 마지막 방어선이다
     BigDecimal deposit(BigDecimal amount) {
         BigDecimal won = requireWholeWon(amount);
         BigDecimal newBalance = balance.add(won);
@@ -131,7 +130,7 @@ class AccountEntity {
     }
 
     // 금액 형식을 먼저 본다. 잔액 0 인 계좌에 100.5 를 출금하면 "잔액 부족"이 아니라 "금액 오류"로 안내한다
-    // 잔액 확인과 차감은 같은 락 안에 있어야 한다. 락 전(레슨 5)이라 동시 출금 둘이 같은 잔액을 보고 함께 통과할 수 있다
+    // 잔액 확인과 차감은 같은 락 안에 있어야 한다. 호출하는 쪽이 계좌를 잠그고 읽는다(AccountRepository.findForUpdateByAccountNumber)
     BigDecimal withdraw(BigDecimal amount) {
         BigDecimal won = requireWholeWon(amount);
         if (balance.compareTo(won) < 0) {
