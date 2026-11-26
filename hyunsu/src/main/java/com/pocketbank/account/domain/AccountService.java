@@ -1,6 +1,8 @@
 package com.pocketbank.account.domain;
 
 import com.pocketbank.account.AccountResult;
+import com.pocketbank.shared.BusinessException;
+import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -42,7 +44,7 @@ public class AccountService {
     public AccountResult deposit(String accountNumber, BigDecimal amount) {
         AccountEntity account = accountRepository
                 .findByAccountNumber(accountNumber)
-                .orElseThrow(() -> new IllegalArgumentException("account not found"));
+                .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
         BigDecimal won = account.deposit(amount);
         journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
         return toResult(account);

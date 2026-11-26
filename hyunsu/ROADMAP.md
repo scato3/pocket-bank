@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀 완료).
+- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀, ①-c2 없는 계좌 404 완료).
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -28,7 +28,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 | 채널계 (`channel`) | 고객 접점(앱·웹 API). 요청 검증 · 멱등 · 인증 | 외부에 공개하는 REST API, 멱등키, 사용자 인증 |
 | 대외계 (`external`) | 타 은행 · 기관 연동 | 타행 송금(HTTP → TCP 전문), FEP, 전문 라우터, 타임아웃 · 재시도 · 결과 조회 |
 
-업무 모듈 셋 외에 `shared`(공통)와 `health`(헬스 체크)도 Spring Modulith가 모듈로 인식한다. `shared`에는 업무 로직 없이 모든 모듈이 쓰는 기술 설정만 둔다(지금은 현재 시각 `Clock` 하나). `shared` 루트 패키지의 public 타입(예: 나중의 에러 코드)은 원래 공개라서 계정계·대외계는 바로 쓸 수 있다. 채널계만 `allowedDependencies`로 쓸 수 있는 모듈을 제한하고 있어서, 채널계가 처음 쓰게 될 때 `channel/package-info.java`의 목록에 `"shared"`를 추가한다.
+업무 모듈 셋 외에 `shared`(공통)와 `health`(헬스 체크)도 Spring Modulith가 모듈로 인식한다. `shared`에는 업무 로직 없이 모든 모듈이 함께 쓰는 것만 둔다(현재 시각 `Clock`, 응답 봉투 `ApiResponse`, 오류 코드 `ErrorCode`·`BusinessException`, 전역 오류 처리기). `ErrorCode`에는 `ACCOUNT_NOT_FOUND`처럼 업무 이름이 들어가지만, 규칙 자체는 각 모듈에 있다. `shared` 루트 패키지의 public 타입은 원래 공개라서 계정계·대외계는 바로 쓸 수 있다. 채널계만 `allowedDependencies`로 쓸 수 있는 모듈을 제한하고 있어서, 채널계 목록에는 레슨 4 ①-b에서 `"shared"`를 추가했다.
 
 ### 시작 전에 정할 정책
 
@@ -165,17 +165,18 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 ### 4. 출금 — 잔액 부족과 에러 처리 기본 ⬜
 - 개념: 도메인 메서드(`withdraw()`)로만 상태 변경, `compareTo`로 금액 비교, `BusinessException` + `ErrorCode` + `@RestControllerAdvice` → `ApiResponse` 실패 응답
 - 재현: 잔액보다 큰 출금이 성공해 잔액이 음수 / 실패해도 500과 스택 트레이스가 나감
-- 정리할 것: 레슨 2 ⑤-c에서 `AccountController`에 둔 임시 `IllegalArgumentException` 처리기를 없애고, 엔티티의 입력 거부를 업무 오류(`BusinessException` + `ErrorCode`)로 바꾼다. 없는 계좌 입금은 지금 400이다 → 404. 오류 응답의 `instance`에 요청 경로가 그대로 실려 계좌번호가 나간다(레슨 3 ④-b에서 확인) → 전역 처리기에서 경로를 싣지 않는다
+- 정리할 것: 레슨 2 ⑤-c에서 `AccountController`에 둔 임시 `IllegalArgumentException` 처리기를 없애고, 엔티티의 입력 거부를 업무 오류(`BusinessException` + `ErrorCode`)로 바꾼다. 없는 계좌 입금은 400이었다 → 404(①-c2 완료). 오류 응답의 `instance`에 요청 경로가 그대로 실려 계좌번호가 나간다(레슨 3 ④-b에서 확인) → 전역 처리기에서 경로를 싣지 않는다
 - 통과 기준: 잔액 부족이면 422 + `code: INSUFFICIENT_BALANCE`, 잔액 변화 없음. 출금은 "차변 고객예금 / 대변 현금·결제성 자산" 전표로 기록하고, 차대 일치와 "고객예금 계정 잔액 = 계좌 잔액 합계"가 유지된다
   - ✅ ①-a 전역 오류 처리기 (`ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId`. Spring 기본 오류 본문을 버려 요청 경로(계좌번호)가 나가지 않음)
   - ✅ ①-b 성공 응답 감싸기 (`AccountController`의 개설·입금 응답을 `ApiResponse.success()`로. 채널계가 `shared`에 의존하도록 허용)
   - ✅ ①-b2 `HealthController` 응답도 `ApiResponse.success()`로 감싸기 (결정 5번 "성공·실패 모두"에 맞춘다. `/api/health`의 실패 응답은 이미 봉투다)
   - ✅ ①-c1 업무 오류의 틀 (`BusinessException` + 전역 처리기가 `ErrorCode`의 상태·코드로 응답, INFO 로그)
-  - ⬜ ①-c2 없는 계좌는 404 `ACCOUNT_NOT_FOUND` (`AccountService`가 `BusinessException`을 던짐)
-  - ⬜ ①-d 임시 처리기 제거 (엔티티의 입력 거부를 업무 오류로, `AccountController`의 `IllegalArgumentException` 처리기 삭제)
+  - ✅ ①-c2 없는 계좌는 404 `ACCOUNT_NOT_FOUND` (`AccountService`가 `BusinessException`을 던짐)
+  - ⬜ ①-d 임시 처리기 제거 (엔티티의 입력 거부를 업무 오류로, `AccountController`의 `IllegalArgumentException` 처리기 삭제. `GlobalExceptionHandlerTest`의 업무 오류 예시를 `NOT_FOUND`에서 `ACCOUNT_NOT_FOUND`로)
   - ⬜ ② 출금 규칙과 전표 (`AccountEntity.withdraw`, 출금 전표, `entry_type` CHECK에 `WITHDRAWAL` 추가)
   - ⬜ ③ 출금 서비스·정문·HTTP API (422 `INSUFFICIENT_BALANCE`)
   - 미뤄 둔 것: MVC 밖에서 난 오류(필터 예외 등)는 Spring Boot `/error`로 가서 응답 `path`에 원래 경로가 실린다(소스 확인, 실제 서버 재현은 안 함). 필터가 생기는 레슨(9 멱등키·인증)에서 막는다. 클라이언트가 연결을 끊은 예외도 ERROR 로그로 남는다. Sentry를 붙이는 레슨 10에서 거른다
+  - 미뤄 둔 것: 계정계에는 `allowedDependencies`가 없어 `shared` 외의 모듈(`health` 등) 의존을 Modulith가 막지 않는다(ArchUnit은 channel·external만 막는다). 모듈 정리 때 `{"shared"}`로 좁힌다. 없는 계좌 404는 계좌가 있는지 알려 준다. 은행도 이체 전 수취인 조회로 알려 주는 정보라 숨기지 않고, 대신 인증(22)·호출 횟수 제한·마스킹(23)으로 열거를 막는다. 지금 더 큰 노출은 인증 없이 아무 계좌에나 입금하면 응답에 예금주 이름과 잔액이 실린다는 점이다(22·23에서 막는다)
 
 ### 5. 동시 출금 — lost update ⬜
 - 개념: 비관적 락(`SELECT ... FOR UPDATE`)과 낙관적 락(`@Version`) 비교, 잔액 확인은 락 안에서, 락 조회를 트랜잭션의 첫 조회로

@@ -12,6 +12,8 @@ import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
+import com.pocketbank.shared.BusinessException;
+import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -203,7 +205,8 @@ class AccountServiceTest {
     @Test
     void 없는_계좌에는_입금할_수_없다() {
         assertThatThrownBy(() -> accountService.deposit("100-9999999999", new BigDecimal("1000")))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOfSatisfying(
+                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
 
         verify(journalEntryRepository, never()).save(any());
     }

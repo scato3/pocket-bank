@@ -3,6 +3,7 @@ package com.pocketbank.channel.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
+import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import java.util.ArrayList;
@@ -187,9 +188,23 @@ class AccountControllerTest {
     }
 
     @Test
-    void 없는_계좌에_입금하면_400_ProblemDetail을_돌려준다() {
-        // 레슨 4 에서 업무 오류(계좌 없음)로 바꾸며 404 로 고친다. 지금은 임시 처리기가 400 으로 돌려준다
-        expectDepositRejected("100-9999999999", "{\"amount\": 1000}", "Invalid account request.");
+    void 없는_계좌에_입금하면_404_ACCOUNT_NOT_FOUND를_돌려준다() {
+        String body = restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/deposits", "100-9999999999")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"amount\": 1000}")
+                .exchange()
+                .expectStatus()
+                .isNotFound()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertThat(JsonPath.<String>read(body, "$.code")).isEqualTo("ACCOUNT_NOT_FOUND");
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        // 전에는 오류 응답의 instance 에 요청 경로(계좌번호)가 실렸다(레슨 3 ④-b)
+        assertThat(body).doesNotContain("100-9999999999");
     }
 
     private String openAccount() {
@@ -217,7 +232,7 @@ class AccountControllerTest {
                 .isEqualTo("INVALID_REQUEST");
     }
 
-    // 엔티티 규칙 거부는 아직 컨트롤러의 임시 처리기가 ProblemDetail 로 응답한다(①-c 에서 업무 오류로 바꾼다)
+    // 엔티티 규칙 거부는 아직 컨트롤러의 임시 처리기가 ProblemDetail 로 응답한다(①-d 에서 업무 오류로 바꾼다)
     private void expectDepositRejected(String accountNumber, String body, String detail) {
         restTestClient
                 .post()
