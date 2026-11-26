@@ -1,6 +1,6 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`) 커밋. ①-d2 완료(커밋 전). ①-d3 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`) 커밋. ①-d3 완료(커밋 전). ② 출금 규칙과 전표, ③ 출금 API가 남았다
 - 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
@@ -18,6 +18,7 @@
 | ①-c2 | 없는 계좌 입금을 `IllegalArgumentException`(400) 대신 `BusinessException(ACCOUNT_NOT_FOUND)`(404)로 | 프론트가 "입력이 틀렸다"와 "계좌가 없다"를 `code`로 구분해 다른 안내를 보여 줄 수 있다 |
 | ①-d1 | 엔티티가 이름을 거부하면 `BusinessException(INVALID_OWNER_NAME)`, 서버가 만든 값(계좌번호·개설 시각)은 `IllegalArgumentException` 그대로 | 고객이 고칠 수 있는 입력 오류(400)와 서버 버그(500)를 예외 종류로 나눈다 |
 | ①-d2 | 금액 거부는 `BusinessException(INVALID_AMOUNT)`(400), 입금 후 잔액이 한도를 넘으면 `BALANCE_LIMIT_EXCEEDED`(422) | 프론트가 "금액을 다시 입력"과 "이 계좌엔 더 넣을 수 없음"을 `code`로 나눠 안내한다 |
+| ①-d3 | `AccountController`의 임시 `IllegalArgumentException` 처리기 삭제 | 서버 버그가 400(고객 잘못)으로 숨지 않고 500 + `traceId` + ERROR 로그로 드러난다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -129,7 +130,7 @@ account.ownerName = requireText(ownerName, OWNER_NAME_MAX_LENGTH,
 - **왜 나누나:** 같은 "빈 문자열" 검사라도 누가 넣은 값이냐에 따라 의미가 다르다. 고객이 이름을 비우면 "이름을 확인해 주세요"(400)로 안내하면 된다. 서버가 계좌번호를 비워서 만들었다면 코드 버그라, 개발자가 알아야 한다(500 + ERROR 로그 + `traceId`).
 - **전에는:** 둘 다 `IllegalArgumentException`이라 컨트롤러의 임시 처리기가 모두 400으로 바꿨다. 서버 버그가 고객 잘못처럼 보였다.
 - **검사 로직은 하나로:** 공백 제거·숨은 문자·글자 수 검사는 그대로 공유하고, 실패했을 때 어떤 예외를 던질지만 호출하는 쪽이 넘긴다(`Function<String, RuntimeException>`).
-- **지금은 과도기:** 계좌번호 쪽 `IllegalArgumentException`은 아직 임시 처리기가 400으로 바꾼다. 처리기를 지우는 ①-d3부터 500이 된다.
+- **①-d1 시점에는 과도기였다:** 계좌번호 쪽 `IllegalArgumentException`은 임시 처리기가 400으로 바꿨다. ①-d3에서 처리기를 지워 500이 됐다(2-9).
 
 ### 2-8. `AccountEntity` — 금액 거부와 잔액 한도 (①-d2)
 
@@ -151,6 +152,23 @@ if (stripped.scale() > 0) {
 - **롤백:** `BusinessException`은 `RuntimeException`이라 서비스의 `@Transactional`이 롤백한다. 테스트로 원장이 쓰이지 않고 잔액이 그대로인지 본다.
 - **잃은 것:** 소수·0 이하·최댓값 초과가 모두 `INVALID_AMOUNT` 하나라 로그에서 어떤 이유로 거부됐는지 알 수 없다(이름도 같다). 사유 로그는 레슨 10(관측성)으로 미뤘다(사용자 결정).
 
+
+### 2-9. `AccountController` — 임시 처리기 삭제 (①-d3)
+
+```diff
+-    @ExceptionHandler(IllegalArgumentException.class)
+-    ProblemDetail handleInvalidInput(IllegalArgumentException e) {
+-        log.warn("account request rejected: {}", e.getMessage());
+-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid account request.");
+-    }
+```
+
+- **예시:** 계좌가 100억 개를 넘어 계좌번호 시퀀스가 자릿수를 넘으면 `AccountNumber.format`이 `IllegalArgumentException`을 던진다. 고객은 잘못한 게 없다.
+- **처리기가 있을 때:** 400 "Invalid account request."가 나갔다. 고객은 입력을 고쳐도 계속 실패하고, 서버 로그는 WARN이라 장애 알림이 울리지 않는다. 버그가 고객 잘못으로 숨는다.
+- **지운 뒤:** 컨트롤러 안의 처리기가 없으니 예외가 전역 처리기의 `Exception` 처리기로 간다. 500 + `data.traceId` + ERROR 로그(스택 포함)다. 고객 문의가 오면 `traceId`로 로그를 찾는다.
+- **지울 수 있었던 이유:** ①-c2·①-d1·①-d2에서 고객 입력 거부(계좌 없음·이름·금액·잔액 한도)를 모두 `BusinessException`으로 옮겼다. 남은 `IllegalArgumentException`은 계좌번호 생성·개설 시각·원장 불변식처럼 서버가 만든 값의 검사뿐이다.
+- **테스트 방법:** 실제 요청으로는 서버 버그를 일으키기 어렵다. `@WebMvcTest`로 컨트롤러만 띄우고 정문 `AccountApi`를 `@MockitoBean`(가짜)으로 바꿔 예외를 던지게 했다. 전역 처리기(`@RestControllerAdvice`)는 웹 슬라이스에 함께 올라온다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -169,6 +187,7 @@ if (stripped.scale() > 0) {
 | 없는 계좌 입금: 서비스는 `IllegalArgumentException`, API는 404 대신 400 | `AccountService`가 `BusinessException(ACCOUNT_NOT_FOUND)`를 던짐 | 통과 |
 | 이름 거부가 `IllegalArgumentException`, API는 `code` 없는 `ProblemDetail`(7개 실패) | 엔티티가 이름 거부에 `BusinessException(INVALID_OWNER_NAME)`을 던짐 | 통과 |
 | 금액 거부·잔액 한도 초과가 `IllegalArgumentException`, API는 `ProblemDetail` 400(9개 실패) | 엔티티가 `INVALID_AMOUNT`·`BALANCE_LIMIT_EXCEEDED`를 던짐 | 통과 |
+| 정문이 서버 버그(`IllegalArgumentException`)를 던지면 500이 아니라 `ProblemDetail` 400(1개 실패) | 컨트롤러의 임시 처리기 삭제 | 통과 |
 
 ---
 
@@ -206,3 +225,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q11. 400과 422는 어떻게 나누나요?**
 400은 요청 자체가 틀린 경우입니다(금액이 소수, 형식이 안 맞음). 고객이 입력을 고쳐 다시 보내면 됩니다. 422는 요청은 올바른데 지금 상태 때문에 처리할 수 없는 경우입니다(잔액 한도 초과, 잔액 부족). 같은 요청이라도 계좌 상태가 바뀌면 성공할 수 있습니다. 둘을 나누면 프론트가 입력창 오류와 상황 안내를 `code`·상태만 보고 다르게 보여 줄 수 있습니다.
+
+**Q12. 컨트롤러마다 `@ExceptionHandler`를 두지 않고 전역 처리기 하나로 모은 이유는?**
+컨트롤러 안의 처리기는 전역 처리기보다 먼저 선택됩니다. 그래서 한 컨트롤러에 넓은 처리기(`IllegalArgumentException` 전체)가 있으면, 그 컨트롤러에서 난 서버 버그까지 400으로 바뀌어 장애 알림에서 빠집니다. 오류 응답 형식도 컨트롤러마다 달라집니다. 업무 오류는 `BusinessException` + `ErrorCode`로 던지고, 응답으로 바꾸는 일은 전역 처리기 한 곳에서만 합니다.

@@ -57,8 +57,8 @@ class GlobalExceptionHandlerTest {
                 .exchange();
 
         assertThat(result).hasStatus(HttpStatus.NOT_FOUND).hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON);
-        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("NOT_FOUND");
-        assertThat(result).bodyJson().extractingPath("$.message").isEqualTo("요청한 API 가 없습니다");
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("ACCOUNT_NOT_FOUND");
+        assertThat(result).bodyJson().extractingPath("$.message").isEqualTo("계좌를 찾을 수 없습니다");
         assertThat(result).bodyJson().extractingPath("$.data").isNull();
         assertThat(result).bodyText().doesNotContain(ACCOUNT_NUMBER);
     }
@@ -142,7 +142,7 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/test/accounts/{no}/business-error")
         void businessError(@PathVariable String no) {
-            throw new BusinessException(ErrorCode.NOT_FOUND);
+            throw new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND);
         }
 
         @PostMapping("/test/accounts/{no}")

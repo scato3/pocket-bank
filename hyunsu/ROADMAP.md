@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀, ①-c2 없는 계좌 404, ①-d1 이름 거부 400, ①-d2 금액 거부 400·잔액 한도 422 완료).
+- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀, ①-c2 없는 계좌 404, ①-d1 이름 거부 400, ①-d2 금액 거부 400·잔액 한도 422, ①-d3 임시 처리기 제거 완료).
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -165,7 +165,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 ### 4. 출금 — 잔액 부족과 에러 처리 기본 ⬜
 - 개념: 도메인 메서드(`withdraw()`)로만 상태 변경, `compareTo`로 금액 비교, `BusinessException` + `ErrorCode` + `@RestControllerAdvice` → `ApiResponse` 실패 응답
 - 재현: 잔액보다 큰 출금이 성공해 잔액이 음수 / 실패해도 500과 스택 트레이스가 나감
-- 정리할 것: 레슨 2 ⑤-c에서 `AccountController`에 둔 임시 `IllegalArgumentException` 처리기를 없애고, 엔티티의 입력 거부를 업무 오류(`BusinessException` + `ErrorCode`)로 바꾼다. 없는 계좌 입금은 400이었다 → 404(①-c2 완료). 오류 응답의 `instance`에 요청 경로가 그대로 실려 계좌번호가 나간다(레슨 3 ④-b에서 확인) → 전역 처리기에서 경로를 싣지 않는다
+- 정리할 것: 레슨 2 ⑤-c에서 `AccountController`에 둔 임시 `IllegalArgumentException` 처리기를 없애고, 엔티티의 입력 거부를 업무 오류(`BusinessException` + `ErrorCode`)로 바꾼다(①-d1~①-d3 완료). 없는 계좌 입금은 400이었다 → 404(①-c2 완료). 오류 응답의 `instance`에 요청 경로가 그대로 실려 계좌번호가 나간다(레슨 3 ④-b에서 확인) → 전역 처리기에서 경로를 싣지 않는다
 - 통과 기준: 잔액 부족이면 422 + `code: INSUFFICIENT_BALANCE`, 잔액 변화 없음. 출금은 "차변 고객예금 / 대변 현금·결제성 자산" 전표로 기록하고, 차대 일치와 "고객예금 계정 잔액 = 계좌 잔액 합계"가 유지된다
   - ✅ ①-a 전역 오류 처리기 (`ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId`. Spring 기본 오류 본문을 버려 요청 경로(계좌번호)가 나가지 않음)
   - ✅ ①-b 성공 응답 감싸기 (`AccountController`의 개설·입금 응답을 `ApiResponse.success()`로. 채널계가 `shared`에 의존하도록 허용)
@@ -174,7 +174,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ①-c2 없는 계좌는 404 `ACCOUNT_NOT_FOUND` (`AccountService`가 `BusinessException`을 던짐)
   - ✅ ①-d1 예금주 이름 거부는 400 `INVALID_OWNER_NAME` (엔티티가 고객 입력은 `BusinessException`, 서버가 만든 계좌번호·개설 시각은 `IllegalArgumentException`으로 나눠 던짐)
   - ✅ ①-d2 금액 거부는 400 `INVALID_AMOUNT`, 입금 후 잔액 한도 초과는 422 `BALANCE_LIMIT_EXCEEDED`. 금액 오류 `code` 통일과 거부 사유 로그는 레슨 10으로 미룸(사용자 결정)
-  - ⬜ ①-d3 임시 처리기 제거 (`AccountController`의 `IllegalArgumentException` 처리기 삭제 → 서버 버그는 500 + `traceId`. `GlobalExceptionHandlerTest`의 업무 오류 예시를 `NOT_FOUND`에서 `ACCOUNT_NOT_FOUND`로)
+  - ✅ ①-d3 임시 처리기 제거 (`AccountController`의 `IllegalArgumentException` 처리기 삭제 → 서버 버그는 500 + `traceId`. `GlobalExceptionHandlerTest`의 업무 오류 예시를 `NOT_FOUND`에서 `ACCOUNT_NOT_FOUND`로)
   - ⬜ ② 출금 규칙과 전표 (`AccountEntity.withdraw`, 출금 전표, `entry_type` CHECK에 `WITHDRAWAL` 추가)
   - ⬜ ③ 출금 서비스·정문·HTTP API (422 `INSUFFICIENT_BALANCE`)
   - 미뤄 둔 것: MVC 밖에서 난 오류(필터 예외 등)는 Spring Boot `/error`로 가서 응답 `path`에 원래 경로가 실린다(소스 확인, 실제 서버 재현은 안 함). 필터가 생기는 레슨(9 멱등키·인증)에서 막는다. 클라이언트가 연결을 끊은 예외도 ERROR 로그로 남는다. Sentry를 붙이는 레슨 10에서 거른다
@@ -223,6 +223,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 레슨 4 ①-d2에서 넘어온 것(사용자 결정):
   - 오류 코드 매핑 통일. 지금은 금액 null·0·음수가 `@Valid`에서 걸려 `INVALID_REQUEST`, 소수·최댓값 초과는 엔티티에서 걸려 `INVALID_AMOUNT`다. 목표: 필수값 누락·JSON 형식 오류는 `INVALID_REQUEST`, 0·음수·소수·최댓값 초과는 `INVALID_AMOUNT`, 거래 후 잔액 한도 초과는 `BALANCE_LIMIT_EXCEEDED`
   - 통일하려고 컨트롤러(`@NotNull`·`@Positive`)나 엔티티 검증을 지우지 않는다. 두 곳 모두 지키고, 검증 오류를 `code`로 옮기는 매핑만 바꾼다
+  - 경로 변수 계좌번호 형식 검증(`100-` + 숫자 10자리). 지금은 NUL·깨진 UTF-8이 DB까지 가면 인코딩 오류로 500일 수 있다(Tomcat이 먼저 막는지 확인 안 함. 레슨 4 ①-d3 검증에서 지적)
   - 거부 사유(소수·0 이하·최댓값 초과, 이름의 빈 값·숨은 문자·길이 초과)는 지금 로그에 `code`만 남는다. 응답에 나가지 않는 고정 문자열 사유(입력값 제외)를 `traceId`와 함께 로그에 남기는 방식을 여기서 정한다
 
 ### 11. 대사(reconciliation) ⬜

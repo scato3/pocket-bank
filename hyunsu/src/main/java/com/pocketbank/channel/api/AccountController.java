@@ -11,11 +11,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,8 +22,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/accounts")
 class AccountController {
-
-    private static final Logger log = LoggerFactory.getLogger(AccountController.class);
 
     private final AccountApi accountApi;
 
@@ -46,14 +40,6 @@ class AccountController {
     ApiResponse<AccountResponse> deposit(
             @PathVariable String accountNumber, @Valid @RequestBody DepositRequest request) {
         return ApiResponse.success(AccountResponse.from(accountApi.deposit(accountNumber, request.amount())));
-    }
-
-    // 임시 처리(레슨 4 ①-d3 에서 지운다). 고객 입력 거부는 이제 BusinessException 이라 여기로 오지 않는다
-    // 남은 건 서버 쪽 코드 버그(계좌번호 생성, 원장 불변식 등)뿐인데 400 으로 보인다. 그래서 로그를 남긴다
-    @ExceptionHandler(IllegalArgumentException.class)
-    ProblemDetail handleInvalidInput(IllegalArgumentException e) {
-        log.warn("account request rejected: {}", e.getMessage());
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid account request.");
     }
 
     record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
