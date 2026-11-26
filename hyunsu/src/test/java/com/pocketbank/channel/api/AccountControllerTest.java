@@ -153,12 +153,7 @@ class AccountControllerTest {
                 .isEqualTo(accountNumber)
                 .jsonPath("$.data.balance")
                 .isEqualTo(1234);
-        assertThat(jdbcClient
-                        .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
-                        .param("no", accountNumber)
-                        .query(String.class)
-                        .single())
-                .isEqualTo("1234");
+        assertThat(balanceOf(accountNumber)).isEqualTo("1234");
     }
 
     @ParameterizedTest
@@ -176,16 +171,20 @@ class AccountControllerTest {
     @ParameterizedTest
     // 요청 검증은 통과하지만 엔티티 금액 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
     @ValueSource(strings = {"{\"amount\": 100.5}", "{\"amount\": 10000000000000000000}", "{\"amount\": 1E+2147483647}"})
-    void 소수거나_최댓값을_넘는_금액이면_400_ProblemDetail을_돌려준다(String body) {
+    void 소수거나_최댓값을_넘는_금액이면_400_INVALID_AMOUNT를_돌려준다(String body) {
         String accountNumber = openAccount();
 
-        expectDepositRejected(accountNumber, body, "Invalid account request.");
-        assertThat(jdbcClient
-                        .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
-                        .param("no", accountNumber)
-                        .query(String.class)
-                        .single())
-                .isEqualTo("0");
+        expectDeposit(accountNumber, body, 400, "INVALID_AMOUNT");
+        assertThat(balanceOf(accountNumber)).isEqualTo("0");
+    }
+
+    @Test
+    void 입금_후_잔액이_한도를_넘으면_422_BALANCE_LIMIT_EXCEEDED를_돌려준다() {
+        String accountNumber = openAccount();
+        expectDeposit(accountNumber, "{\"amount\": 9999999999999999999}", 200, "SUCCESS");
+
+        expectDeposit(accountNumber, "{\"amount\": 1}", 422, "BALANCE_LIMIT_EXCEEDED");
+        assertThat(balanceOf(accountNumber)).isEqualTo("9999999999999999999");
     }
 
     @Test
@@ -233,8 +232,7 @@ class AccountControllerTest {
                 .isEqualTo("INVALID_REQUEST");
     }
 
-    // 엔티티 규칙 거부는 아직 컨트롤러의 임시 처리기가 ProblemDetail 로 응답한다(①-d2 에서 업무 오류로 바꾼다)
-    private void expectDepositRejected(String accountNumber, String body, String detail) {
+    private void expectDeposit(String accountNumber, String body, int status, String code) {
         restTestClient
                 .post()
                 .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
@@ -242,11 +240,17 @@ class AccountControllerTest {
                 .body(body)
                 .exchange()
                 .expectStatus()
-                .isBadRequest()
-                .expectHeader()
-                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .isEqualTo(status)
                 .expectBody()
-                .jsonPath("$.detail")
-                .isEqualTo(detail);
+                .jsonPath("$.code")
+                .isEqualTo(code);
+    }
+
+    private String balanceOf(String accountNumber) {
+        return jdbcClient
+                .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(String.class)
+                .single();
     }
 }

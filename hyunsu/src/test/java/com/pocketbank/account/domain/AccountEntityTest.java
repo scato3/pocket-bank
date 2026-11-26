@@ -154,7 +154,7 @@ class AccountEntityTest {
     void 소수_금액은_거부하고_잔액은_그대로다() {
         AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
 
-        assertThatThrownBy(() -> account.deposit(new BigDecimal("100.5"))).isInstanceOf(IllegalArgumentException.class);
+        assertRejected(() -> account.deposit(new BigDecimal("100.5")), ErrorCode.INVALID_AMOUNT);
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
@@ -163,10 +163,9 @@ class AccountEntityTest {
         AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
 
         for (String amount : new String[] {"0", "-1000"}) {
-            assertThatThrownBy(() -> account.deposit(new BigDecimal(amount)))
-                    .isInstanceOf(IllegalArgumentException.class);
+            assertRejected(() -> account.deposit(new BigDecimal(amount)), ErrorCode.INVALID_AMOUNT);
         }
-        assertThatThrownBy(() -> account.deposit(null)).isInstanceOf(IllegalArgumentException.class);
+        assertRejected(() -> account.deposit(null), ErrorCode.INVALID_AMOUNT);
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
@@ -176,7 +175,7 @@ class AccountEntityTest {
         AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
         account.deposit(new BigDecimal("9999999999999999999"));
 
-        assertThatThrownBy(() -> account.deposit(BigDecimal.ONE)).isInstanceOf(IllegalArgumentException.class);
+        assertRejected(() -> account.deposit(BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
         assertThat(account.getBalance()).isEqualByComparingTo("9999999999999999999");
     }
 
@@ -186,14 +185,18 @@ class AccountEntityTest {
 
         for (String amount : new String[] {"1E+1000000000", "1E+2147483647"}) {
             assertTimeoutPreemptively(
-                    Duration.ofSeconds(1), () -> assertThatThrownBy(() -> account.deposit(new BigDecimal(amount)))
-                            .isInstanceOf(IllegalArgumentException.class));
+                    Duration.ofSeconds(1),
+                    () -> assertRejected(() -> account.deposit(new BigDecimal(amount)), ErrorCode.INVALID_AMOUNT));
         }
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
     private static void assertRejectedName(ThrowingCallable open) {
-        assertThatThrownBy(open).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                .isEqualTo(ErrorCode.INVALID_OWNER_NAME));
+        assertRejected(open, ErrorCode.INVALID_OWNER_NAME);
+    }
+
+    private static void assertRejected(ThrowingCallable call, ErrorCode expected) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                .isEqualTo(expected));
     }
 }

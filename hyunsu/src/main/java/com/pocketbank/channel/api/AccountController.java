@@ -48,10 +48,8 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.deposit(accountNumber, request.amount())));
     }
 
-    // 계정계 엔티티가 거부한 금액(소수·최댓값 초과)을 500 대신 400 으로 돌려준다
-    // 임시 처리(레슨 4 ①-d2 에서 금액을 업무 오류로 바꾸고 ①-d3 에서 지운다). 한계: 코드 버그로 나는 IllegalArgumentException
-    // (예: 시퀀스 상한과 MAX_SEQUENCE 불일치)도 400 으로 보인다. 그래서 응답과 별개로 로그를 남긴다
-    // 예외 메시지에는 입력값이 들어가지 않는다. 응답에는 고정 문구만 쓴다
+    // 임시 처리(레슨 4 ①-d3 에서 지운다). 고객 입력 거부는 이제 BusinessException 이라 여기로 오지 않는다
+    // 남은 건 서버 쪽 코드 버그(계좌번호 생성, 원장 불변식 등)뿐인데 400 으로 보인다. 그래서 로그를 남긴다
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail handleInvalidInput(IllegalArgumentException e) {
         log.warn("account request rejected: {}", e.getMessage());
@@ -60,7 +58,7 @@ class AccountController {
 
     record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
 
-    // 소수·최댓값은 계정계 엔티티 규칙이 거부한다(위 처리기가 400 으로). 여기서 같은 규칙을 다시 쓰지 않는다
+    // 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
     record DepositRequest(@NotNull @Positive BigDecimal amount) {}
 
     // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.pocketbank.CommittedAccounts;
@@ -199,9 +200,22 @@ class AccountServiceTest {
         String accountNumber = accountService.open("홍길동").accountNumber();
 
         assertThatThrownBy(() -> accountService.deposit(accountNumber, new BigDecimal("100.5")))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOfSatisfying(
+                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_AMOUNT));
 
         verify(journalEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void 잔액_한도를_넘는_입금이면_원장을_쓰지_않는다() {
+        String accountNumber = accountService.open("홍길동").accountNumber();
+        accountService.deposit(accountNumber, new BigDecimal("9999999999999999999"));
+
+        assertThatThrownBy(() -> accountService.deposit(accountNumber, BigDecimal.ONE))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(ErrorCode.BALANCE_LIMIT_EXCEEDED));
+
+        verify(journalEntryRepository, times(1)).save(any()); // 첫 입금분만
     }
 
     @Test

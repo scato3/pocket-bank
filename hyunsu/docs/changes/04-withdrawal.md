@@ -1,6 +1,6 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`) 커밋. ①-d1 완료(커밋 전). ①-d2 금액 거부, ①-d3 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`) 커밋. ①-d2 완료(커밋 전). ①-d3 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
 - 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
@@ -17,6 +17,7 @@
 | ①-c1 | `BusinessException` + 전역 처리기의 업무 오류 처리 | 업무 규칙이 거부한 요청을 `ErrorCode`에 정한 4xx와 `code`로 응답한다. 500으로 떨어지지 않는다 |
 | ①-c2 | 없는 계좌 입금을 `IllegalArgumentException`(400) 대신 `BusinessException(ACCOUNT_NOT_FOUND)`(404)로 | 프론트가 "입력이 틀렸다"와 "계좌가 없다"를 `code`로 구분해 다른 안내를 보여 줄 수 있다 |
 | ①-d1 | 엔티티가 이름을 거부하면 `BusinessException(INVALID_OWNER_NAME)`, 서버가 만든 값(계좌번호·개설 시각)은 `IllegalArgumentException` 그대로 | 고객이 고칠 수 있는 입력 오류(400)와 서버 버그(500)를 예외 종류로 나눈다 |
+| ①-d2 | 금액 거부는 `BusinessException(INVALID_AMOUNT)`(400), 입금 후 잔액이 한도를 넘으면 `BALANCE_LIMIT_EXCEEDED`(422) | 프론트가 "금액을 다시 입력"과 "이 계좌엔 더 넣을 수 없음"을 `code`로 나눠 안내한다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -130,6 +131,26 @@ account.ownerName = requireText(ownerName, OWNER_NAME_MAX_LENGTH,
 - **검사 로직은 하나로:** 공백 제거·숨은 문자·글자 수 검사는 그대로 공유하고, 실패했을 때 어떤 예외를 던질지만 호출하는 쪽이 넘긴다(`Function<String, RuntimeException>`).
 - **지금은 과도기:** 계좌번호 쪽 `IllegalArgumentException`은 아직 임시 처리기가 400으로 바꾼다. 처리기를 지우는 ①-d3부터 500이 된다.
 
+### 2-8. `AccountEntity` — 금액 거부와 잔액 한도 (①-d2)
+
+```java
+BigDecimal newBalance = balance.add(won);
+if (newBalance.compareTo(MAX_BALANCE) > 0) {
+    throw new BusinessException(ErrorCode.BALANCE_LIMIT_EXCEEDED); // 422
+}
+...
+if (stripped.scale() > 0) {
+    throw new BusinessException(ErrorCode.INVALID_AMOUNT); // 400
+}
+```
+
+- **예시:** 잔액 0원 계좌에 100.5원을 넣으면 `INVALID_AMOUNT`다. 금액을 고쳐 다시 보내면 된다. 잔액이 최댓값(19자리 9)인 계좌에 1원을 넣으면 `BALANCE_LIMIT_EXCEEDED`다. 금액 형식은 맞지만 이 계좌 상태로는 받을 수 없다.
+- **400과 422를 나눈 이유:** 400은 "요청 자체가 틀렸다", 422는 "요청은 읽었지만 지금 상태로는 처리할 수 없다"다. 프론트는 앞의 것엔 입력창 오류를, 뒤의 것엔 안내 문구를 보여 준다. 출금의 잔액 부족(③)도 같은 422 쪽이다.
+- **금액 오류 code가 두 갈래:** null·0·음수는 컨트롤러 `@Valid`에서 먼저 걸려 `INVALID_REQUEST`, 소수·최댓값 초과는 엔티티에서 `INVALID_AMOUNT`다. 레슨 10에서 0·음수도 `INVALID_AMOUNT`로 가도록 검증 오류 매핑을 고친다. 이때도 컨트롤러·엔티티 검증은 둘 다 남긴다. 채널계는 잘못된 요청을 계정계에 넘기기 전에 막고, 계정계는 채널계를 믿지 않고 스스로 지킨다(사용자 결정).
+- **Spring 7 이름:** 422는 `HttpStatus.UNPROCESSABLE_CONTENT`다. RFC 9110에서 이름이 바뀌어 `UNPROCESSABLE_ENTITY`는 지원 중단(deprecated)됐다.
+- **롤백:** `BusinessException`은 `RuntimeException`이라 서비스의 `@Transactional`이 롤백한다. 테스트로 원장이 쓰이지 않고 잔액이 그대로인지 본다.
+- **잃은 것:** 소수·0 이하·최댓값 초과가 모두 `INVALID_AMOUNT` 하나라 로그에서 어떤 이유로 거부됐는지 알 수 없다(이름도 같다). 사유 로그는 레슨 10(관측성)으로 미뤘다(사용자 결정).
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -147,6 +168,7 @@ account.ownerName = requireText(ownerName, OWNER_NAME_MAX_LENGTH,
 | `BusinessException(INTERNAL_ERROR)`가 만들어짐 | 생성자에서 4xx가 아니면 거부 | 통과 |
 | 없는 계좌 입금: 서비스는 `IllegalArgumentException`, API는 404 대신 400 | `AccountService`가 `BusinessException(ACCOUNT_NOT_FOUND)`를 던짐 | 통과 |
 | 이름 거부가 `IllegalArgumentException`, API는 `code` 없는 `ProblemDetail`(7개 실패) | 엔티티가 이름 거부에 `BusinessException(INVALID_OWNER_NAME)`을 던짐 | 통과 |
+| 금액 거부·잔액 한도 초과가 `IllegalArgumentException`, API는 `ProblemDetail` 400(9개 실패) | 엔티티가 `INVALID_AMOUNT`·`BALANCE_LIMIT_EXCEEDED`를 던짐 | 통과 |
 
 ---
 
@@ -181,3 +203,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q10. 같은 검증 실패인데 어떤 건 400, 어떤 건 500으로 응답하는 이유는?**
 값을 누가 만들었는지가 기준입니다. 고객이 넣은 이름이 비었으면 고객이 고칠 수 있는 400입니다. 서버가 만든 계좌번호가 비었으면 서버 코드 버그라 500으로 내고 ERROR 로그와 `traceId`를 남깁니다. 서버 버그를 400으로 내면 고객 잘못처럼 보여 아무도 버그를 알아채지 못합니다.
+
+**Q11. 400과 422는 어떻게 나누나요?**
+400은 요청 자체가 틀린 경우입니다(금액이 소수, 형식이 안 맞음). 고객이 입력을 고쳐 다시 보내면 됩니다. 422는 요청은 올바른데 지금 상태 때문에 처리할 수 없는 경우입니다(잔액 한도 초과, 잔액 부족). 같은 요청이라도 계좌 상태가 바뀌면 성공할 수 있습니다. 둘을 나누면 프론트가 입력창 오류와 상황 안내를 `code`·상태만 보고 다르게 보여 줄 수 있습니다.

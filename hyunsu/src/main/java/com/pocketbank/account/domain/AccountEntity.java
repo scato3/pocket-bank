@@ -125,7 +125,7 @@ class AccountEntity {
         BigDecimal won = requireWholeWon(amount);
         BigDecimal newBalance = balance.add(won);
         if (newBalance.compareTo(MAX_BALANCE) > 0) {
-            throw new IllegalArgumentException("balance must be at most " + MAX_BALANCE);
+            throw new BusinessException(ErrorCode.BALANCE_LIMIT_EXCEEDED);
         }
         this.balance = newBalance;
         return won;
@@ -135,16 +135,16 @@ class AccountEntity {
     // 100.0, 1E+3 처럼 소수부가 0인 표현은 정수로 보고 scale 0 으로 맞춘다
     private static BigDecimal requireWholeWon(BigDecimal amount) {
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("amount must be positive");
+            throw new BusinessException(ErrorCode.INVALID_AMOUNT);
         }
         // setScale 보다 먼저 본다. 지수가 큰 값은 setScale 이 10 의 거듭제곱을 실제로 계산한다
         // (확인: 1E+2147483647 은 ArithmeticException, 1E+100000000 은 약 33초). compareTo 는 바로 끝난다
         if (amount.compareTo(MAX_BALANCE) > 0) {
-            throw new IllegalArgumentException("amount must be at most " + MAX_BALANCE);
+            throw new BusinessException(ErrorCode.INVALID_AMOUNT);
         }
         BigDecimal stripped = amount.stripTrailingZeros();
         if (stripped.scale() > 0) {
-            throw new IllegalArgumentException("amount must be a whole number of won");
+            throw new BusinessException(ErrorCode.INVALID_AMOUNT);
         }
         return stripped.setScale(0);
     }

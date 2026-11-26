@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀, ①-c2 없는 계좌 404, ①-d1 이름 거부 400 완료).
+- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀, ①-c2 없는 계좌 404, ①-d1 이름 거부 400, ①-d2 금액 거부 400·잔액 한도 422 완료).
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -173,7 +173,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ①-c1 업무 오류의 틀 (`BusinessException` + 전역 처리기가 `ErrorCode`의 상태·코드로 응답, INFO 로그)
   - ✅ ①-c2 없는 계좌는 404 `ACCOUNT_NOT_FOUND` (`AccountService`가 `BusinessException`을 던짐)
   - ✅ ①-d1 예금주 이름 거부는 400 `INVALID_OWNER_NAME` (엔티티가 고객 입력은 `BusinessException`, 서버가 만든 계좌번호·개설 시각은 `IllegalArgumentException`으로 나눠 던짐)
-  - ⬜ ①-d2 금액 거부는 400 `INVALID_AMOUNT`, 입금 후 잔액 한도 초과는 422 `BALANCE_LIMIT_EXCEEDED`. 거부 사유(빈 값·숨은 문자·길이 등)가 로그에서 사라진 문제도 함께 정한다
+  - ✅ ①-d2 금액 거부는 400 `INVALID_AMOUNT`, 입금 후 잔액 한도 초과는 422 `BALANCE_LIMIT_EXCEEDED`. 금액 오류 `code` 통일과 거부 사유 로그는 레슨 10으로 미룸(사용자 결정)
   - ⬜ ①-d3 임시 처리기 제거 (`AccountController`의 `IllegalArgumentException` 처리기 삭제 → 서버 버그는 500 + `traceId`. `GlobalExceptionHandlerTest`의 업무 오류 예시를 `NOT_FOUND`에서 `ACCOUNT_NOT_FOUND`로)
   - ⬜ ② 출금 규칙과 전표 (`AccountEntity.withdraw`, 출금 전표, `entry_type` CHECK에 `WITHDRAWAL` 추가)
   - ⬜ ③ 출금 서비스·정문·HTTP API (422 `INSUFFICIENT_BALANCE`)
@@ -220,6 +220,10 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 개념: Bean Validation, JSON 타입 강제 변환 끄기(지금은 `{"ownerName": 123}`이 `"123"`으로 저장되고, `{"amount": "1000"}`도 입금된다. 레슨 2 ⑤·레슨 3 ④-b 검증에서 지적), 에러 코드 체계 정리, 4xx/5xx 구분, Sentry(예상 못 한 오류만 · 개인정보 제외 · `traceId`)
 - 재현: 같은 잘못된 입력(빈 값, 범위 밖 금액)인데 API마다 검증 위치와 오류 형식이 다르다 / 5xx가 나도 아무도 모름
 - 통과 기준: 모든 에러가 같은 `ApiResponse` 형식, 업무 오류는 Sentry로 안 가고 시스템 오류만 간다
+- 레슨 4 ①-d2에서 넘어온 것(사용자 결정):
+  - 오류 코드 매핑 통일. 지금은 금액 null·0·음수가 `@Valid`에서 걸려 `INVALID_REQUEST`, 소수·최댓값 초과는 엔티티에서 걸려 `INVALID_AMOUNT`다. 목표: 필수값 누락·JSON 형식 오류는 `INVALID_REQUEST`, 0·음수·소수·최댓값 초과는 `INVALID_AMOUNT`, 거래 후 잔액 한도 초과는 `BALANCE_LIMIT_EXCEEDED`
+  - 통일하려고 컨트롤러(`@NotNull`·`@Positive`)나 엔티티 검증을 지우지 않는다. 두 곳 모두 지키고, 검증 오류를 `code`로 옮기는 매핑만 바꾼다
+  - 거부 사유(소수·0 이하·최댓값 초과, 이름의 빈 값·숨은 문자·길이 초과)는 지금 로그에 `code`만 남는다. 응답에 나가지 않는 고정 문자열 사유(입력값 제외)를 `traceId`와 함께 로그에 남기는 방식을 여기서 정한다
 
 ### 11. 대사(reconciliation) ⬜
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)
