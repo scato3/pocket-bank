@@ -8,7 +8,7 @@
  */
 @ApplicationModule(
         displayName = "채널계 (channel)",
-        allowedDependencies = {"account", "external"})
+        allowedDependencies = {"account", "external", "shared"})
 package com.pocketbank.channel;
 
 import org.springframework.modulith.ApplicationModule;

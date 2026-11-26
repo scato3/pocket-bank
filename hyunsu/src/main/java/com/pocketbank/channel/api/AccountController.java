@@ -3,6 +3,7 @@ package com.pocketbank.channel.api;
 import com.pocketbank.account.AccountApi;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
+import com.pocketbank.shared.ApiResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -36,14 +37,15 @@ class AccountController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    AccountResponse open(@Valid @RequestBody OpenAccountRequest request) {
-        return AccountResponse.from(accountApi.open(request.ownerName()));
+    ApiResponse<AccountResponse> open(@Valid @RequestBody OpenAccountRequest request) {
+        return ApiResponse.success(AccountResponse.from(accountApi.open(request.ownerName())));
     }
 
     // 멱등키가 없어 같은 요청을 다시 보내면 두 번 입금된다. 레슨 9 에서 막는다
     @PostMapping("/{accountNumber}/deposits")
-    AccountResponse deposit(@PathVariable String accountNumber, @Valid @RequestBody DepositRequest request) {
-        return AccountResponse.from(accountApi.deposit(accountNumber, request.amount()));
+    ApiResponse<AccountResponse> deposit(
+            @PathVariable String accountNumber, @Valid @RequestBody DepositRequest request) {
+        return ApiResponse.success(AccountResponse.from(accountApi.deposit(accountNumber, request.amount())));
     }
 
     // 계정계 엔티티가 거부한 입력(숨은 문자 등)을 500 대신 400 으로 돌려준다

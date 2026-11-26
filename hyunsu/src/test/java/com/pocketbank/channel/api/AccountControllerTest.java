@@ -59,36 +59,33 @@ class AccountControllerTest {
                 .expectStatus()
                 .isCreated()
                 .expectBody()
-                .jsonPath("$.accountNumber")
+                .jsonPath("$.code")
+                .isEqualTo("SUCCESS")
+                .jsonPath("$.data.accountNumber")
                 .value(String.class, no -> {
                     createdAccountNumbers.add(no);
                     assertThat(no).matches("100-\\d{10}");
                 })
-                .jsonPath("$.ownerName")
+                .jsonPath("$.data.ownerName")
                 .isEqualTo("홍길동")
-                .jsonPath("$.balance")
+                .jsonPath("$.data.balance")
                 .isEqualTo(0)
-                .jsonPath("$.status")
+                .jsonPath("$.data.status")
                 .isEqualTo("ACTIVE")
-                .jsonPath("$.openedAt")
+                .jsonPath("$.data.openedAt")
                 .value(String.class, at -> assertThat(at).endsWith("Z"))
-                .jsonPath("$.id")
+                .jsonPath("$.data.id")
                 .doesNotExist(); // 내부 id 가 응답에 나가지 않는다
     }
 
     @Test
-    void 예금주_이름이_비었거나_너무_길면_400_ProblemDetail을_돌려준다() {
+    void 예금주_이름이_비었거나_너무_길면_400_INVALID_REQUEST를_돌려준다() {
         for (String ownerName : new String[] {"", "   ", "가".repeat(51)}) {
-            restTestClient
+            expectInvalidRequest(restTestClient
                     .post()
                     .uri("/api/accounts")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("ownerName", ownerName))
-                    .exchange()
-                    .expectStatus()
-                    .isBadRequest()
-                    .expectHeader()
-                    .contentType(MediaType.APPLICATION_PROBLEM_JSON);
+                    .body(Map.of("ownerName", ownerName)));
         }
     }
 
@@ -107,17 +104,12 @@ class AccountControllerTest {
     @Test
     void 전각_공백만_있는_이름도_400을_돌려준다() {
         // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다. 요청 검증이 이걸 놓치면 엔티티 예외가 500 으로 나간다
-        // 확인: Hibernate Validator 9.1.5 의 @NotBlank 는 전각 공백만 있는 값도 거부한다(응답 detail "Invalid request content.")
-        restTestClient
+        // 확인: Hibernate Validator 9.1.5 의 @NotBlank 는 전각 공백만 있는 값도 거부한다(요청 검증 오류로 응답)
+        expectInvalidRequest(restTestClient
                 .post()
                 .uri("/api/accounts")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("ownerName", "　　"))
-                .exchange()
-                .expectStatus()
-                .isBadRequest()
-                .expectHeader()
-                .contentType(MediaType.APPLICATION_PROBLEM_JSON);
+                .body(Map.of("ownerName", "　　")));
     }
 
     @Test
@@ -153,9 +145,11 @@ class AccountControllerTest {
                 .expectStatus()
                 .isOk()
                 .expectBody()
-                .jsonPath("$.accountNumber")
+                .jsonPath("$.code")
+                .isEqualTo("SUCCESS")
+                .jsonPath("$.data.accountNumber")
                 .isEqualTo(accountNumber)
-                .jsonPath("$.balance")
+                .jsonPath("$.data.balance")
                 .isEqualTo(1234);
         assertThat(jdbcClient
                         .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
@@ -167,10 +161,14 @@ class AccountControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"amount\": null}", "{\"amount\": 0}", "{\"amount\": -1000}"})
-    void 금액이_없거나_0_이하면_400_ProblemDetail을_돌려준다(String body) {
+    void 금액이_없거나_0_이하면_400_INVALID_REQUEST를_돌려준다(String body) {
         String accountNumber = openAccount();
 
-        expectDepositRejected(accountNumber, body, "Invalid request content.");
+        expectInvalidRequest(restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body));
     }
 
     @ParameterizedTest
@@ -195,7 +193,7 @@ class AccountControllerTest {
     }
 
     private String openAccount() {
-        String accountNumber = restTestClient
+        restTestClient
                 .post()
                 .uri("/api/accounts")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -203,15 +201,23 @@ class AccountControllerTest {
                 .exchange()
                 .expectStatus()
                 .isCreated()
-                .returnResult(Map.class)
-                .getResponseBody()
-                .get("accountNumber")
-                .toString();
-        createdAccountNumbers.add(accountNumber);
-        return accountNumber;
+                .expectBody()
+                .jsonPath("$.data.accountNumber")
+                .value(String.class, createdAccountNumbers::add);
+        return createdAccountNumbers.getLast();
     }
 
-    // detail 로 거부 경로를 구분한다. 요청 검증은 "Invalid request content.", 엔티티 규칙은 처리기의 고정 문구다
+    // 요청 검증(@Valid) 거부는 전역 처리기가 ApiResponse 로 응답한다
+    private void expectInvalidRequest(RestTestClient.RequestHeadersSpec<?> request) {
+        request.exchange()
+                .expectStatus()
+                .isBadRequest()
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo("INVALID_REQUEST");
+    }
+
+    // 엔티티 규칙 거부는 아직 컨트롤러의 임시 처리기가 ProblemDetail 로 응답한다(①-c 에서 업무 오류로 바꾼다)
     private void expectDepositRejected(String accountNumber, String body, String detail) {
         restTestClient
                 .post()

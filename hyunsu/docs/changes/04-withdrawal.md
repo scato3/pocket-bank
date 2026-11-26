@@ -1,0 +1,113 @@
+# 04. 출금 — 잔액 부족과 에러 처리 기본
+
+- 진행: ①-a·①-b 완료(커밋 전). ①-b2 헬스 체크 응답 감싸기, ①-c 업무 오류, ①-d 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
+- 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
+- 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
+
+---
+
+## 1. 한눈에 보기
+
+| 단계 | 변경 | 이유 (한 줄) |
+|---|---|---|
+| ①-a | `ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId` | 프론트엔드가 오류를 한 방식으로 처리하고, 내부 예외 메시지와 요청 경로의 계좌번호는 응답으로 나가지 않는다 |
+| ①-b | `AccountController`의 개설·입금 응답을 `ApiResponse.success()`로 감쌈 | 성공과 실패가 같은 모양이라 프론트의 응답 처리 코드가 하나로 끝난다 |
+
+```json
+{ "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
+{ "code": "INSUFFICIENT_BALANCE", "message": "잔액이 부족합니다", "data": null }
+{ "code": "INTERNAL_ERROR", "message": "일시적인 오류가 발생했습니다", "data": { "traceId": "3276008f-..." } }
+```
+
+고객이 "오류가 났어요"라고 문의하면 상담원은 `traceId`로 서버 로그를 찾는다. 로그에는 원래 예외와 스택 트레이스가 같은 `traceId`와 함께 남아 있다.
+
+---
+
+## 2. 파일별 변경
+
+### 2-1. `ApiResponse` — 응답 봉투 (①-a)
+
+```java
+public record ApiResponse<T>(String code, String message, T data) {
+    public static <T> ApiResponse<T> success(T data) { ... }
+    public static ApiResponse<Void> failure(ErrorCode errorCode) { ... }
+}
+```
+
+- **왜:** 성공과 실패가 같은 모양이면 프론트엔드의 응답 처리 코드가 하나로 끝난다. 분기는 `code`로 한다.
+- **HTTP 상태는 그대로:** 실패를 200으로 보내면 로드밸런서, 모니터링, 재시도 로직이 모두 성공으로 본다. 5xx 장애가 대시보드에 나타나지 않는다.
+- **실패의 `data`는 `null`:** `{}`로 보내면 프론트 타입 `data: T`에 빈 객체가 들어와 필드가 `undefined`가 된다. `null`이면 `T | null`로 분명하게 나뉜다.
+
+### 2-2. `ErrorCode` — 안정적인 오류 이름 (①-a)
+
+- **왜 문구가 아니라 코드인가:** 프론트가 `message === "잔액이 부족합니다"`로 분기하면, 문구를 고치거나 번역할 때 화면 분기가 깨진다. `code`는 한 번 내보내면 바꾸지 않는 약속이다.
+
+### 2-3. `GlobalExceptionHandler` — 전역 오류 처리기 (①-a)
+
+```java
+@ExceptionHandler(Exception.class)
+ResponseEntity<Object> handleUnexpected(Exception e) { ... }     // 아무도 안 잡은 예외 → 500 + traceId
+
+@Override
+protected ResponseEntity<Object> handleExceptionInternal(...) {   // Spring 기본 예외(400·404·405…) → 본문만 ApiResponse로
+    ...
+    if (statusCode.is5xxServerError()) return unexpected(ex, statusCode, headers);
+    return json(statusCode, headers, ApiResponse.failure(toErrorCode(statusCode)));
+}
+```
+
+- **`@RestControllerAdvice`:** 모든 컨트롤러에 공통으로 붙는 예외 처리기다. `ResponseEntityExceptionHandler`를 상속하면 Spring이 이미 아는 예외(요청 검증 실패, 없는 경로, 지원하지 않는 메서드 등)를 상태 코드별로 나눠 받을 수 있다.
+- **없으면:** 처리기가 없는 예외는 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다. 예외 메시지에는 SQL이나 내부 값이 들어 있을 수 있다.
+- **Spring 기본 본문을 버리는 이유:** Spring이 만든 기본 오류 본문은 요청 경로를 담는다(404 `detail`: `"No static resource <경로>."`, `instance`: 요청 경로). 이 프로젝트의 경로에는 계좌번호가 들어간다.
+- **Content-Type 고정:** 정하지 않으면 Spring은 요청의 `Accept`에 맞는 형식을 고른다. `Accept: text/plain`이면 JSON 본문을 쓸 수 없어 처리기 자체가 실패했다.
+- **4xx와 5xx:** 4xx는 클라이언트가 고칠 수 있는 오류다(잘못된 입력, 잔액 부족). 5xx는 서버 버그나 장애다. 5xx만 ERROR 로그와 `traceId`를 남기고, 나중에 Sentry로 보낸다(레슨 10). 잔액 부족까지 알림으로 보내면 진짜 장애를 놓친다.
+
+### 2-4. `AccountController` — 성공 응답 감싸기 (①-b)
+
+```java
+@PostMapping
+@ResponseStatus(HttpStatus.CREATED)
+ApiResponse<AccountResponse> open(@Valid @RequestBody OpenAccountRequest request) {
+    return ApiResponse.success(AccountResponse.from(accountApi.open(request.ownerName())));
+}
+```
+
+- **API 전용 형식은 그대로:** `AccountResponse`(record)를 봉투의 `data`에 넣는다. 엔티티나 계정계 결과가 응답에 직접 나가지 않는 건 이전과 같다.
+- **HTTP 상태도 그대로:** 개설은 201, 입금은 200이다. 봉투는 본문 모양만 바꾼다.
+- **모듈 의존 허용:** 채널계는 `allowedDependencies`에 적힌 모듈만 쓸 수 있다. `"shared"`를 넣지 않으면 `ModularityTest`가 실패한다(직접 확인). 허용 목록을 두는 이유는 채널계가 몰래 다른 모듈 내부를 쓰지 못하게 하기 위해서다.
+
+---
+
+## 3. 재현 → 수정 기록
+
+| 재현 (실패) | 수정 | 결과 |
+|---|---|---|
+| 테스트 전용 컨트롤러가 던진 예외가 MockMvc 밖으로 나감(`ServletException`) | `@ExceptionHandler(Exception.class)` → 500 + `traceId` | 통과 |
+| 요청 검증 400의 `instance`가 `/test/accounts/100-1234567890`이고, 없는 경로 404의 `detail`에 경로가 들어감 | Spring 기본 본문을 버리고 `ApiResponse`로 응답 | 통과 |
+| `MissingPathVariable` 500에 `traceId`가 없음 | `handleExceptionInternal`에서 5xx를 예상 못 한 오류로 처리 | 통과 |
+| `Accept: text/plain`이면 처리기가 실패함 | 응답 Content-Type을 JSON으로 고정 | 통과 |
+| 개설·입금 응답에 `$.code`·`$.data`가 없음(9개 실패) | 컨트롤러가 `ApiResponse.success()`로 감싸 응답 | 통과 |
+| 채널계가 `shared`를 쓰자 `ModularityTest` 실패 | `allowedDependencies`에 `"shared"` 추가 | 통과 |
+
+---
+
+## 4. 면접 예상 질문
+
+**Q1. API 응답 형식을 어떻게 통일했나요?**
+성공과 실패 모두 `{code, message, data}` 봉투로 보냅니다. 실패도 HTTP 상태는 4xx·5xx를 그대로 써서 인프라와 모니터링이 실패를 알아보게 하고, 클라이언트는 `code` 문자열로 분기합니다. 표준 형식으로 RFC 9457 `ProblemDetail`도 있습니다. 성공 응답과 모양을 맞추려고 봉투를 골랐습니다.
+
+**Q2. 실패 응답도 200으로 주면 안 되나요?**
+프론트 분기는 단순해지지만, 로드밸런서·APM·재시도 로직은 HTTP 상태로 성공과 실패를 판단합니다. 모두 200이면 서버 장애가 지표에 잡히지 않고, 재시도해야 할 실패를 재시도하지 않습니다.
+
+**Q3. 500 응답에 예외 메시지를 그대로 주면 왜 안 되나요?**
+예외 메시지에는 SQL, 테이블 이름, 입력값 같은 내부 정보가 들어갈 수 있습니다. 응답에는 고정 문구와 `traceId`만 주고, 상세 내용은 같은 `traceId`로 서버 로그에만 남깁니다.
+
+**Q4. `@ExceptionHandler(Exception.class)`를 두면 400·404 같은 Spring 기본 예외까지 500으로 바뀌지 않나요?**
+같은 처리기 빈 안에서는 예외 계층에서 더 가까운 처리기가 먼저 선택됩니다. `ResponseEntityExceptionHandler`가 기본 예외 타입을 하나하나 선언해 두었기 때문에, 그 예외들은 원래 상태 코드로 처리됩니다. `Exception.class`는 아무도 잡지 않은 예외만 받습니다.
+
+**Q5. 오류 응답으로 개인정보가 새는 경로를 하나 들어 보세요.**
+Spring 기본 오류 본문은 요청 경로를 담습니다(`instance`, 없는 경로 404의 `detail`). 경로에 계좌번호 같은 식별자가 있으면 그대로 응답에 실립니다. 그래서 기본 본문을 버리고 고정 문구만 보냅니다.
+
+**Q6. 성공 응답까지 봉투로 감싸면 뭐가 좋고 뭐가 아쉬운가요?**
+프론트는 `code`·`message`·`data` 한 모양만 다루면 되고, 공통 응답 처리 코드를 하나로 만들 수 있습니다. 대신 본문이 한 겹 깊어지고(`data.balance`), HTTP 상태만으로 충분한 정보를 `code: "SUCCESS"`로 한 번 더 보냅니다. 이 프로젝트는 프론트 처리의 일관성을 골랐습니다.

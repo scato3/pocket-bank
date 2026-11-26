@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 다음은 4번 출금.
+- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b 성공 응답 감싸기 완료).
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -36,7 +36,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 2. **원장의 기준:** ✅ 아래 "원장 설계 정책"에서 3번 레슨 시작 때 정했다(복식부기 전표, 계좌 행 잔액). 어떤 모델이든 취소는 기존 기록을 수정하지 않고 새 기록(역분개)으로 남긴다.
 3. **계좌 소유자:** ✅ 결정 — 22번 인증 전까지는 계좌 개설 요청에 **예금주 이름(`ownerName`)만** 받는다. 사용자 테이블은 22번에서 추가한다. 인증이 없는 거래 API를 실제 서비스로 공개하지 않는다.
 4. **외부 연동 경계:** 13~15번은 실제 은행 대신 지연·실패를 재현하는 테스트용 외부 API(WireMock)로 학습한다.
-5. **에러 처리:** ✅ 결정 — 업무 오류는 `BusinessException` + `ErrorCode` → 4xx `ProblemDetail`(+`code`), Sentry 안 보냄. 예상 못 한 오류는 5xx + `traceId`, Sentry로 보냄. 기본 틀은 4번, Sentry는 10번에서 도입한다 (`java-spring-rules`의 `api-problem-detail`, `ops-error-reporting`).
+5. **에러 처리:** ✅ 결정 — 응답은 성공·실패 모두 `ApiResponse<T>`(`code`·`message`·`data`) 봉투로 한다(레슨 4 ①-a에서 `ProblemDetail`에서 바꿈. `java-spring-rules`의 `api-problem-detail` 중 형식 부분은 이 프로젝트에서 따르지 않는다). 실패해도 HTTP 상태는 4xx·5xx를 그대로 쓰고, `code`는 문자열(`INSUFFICIENT_BALANCE`)이다. 업무 오류는 `BusinessException` + `ErrorCode` → 4xx, Sentry 안 보냄. 예상 못 한 오류는 5xx + `data.traceId`, Sentry로 보냄. 기본 틀은 4번, Sentry는 10번에서 도입한다 (`ops-error-reporting`).
 6. **식별자:** 아래 "거래 식별자"의 역할 구분을 따른다. 추적용 식별자로 거래의 유일성을 보장하지 않는다.
 7. **전문 규격:** 실제 금융기관·공동망의 비공개 전문 규격을 추측해 흉내 내지 않는다. 학습용 자체 규격을 `docs/telegram-spec.md`(15b에서 작성)로 문서화한다. ISO 8583·20022는 자체 규격을 이해한 뒤 비교만 한다(`[선택]`).
 
@@ -163,10 +163,18 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ④ 대사: 고객예금 계정 잔액(대변 − 차변) = 계좌 잔액 합계 (`LedgerReconciliation`: 원장과 잔액이 어긋난 계좌를 찾는다. 레슨 11에서 배치로 돌릴 때 결과를 로그에 남기면 계좌번호를 가린다)
 
 ### 4. 출금 — 잔액 부족과 에러 처리 기본 ⬜
-- 개념: 도메인 메서드(`withdraw()`)로만 상태 변경, `compareTo`로 금액 비교, `BusinessException` + `ErrorCode` + `@RestControllerAdvice` → `ProblemDetail`
+- 개념: 도메인 메서드(`withdraw()`)로만 상태 변경, `compareTo`로 금액 비교, `BusinessException` + `ErrorCode` + `@RestControllerAdvice` → `ApiResponse` 실패 응답
 - 재현: 잔액보다 큰 출금이 성공해 잔액이 음수 / 실패해도 500과 스택 트레이스가 나감
 - 정리할 것: 레슨 2 ⑤-c에서 `AccountController`에 둔 임시 `IllegalArgumentException` 처리기를 없애고, 엔티티의 입력 거부를 업무 오류(`BusinessException` + `ErrorCode`)로 바꾼다. 없는 계좌 입금은 지금 400이다 → 404. 오류 응답의 `instance`에 요청 경로가 그대로 실려 계좌번호가 나간다(레슨 3 ④-b에서 확인) → 전역 처리기에서 경로를 싣지 않는다
-- 통과 기준: 잔액 부족이면 422 `ProblemDetail` + `code: INSUFFICIENT_BALANCE`, 잔액 변화 없음. 출금은 "차변 고객예금 / 대변 현금·결제성 자산" 전표로 기록하고, 차대 일치와 "고객예금 계정 잔액 = 계좌 잔액 합계"가 유지된다
+- 통과 기준: 잔액 부족이면 422 + `code: INSUFFICIENT_BALANCE`, 잔액 변화 없음. 출금은 "차변 고객예금 / 대변 현금·결제성 자산" 전표로 기록하고, 차대 일치와 "고객예금 계정 잔액 = 계좌 잔액 합계"가 유지된다
+  - ✅ ①-a 전역 오류 처리기 (`ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId`. Spring 기본 오류 본문을 버려 요청 경로(계좌번호)가 나가지 않음)
+  - ✅ ①-b 성공 응답 감싸기 (`AccountController`의 개설·입금 응답을 `ApiResponse.success()`로. 채널계가 `shared`에 의존하도록 허용)
+  - ⬜ ①-b2 `HealthController` 응답도 `ApiResponse.success()`로 감싸기 (결정 5번 "성공·실패 모두"에 맞춘다. `/api/health`의 실패 응답은 이미 봉투다)
+  - ⬜ ①-c 업무 오류 (`BusinessException`, 없는 계좌는 404 `ACCOUNT_NOT_FOUND`)
+  - ⬜ ①-d 임시 처리기 제거 (엔티티의 입력 거부를 업무 오류로, `AccountController`의 `IllegalArgumentException` 처리기 삭제)
+  - ⬜ ② 출금 규칙과 전표 (`AccountEntity.withdraw`, 출금 전표, `entry_type` CHECK에 `WITHDRAWAL` 추가)
+  - ⬜ ③ 출금 서비스·정문·HTTP API (422 `INSUFFICIENT_BALANCE`)
+  - 미뤄 둔 것: MVC 밖에서 난 오류(필터 예외 등)는 Spring Boot `/error`로 가서 응답 `path`에 원래 경로가 실린다(소스 확인, 실제 서버 재현은 안 함). 필터가 생기는 레슨(9 멱등키·인증)에서 막는다. 클라이언트가 연결을 끊은 예외도 ERROR 로그로 남는다. Sentry를 붙이는 레슨 10에서 거른다
 
 ### 5. 동시 출금 — lost update ⬜
 - 개념: 비관적 락(`SELECT ... FOR UPDATE`)과 낙관적 락(`@Version`) 비교, 잔액 확인은 락 안에서, 락 조회를 트랜잭션의 첫 조회로
@@ -207,7 +215,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 ### 10. 입력 검증 · 에러 형식 완성 · Sentry ⬜
 - 개념: Bean Validation, JSON 타입 강제 변환 끄기(지금은 `{"ownerName": 123}`이 `"123"`으로 저장되고, `{"amount": "1000"}`도 입금된다. 레슨 2 ⑤·레슨 3 ④-b 검증에서 지적), 에러 코드 체계 정리, 4xx/5xx 구분, Sentry(예상 못 한 오류만 · 개인정보 제외 · `traceId`)
 - 재현: 같은 잘못된 입력(빈 값, 범위 밖 금액)인데 API마다 검증 위치와 오류 형식이 다르다 / 5xx가 나도 아무도 모름
-- 통과 기준: 모든 에러가 같은 `ProblemDetail` 형식, 업무 오류는 Sentry로 안 가고 시스템 오류만 간다
+- 통과 기준: 모든 에러가 같은 `ApiResponse` 형식, 업무 오류는 Sentry로 안 가고 시스템 오류만 간다
 
 ### 11. 대사(reconciliation) ⬜
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)

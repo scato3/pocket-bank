@@ -1,0 +1,69 @@
+package com.pocketbank.shared;
+
+import java.util.Map;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+@RestControllerAdvice
+class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    // 처리기가 없으면 예외가 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<Object> handleUnexpected(Exception e) {
+        return unexpected(e, ErrorCode.INTERNAL_ERROR.status(), new HttpHeaders());
+    }
+
+    // 요청 검증(400)·없는 경로(404)·지원하지 않는 메서드(405) 같은 Spring 기본 예외는 부모 클래스를 거쳐 여기로 온다
+    // 상태 코드와 헤더(405 의 Allow 등)는 Spring 이 정한 값을 그대로 쓰고 본문만 바꾼다
+    // Spring 이 만든 본문(ProblemDetail)은 버린다. detail·instance 에 요청 경로(계좌번호)가 실린다(테스트로 확인)
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(
+            Exception ex, Object body, HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
+        ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        if (response == null) { // 응답이 이미 나갔다
+            return null;
+        }
+        // 경로에 없는 @PathVariable, 응답 JSON 변환 실패처럼 Spring 이 5xx 로 정한 것도 서버 버그다
+        if (statusCode.is5xxServerError()) {
+            return unexpected(ex, statusCode, headers);
+        }
+        return json(statusCode, headers, ApiResponse.failure(toErrorCode(statusCode)));
+    }
+
+    // 응답에는 고정 문구만 싣는다. 예외 메시지에 SQL·내부 값이 들어 있을 수 있다
+    // traceId 는 고객 문의 때 로그를 찾는 열쇠다. 지금은 오류마다 새로 만들고, 요청 전체를 잇는 추적 ID 는 레슨 10·24 에서 바꾼다
+    private static ResponseEntity<Object> unexpected(Exception e, HttpStatusCode statusCode, HttpHeaders headers) {
+        String traceId = UUID.randomUUID().toString();
+        log.error("unexpected error traceId={}", traceId, e);
+        return json(statusCode, headers, ApiResponse.failure(ErrorCode.INTERNAL_ERROR, Map.of("traceId", traceId)));
+    }
+
+    // Content-Type 을 정해 두지 않으면 Accept 에 맞춰 고르다가 실패한다
+    // (확인: Accept: text/plain 이면 이 처리기가 실패해 원래 예외가 서블릿 밖으로 나갔다)
+    private static ResponseEntity<Object> json(HttpStatusCode statusCode, HttpHeaders headers, Object body) {
+        return ResponseEntity.status(statusCode)
+                .headers(headers)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
+    }
+
+    // 415·406 처럼 따로 코드를 두지 않은 4xx 는 HTTP 상태는 그대로 두고 code 만 묶는다
+    private static ErrorCode toErrorCode(HttpStatusCode statusCode) {
+        return switch (statusCode.value()) {
+            case 404 -> ErrorCode.NOT_FOUND;
+            case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
+            default -> ErrorCode.INVALID_REQUEST;
+        };
+    }
+}
