@@ -1,7 +1,7 @@
 # 05. 동시 출금 — lost update
 
-- 진행: ① 재현 → 비관적 락 완료(커밋 전). ② 락 대기 상한, ③ 낙관적 락과 비교가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 142개 통과(① 기준)
+- 진행: ①(`e560d22`) 커밋. ②-a 락 대기 상한 완료(커밋 전). ②-b 409 응답, ③ 낙관적 락과 비교가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 144개 통과(②-a 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `05-lost-update-1.md`부터 있다
 
@@ -12,6 +12,7 @@
 | 단계 | 변경 | 이유 (한 줄) |
 |---|---|---|
 | ① | `AccountRepository.findForUpdateByAccountNumber`(`PESSIMISTIC_WRITE` → PostgreSQL `FOR NO KEY UPDATE`)를 입금·출금의 첫 조회로 | 같은 계좌의 잔액 변경이 한 줄로 서서, 잔액 확인과 변경 사이에 다른 요청이 끼어들지 못한다 |
+| ②-a | 커넥션마다 `lock_timeout=3s`(PgJDBC 접속 파라미터 `options`) | 한 거래가 계좌를 오래 잠가도 다른 요청이 무한정 기다리며 커넥션 풀을 바닥내지 않는다 |
 
 ---
 
@@ -81,6 +82,26 @@ AccountEntity account = accountRepository
 - 락은 트랜잭션이 끝날 때 풀린다. 그래서 서비스 메서드의 `@Transactional`이 락을 쥐는 범위다. 트랜잭션 안에서 외부 API를 부르면 그동안 이 계좌의 다른 요청이 모두 기다린다(`tx-no-external-call`, 레슨 13).
 - 엔티티(`AccountEntity`)의 "락 전이라 동시 출금이 통과할 수 있다"는 주석을 "호출하는 쪽이 잠그고 읽는다"로 바꿨다. 최댓값 초과를 DB overflow가 마지막으로 막는다는 주석도 지웠다. 이제 동시 입금도 한 줄로 서서 엔티티 검사가 먼저 막는다.
 
+
+### 2-4. `application.yml` — 락 대기 상한 (②-a)
+
+```yaml
+spring:
+  datasource:
+    hikari:
+      data-source-properties:
+        options: "-c lock_timeout=3s"
+```
+
+- **예시:** 어떤 출금 트랜잭션이 계좌를 잠근 채 오래 걸린다(느린 쿼리, 버그, 트랜잭션 안의 외부 호출 등). 같은 계좌로 온 다른 요청은 락을 기다린다.
+- **상한이 없으면:** PostgreSQL 기본값은 `lock_timeout = 0`(무한 대기)이다. 기다리는 요청마다 DB 커넥션을 쥐고 있어서, 같은 계좌로 요청이 몰리면 커넥션 풀(기본 10개)이 바닥나고 **다른 계좌의 요청까지** 커넥션을 못 얻어 멈춘다. 테스트에서는 출금이 상대가 잠근 10초를 다 기다린 뒤 성공했다.
+- **상한이 있으면:** 3초를 넘기면 PostgreSQL이 `55P03 canceling statement due to lock timeout`으로 그 문장을 취소한다. 트랜잭션은 롤백돼 잔액·원장이 그대로다. 테스트에서는 3.06초 만에 실패했다.
+- **예외 사슬(직접 확인):** `CannotAcquireLockException`(Spring) ← `LockTimeoutException`(Hibernate) ← `PSQLException`. `CannotAcquireLockException`은 `PessimisticLockingFailureException`의 하위 클래스다. 지금은 전역 처리기의 `Exception` 처리기로 가서 500 + `traceId`가 된다. ②-b에서 409 "잠시 후 다시 시도"로 바꾼다.
+- **함정 — `connection-init-sql`은 효과가 없었다:** 처음엔 규칙 문서대로 `connection-init-sql: "SET lock_timeout = '3s'"`를 썼다. 그런데 `SHOW lock_timeout`이 계속 `0`이었다. 원인(HikariCP 7.0.2 `PoolBase.executeSql` 소스로 확인): Hikari는 `isolate-internal-queries`가 꺼져 있으면 초기화 SQL을 실행만 하고 커밋하지 않는다. 이 프로젝트는 `auto-commit: false`라 `SET`이 커밋되지 않은 트랜잭션 안에 남고, 그 트랜잭션이 롤백되면(PostgreSQL의 `SET`은 트랜잭션을 따른다) 함께 되돌아간다. 그래서 커넥션을 만들 때 PostgreSQL에 넘기는 접속 파라미터(`options=-c lock_timeout=3s`)로 바꿨다. 트랜잭션과 상관없이 세션 설정으로 들어간다.
+- **Flyway에도 걸린다:** 마이그레이션도 같은 커넥션 풀을 쓴다. 배포 중 긴 트랜잭션이 테이블을 쥐고 있으면 `ALTER TABLE`(V6 같은)이 3초 뒤 실패해 앱이 시작되지 않는다. PostgreSQL에서는 마이그레이션 하나가 한 트랜잭션이라 반쯤 적용되지는 않고, DDL이 락을 기다리며 뒤의 요청을 줄줄이 막는 것도 피한다(실제 배포로는 확인 안 함).
+- **락마다 적용된다:** `lock_timeout`은 락 한 번 기다릴 때마다의 상한이다. 한 거래가 락을 여러 번 기다리면(레슨 6 이체) 최대 그 배수가 될 수 있다.
+- **3초인 이유:** 정상 입출금은 밀리초 단위로 끝난다. 3초를 기다려도 못 얻으면 앞 거래에 문제가 있는 것이라, 오래 기다리기보다 빨리 실패시키고 다시 시도하게 하는 편이 낫다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -91,6 +112,10 @@ AccountEntity account = accountRepository
 | 1,000원 입금 8건 동시 → 잔액 1,000원(`expected: "8000" but was: "1000"`) | 같음 | 잔액 8,000원, 대사 일치 |
 
 수정 후 동시성 테스트를 세 번 연달아 돌려 모두 통과했다.
+
+| 재현 (실패) | 수정 | 결과 |
+|---|---|---|
+| `SHOW lock_timeout`이 `0`, 다른 거래가 10초 잠근 계좌의 출금이 10.1초 기다린 뒤 성공 | `connection-init-sql`의 `SET` → 여전히 `0`(효과 없음) → 접속 파라미터 `options=-c lock_timeout=3s` | `3s`, 출금이 3.06초 만에 `CannotAcquireLockException`, 잔액·원장 그대로 |
 
 ---
 
@@ -113,3 +138,6 @@ JPA 영속성 컨텍스트는 같은 트랜잭션에서 이미 읽은 엔티티�
 
 **Q6. 비관적 락을 쓰려면 JPQL을 직접 써야 하나요?**
 아닙니다. Spring Data JPA는 `findForUpdateByAccountNumber`처럼 이름으로 만드는 쿼리 메서드에도 `@Lock(PESSIMISTIC_WRITE)`을 붙일 수 있습니다. `find`와 `By` 사이 단어는 조건이 아니라 이름이라, 락 없는 `findByAccountNumber`와 나란히 둘 수 있습니다. 이 프로젝트에서 두 방식이 같은 SQL을 내는 것을 로그로 확인했습니다.
+
+**Q7. 비관적 락을 쓰면 생기는 운영 위험은? 어떻게 줄였나요?**
+락을 쥔 트랜잭션이 오래 걸리면 같은 행을 원하는 요청이 모두 줄을 섭니다. 기다리는 요청마다 DB 커넥션을 쥐고 있어서 커넥션 풀이 바닥나면 상관없는 요청까지 멈춥니다. PostgreSQL 기본은 무한 대기라, 커넥션마다 `lock_timeout`(3초)을 걸어 그 이상은 기다리지 않고 실패시킵니다. 그리고 락을 쥔 트랜잭션은 짧게 유지합니다(트랜잭션 안에서 외부 API를 부르지 않기).

@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
@@ -8,6 +9,7 @@ import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -24,10 +26,12 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 // 요청을 하나씩 보내는 테스트로는 락 버그가 드러나지 않는다. 같은 계좌에 동시에 보내고 불변식(성공 건수·잔액·대사)을 본다
 // 테스트 트랜잭션을 끈다. 켜 두면 준비한 계좌·입금이 커밋되지 않아 다른 스레드에서 보이지 않는다. 그래서 만든 데이터는 직접 지운다
@@ -40,7 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
     AccountConcurrencyTest.ClockConfig.class
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-// 락 대기 상한(lock_timeout)이 아직 없어 락이 안 풀리면 영원히 기다린다. 그때 테스트가 멈추지 않고 실패하게 한다
+// lock_timeout 설정이 빠지면 락 대기가 끝나지 않는다. 그때 테스트가 멈추지 않고 실패하게 한다
 @Timeout(60)
 class AccountConcurrencyTest {
 
@@ -114,6 +118,51 @@ class AccountConcurrencyTest {
         assertThat(balance()).isEqualTo(String.valueOf(1000 * REQUESTS));
         assertThat(entryCount("DEPOSIT")).isEqualTo(REQUESTS);
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+    }
+
+    @Test
+    void 풀_커넥션에_락_대기_상한이_걸려_있다() {
+        assertThat(jdbcClient.sql("SHOW lock_timeout").query(String.class).single())
+                .isEqualTo("3s");
+    }
+
+    @Test
+    void 다른_거래가_계좌를_오래_잠그고_있으면_상한만큼만_기다리고_실패한다() throws Exception {
+        accountNumber = accountService.open("홍길동").accountNumber();
+        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = Thread.ofPlatform()
+                .start(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    jdbcClient
+                            .sql("SELECT id FROM accounts WHERE account_number = :no FOR UPDATE")
+                            .param("no", accountNumber)
+                            .query(Long.class)
+                            .single();
+                    locked.countDown();
+                    try {
+                        // 상한이 없으면 출금이 이 10초를 다 기다린 뒤 성공한다
+                        release.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+        try {
+            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+            long startedAt = System.nanoTime();
+
+            assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("100")))
+                    .isInstanceOf(PessimisticLockingFailureException.class);
+
+            // 바로 실패(NOWAIT 등)도 아니고 끝없이 기다리지도 않는다. 상한(3초)만큼 기다린 뒤 실패한다
+            assertThat(Duration.ofNanos(System.nanoTime() - startedAt))
+                    .isBetween(Duration.ofMillis(2500), Duration.ofSeconds(8));
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+        assertThat(balance()).isEqualTo("1000");
+        assertThat(entryCount("WITHDRAWAL")).isZero();
     }
 
     // 모든 요청을 준비시킨 뒤 한 번에 출발시킨다. 요청 안에서 난 예외를 모아 돌려준다

@@ -6,6 +6,13 @@ spring:
     hikari:
       # 아래 provider_disables_autocommit 과 짝: 트랜잭션마다 setAutoCommit(false) 호출을 건너뛰고 커넥션을 늦게 잡는다
       auto-commit: false
+      # PostgreSQL 은 기본으로 락을 무한정 기다린다(lock_timeout = 0). 한 거래가 계좌를 오래 잠그면 같은 계좌 요청이
+      # 커넥션을 쥔 채 줄을 서 풀이 바닥난다. 3초를 넘기면 실패시킨다(AccountConcurrencyTest)
+      # 커넥션을 만들 때 접속 파라미터로 건다. connection-init-sql 은 쓰지 않는다. Hikari 는 isolate-internal-queries 가
+      # 꺼져 있으면 init SQL 을 커밋하지 않아(HikariCP 7.0.2 PoolBase.executeSql), auto-commit: false 에서는 롤백 때
+      # SET 이 되돌아간다(확인: SHOW lock_timeout 이 0)
+      data-source-properties:
+        options: "-c lock_timeout=3s"
 
   jpa:
     # 켜 두면 HTTP 요청이 끝날 때까지 DB 커넥션을 붙잡아, 트래픽이 몰리면 커넥션 풀이 바닥난다
