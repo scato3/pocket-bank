@@ -23,7 +23,7 @@ class HealthControllerTest {
     RestTestClient restTestClient;
 
     @Test
-    void 헬스_체크는_200과_UP을_UTC_시각과_함께_돌려준다() {
+    void 헬스_체크는_200과_UP을_UTC_시각과_함께_ApiResponse로_돌려준다() {
         restTestClient
                 .get()
                 .uri("/api/health")
@@ -31,10 +31,12 @@ class HealthControllerTest {
                 .expectStatus()
                 .isOk()
                 .expectBody()
-                .jsonPath("$.status")
+                .jsonPath("$.code")
+                .isEqualTo("SUCCESS")
+                .jsonPath("$.data.status")
                 .isEqualTo("UP")
                 // endsWith("Z") 만으로는 "abcZ" 도 통과해서 Instant.parse 로 한 번 더 확인한다
-                .jsonPath("$.checkedAt")
+                .jsonPath("$.data.checkedAt")
                 .value(String.class, checkedAt -> {
                     assertThat(checkedAt).endsWith("Z");
                     assertThatCode(() -> Instant.parse(checkedAt)).doesNotThrowAnyException();

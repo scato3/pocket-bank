@@ -1,6 +1,6 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b 완료(커밋 전). ①-b2 헬스 체크 응답 감싸기, ①-c 업무 오류, ①-d 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
+- 진행: ①-a·①-b 완료(커밋 `fc613d2`), ①-b2 완료(커밋 전). ①-c 업무 오류, ①-d 임시 처리기 제거, ② 출금 규칙과 전표, ③ 출금 API가 남았다
 - 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
@@ -13,6 +13,7 @@
 |---|---|---|
 | ①-a | `ApiResponse` + `ErrorCode` + `GlobalExceptionHandler`: 모든 오류를 `{code, message, data}`로, 예상 못 한 오류는 500 + `data.traceId` | 프론트엔드가 오류를 한 방식으로 처리하고, 내부 예외 메시지와 요청 경로의 계좌번호는 응답으로 나가지 않는다 |
 | ①-b | `AccountController`의 개설·입금 응답을 `ApiResponse.success()`로 감쌈 | 성공과 실패가 같은 모양이라 프론트의 응답 처리 코드가 하나로 끝난다 |
+| ①-b2 | `HealthController` 응답도 `ApiResponse.success()`로 감쌈 | 같은 `/api/**` 아래에서 이 API만 다른 모양이면 프론트가 예외로 다뤄야 한다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -89,6 +90,7 @@ ApiResponse<AccountResponse> open(@Valid @RequestBody OpenAccountRequest request
 | `Accept: text/plain`이면 처리기가 실패함 | 응답 Content-Type을 JSON으로 고정 | 통과 |
 | 개설·입금 응답에 `$.code`·`$.data`가 없음(9개 실패) | 컨트롤러가 `ApiResponse.success()`로 감싸 응답 | 통과 |
 | 채널계가 `shared`를 쓰자 `ModularityTest` 실패 | `allowedDependencies`에 `"shared"` 추가 | 통과 |
+| 헬스 체크 응답에 `$.code`·`$.data`가 없음(1개 실패) | `HealthController`가 `ApiResponse.success()`로 감싸 응답 | 통과 |
 
 ---
 
