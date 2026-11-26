@@ -207,6 +207,70 @@ class AccountControllerTest {
         assertThat(body).doesNotContain("100-9999999999");
     }
 
+    @Test
+    void 출금하면_200과_줄어든_잔액을_돌려준다() {
+        String accountNumber = openAccount();
+        expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/withdrawals", accountNumber)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("amount", 300))
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo("SUCCESS")
+                .jsonPath("$.data.accountNumber")
+                .isEqualTo(accountNumber)
+                .jsonPath("$.data.balance")
+                .isEqualTo(700);
+        assertThat(balanceOf(accountNumber)).isEqualTo("700");
+    }
+
+    @Test
+    void 잔액보다_큰_출금은_422_INSUFFICIENT_BALANCE이고_잔액은_그대로다() {
+        String accountNumber = openAccount();
+        expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        String body = expectWithdrawal(accountNumber, "{\"amount\": 1001}", 422, "INSUFFICIENT_BALANCE");
+
+        assertThat(JsonPath.<String>read(body, "$.message")).isEqualTo("잔액이 부족합니다");
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(balanceOf(accountNumber)).isEqualTo("1000");
+    }
+
+    @ParameterizedTest
+    // 0·음수·빈 값은 요청 검증이, 소수는 엔티티 금액 규칙이 거부한다(코드 통일은 레슨 10)
+    @ValueSource(
+            strings = {
+                "{}|INVALID_REQUEST",
+                "{\"amount\": 0}|INVALID_REQUEST",
+                "{\"amount\": null}|INVALID_REQUEST",
+                "{\"amount\": -1000}|INVALID_REQUEST",
+                "{\"amount\": 100.5}|INVALID_AMOUNT",
+                "{\"amount\": 10000000000000000000}|INVALID_AMOUNT",
+                "{\"amount\": 1E+2147483647}|INVALID_AMOUNT"
+            })
+    void 잘못된_출금_금액은_400이고_잔액은_그대로다(String bodyAndCode) {
+        String[] parts = bodyAndCode.split("\\|");
+        String accountNumber = openAccount();
+        expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        expectWithdrawal(accountNumber, parts[0], 400, parts[1]);
+        assertThat(balanceOf(accountNumber)).isEqualTo("1000");
+    }
+
+    @Test
+    void 없는_계좌에서_출금하면_404_ACCOUNT_NOT_FOUND를_돌려준다() {
+        String body = expectWithdrawal("100-9999999999", "{\"amount\": 1000}", 404, "ACCOUNT_NOT_FOUND");
+
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(body).doesNotContain("100-9999999999");
+    }
+
     private String openAccount() {
         restTestClient
                 .post()
@@ -244,6 +308,22 @@ class AccountControllerTest {
                 .expectBody()
                 .jsonPath("$.code")
                 .isEqualTo(code);
+    }
+
+    private String expectWithdrawal(String accountNumber, String body, int status, String code) {
+        String response = restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/withdrawals", accountNumber)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(status)
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+        assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo(code);
+        return response;
     }
 
     private String balanceOf(String accountNumber) {

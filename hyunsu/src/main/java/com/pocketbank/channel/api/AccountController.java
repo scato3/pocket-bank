@@ -42,10 +42,20 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.deposit(accountNumber, request.amount())));
     }
 
+    // 인증이 없어 계좌번호만 알면 누구나 출금한다(레슨 22). 멱등키도 없어 같은 요청을 다시 보내면 두 번 출금된다(레슨 9)
+    @PostMapping("/{accountNumber}/withdrawals")
+    ApiResponse<AccountResponse> withdraw(
+            @PathVariable String accountNumber, @Valid @RequestBody WithdrawalRequest request) {
+        return ApiResponse.success(AccountResponse.from(accountApi.withdraw(accountNumber, request.amount())));
+    }
+
     record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
 
-    // 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
+    // 아래 둘 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
+    // 모양이 같아도 따로 둔다. 한쪽에 필드를 더할 때 다른 API 계약이 함께 바뀌지 않는다
     record DepositRequest(@NotNull @Positive BigDecimal amount) {}
+
+    record WithdrawalRequest(@NotNull @Positive BigDecimal amount) {}
 
     // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다
     record AccountResponse(

@@ -1,7 +1,7 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`), ②-a(`7363a16`), ②-b(`052b858`) 커밋. ③-a 완료(커밋 전). ③-b 출금 HTTP API가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 130개 통과(③-a 기준)
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`), ②-a(`7363a16`), ②-b(`052b858`), ③-a(`b5201de`) 커밋. ③-b 완료(커밋 전). 레슨 4 완료
+- 검증: `./gradlew check` 종료 코드 0, 테스트 140개 통과(③-b 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
 
@@ -22,6 +22,7 @@
 | ②-a | `AccountEntity.withdraw`: 금액 규칙은 입금과 같고, 잔액보다 크면 `INSUFFICIENT_BALANCE`(422) | 잔액이 음수가 되지 않는다. 금액 오류와 잔액 부족을 `code`로 나눠 안내한다 |
 | ②-b | 출금 전표(차변 고객예금 / 대변 현금) + V6에서 `entry_type` CHECK에 `WITHDRAWAL` 추가 | 출금도 원장에 남아, 원장 합계로 잔액을 다시 계산할 수 있다 |
 | ③-a | `AccountService.withdraw`(`@Transactional`): 잔액 차감 + 출금 전표 저장, 정문 `AccountApi.withdraw` | 잔액과 원장이 함께 바뀌거나 함께 그대로다. 출금 뒤에도 대사가 맞는다 |
+| ③-b | `POST /api/accounts/{accountNumber}/withdrawals`, 잔액 부족은 422 `INSUFFICIENT_BALANCE` | 프론트가 `code`로 "잔액이 부족합니다"를 안내하고, 실패해도 잔액은 그대로다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -246,6 +247,29 @@ public AccountResult withdraw(String accountNumber, BigDecimal amount) {
 - **잔액 부족이면:** 엔티티가 잔액을 바꾸기 전에 `BusinessException`을 던지고 원장 저장 줄까지 가지 않는다. `RuntimeException`이라 트랜잭션도 롤백된다.
 - **정문(`AccountApi`):** 채널계는 계정계 내부(`domain` 패키지)를 직접 부르지 않고 정문만 부른다. 정문은 전달만 하고 트랜잭션은 서비스가 연다.
 
+
+### 2-13. `AccountController` — 출금 API (③-b)
+
+```java
+@PostMapping("/{accountNumber}/withdrawals")
+ApiResponse<AccountResponse> withdraw(
+        @PathVariable String accountNumber, @Valid @RequestBody WithdrawalRequest request) {
+    return ApiResponse.success(AccountResponse.from(accountApi.withdraw(accountNumber, request.amount())));
+}
+```
+
+| 요청 (잔액 1,000원) | HTTP | `code` | 잔액 |
+|---|---|---|---|
+| `{"amount": 300}` | 200 | `SUCCESS`, `data.balance` 700 | 700 |
+| `{"amount": 1001}` | 422 | `INSUFFICIENT_BALANCE` "잔액이 부족합니다" | 1,000 |
+| `{}`, `null`, `0`, `-1000` | 400 | `INVALID_REQUEST`(요청 검증) | 1,000 |
+| `100.5`, 최댓값 초과, `1E+2147483647` | 400 | `INVALID_AMOUNT`(엔티티) | 1,000 |
+| 없는 계좌 | 404 | `ACCOUNT_NOT_FOUND`(응답에 계좌번호 없음) | — |
+
+- **오류 처리 코드가 컨트롤러에 없다:** ①에서 만든 `BusinessException` + 전역 처리기 덕분에 출금 API는 성공 경로만 적는다. 잔액 부족을 422로 바꾸는 코드는 `ErrorCode` 한 줄이다.
+- **요청 형식을 입금과 따로 둔 이유:** 지금은 `amount` 하나로 같지만, 한 record를 같이 쓰면 한쪽에 필드를 더할 때 다른 API 계약도 함께 바뀐다.
+- **아직 위험한 것:** 인증이 없어 계좌번호만 알면 누구나 출금할 수 있다(레슨 22). 같은 요청을 다시 보내면 두 번 출금된다(레슨 9 멱등키). 동시 출금은 lost update가 난다(레슨 5). 학습 단계라 외부에 열지 않는다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -268,6 +292,7 @@ public AccountResult withdraw(String accountNumber, BigDecimal amount) {
 | 검사 없는 `withdraw`: 잔액 1000원에서 1001원 출금이 통과해 잔액 −1, 0·소수 금액도 통과(3개 실패) | 금액 검사(`requireWholeWon`) 후 `compareTo`로 잔액 비교, 부족하면 `INSUFFICIENT_BALANCE` | 통과 |
 | enum에만 `WITHDRAWAL`을 넣고 출금 전표를 저장하자 `ck_journal_entries_entry_type` 위반(`DataIntegrityViolationException`) | V6에서 CHECK를 지우고 `WITHDRAWAL`을 포함해 다시 만듦 | 통과 |
 | 트랜잭션·원장 없는 첫 `withdraw`: 전표가 없고, 트랜잭션 밖에서는 잔액 변경이 저장되지 않음(1000 그대로), 원장 저장 실패를 만들어도 예외가 없음(3개 실패) | `@Transactional` + `JournalEntryEntity.withdrawal` 저장 | 통과 |
+| 출금 API가 없어 모든 출금 요청이 404 `NOT_FOUND`(7개 실패) | 컨트롤러에 출금 엔드포인트 추가 | 통과 |
 
 ---
 
@@ -317,3 +342,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q15. 잔액 변경과 원장 기록을 한 트랜잭션으로 묶지 않으면 어떤 일이 생기나요?**
 원장 저장이 실패했는데 잔액만 줄어든 상태로 커밋될 수 있습니다. 고객 돈은 나갔는데 왜 나갔는지 기록이 없어서, 원장으로 잔액을 다시 계산하면 계좌 잔액과 어긋납니다(대사 불일치). 반대로 잔액 저장이 실패하고 원장만 남아도 어긋납니다. 둘을 한 트랜잭션에 넣으면 둘 다 반영되거나 둘 다 롤백됩니다. 테스트에서는 원장 저장소가 예외를 던지게 만들어, 잔액이 그대로인지 확인합니다.
+
+**Q16. 출금 API를 지금 상태로 운영에 내놓으면 어떤 문제가 있나요?**
+세 가지입니다. 첫째, 인증과 계좌 소유자 확인이 없어 계좌번호만 알면 누구나 출금할 수 있습니다. 둘째, 멱등키가 없어 네트워크 타임아웃 뒤 클라이언트가 다시 보내면 두 번 출금됩니다. 셋째, 잔액을 락 없이 읽어서 동시 출금 두 건이 같은 잔액을 보고 함께 통과할 수 있습니다(lost update). 각각 인증(레슨 22), 멱등키(레슨 9), 비관적 락(레슨 5)으로 막습니다.

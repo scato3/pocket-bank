@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 3번 입금 + 원장 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 3a 복식부기 완료(DB·Java 차대 일치, 계정과목표, 원장 ↔ 잔액 대사). 4번 출금 진행 중(①-a 전역 오류 처리기, ①-b·①-b2 성공 응답 감싸기, ①-c1 업무 오류의 틀, ①-c2 없는 계좌 404, ①-d1 이름 거부 400, ①-d2 금액 거부 400·잔액 한도 422, ①-d3 임시 처리기 제거, ②-a 출금 규칙, ②-b 출금 전표, ③-a 출금 서비스 완료).
+- **현재 위치:** 4번 출금 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금, `POST /api/accounts/{accountNumber}/withdrawals`로 출금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 성공·실패 응답은 모두 `ApiResponse`(`{code, message, data}`)이고, 업무 오류는 `BusinessException` + `ErrorCode`(4xx), 예상 못 한 오류는 500 + `traceId`다. 3a 복식부기(차대 일치, 계정과목표, 원장 ↔ 잔액 대사)는 출금 뒤에도 맞는다. 다음은 5번 동시 출금(lost update)
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -162,7 +162,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ③ Java 차대 검증 (`JournalEntryEntity.of` + `Line`: 전표를 만들 때 바로 거부. JPA 경로의 DB 위반은 커밋 때 `DataIntegrityViolationException`)
   - ✅ ④ 대사: 고객예금 계정 잔액(대변 − 차변) = 계좌 잔액 합계 (`LedgerReconciliation`: 원장과 잔액이 어긋난 계좌를 찾는다. 레슨 11에서 배치로 돌릴 때 결과를 로그에 남기면 계좌번호를 가린다)
 
-### 4. 출금 — 잔액 부족과 에러 처리 기본 ⬜
+### 4. 출금 — 잔액 부족과 에러 처리 기본 ✅
 - 개념: 도메인 메서드(`withdraw()`)로만 상태 변경, `compareTo`로 금액 비교, `BusinessException` + `ErrorCode` + `@RestControllerAdvice` → `ApiResponse` 실패 응답
 - 재현: 잔액보다 큰 출금이 성공해 잔액이 음수 / 실패해도 500과 스택 트레이스가 나감
 - 정리할 것: 레슨 2 ⑤-c에서 `AccountController`에 둔 임시 `IllegalArgumentException` 처리기를 없애고, 엔티티의 입력 거부를 업무 오류(`BusinessException` + `ErrorCode`)로 바꾼다(①-d1~①-d3 완료). 없는 계좌 입금은 400이었다 → 404(①-c2 완료). 오류 응답의 `instance`에 요청 경로가 그대로 실려 계좌번호가 나간다(레슨 3 ④-b에서 확인) → 전역 처리기에서 경로를 싣지 않는다
@@ -178,9 +178,10 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-a 출금 규칙 (`AccountEntity.withdraw`: 금액 규칙은 입금과 같고, 잔액보다 크면 422 `INSUFFICIENT_BALANCE`)
   - ✅ ②-b 출금 전표 (`JournalEntryEntity.withdrawal`, V6에서 `entry_type` CHECK에 `WITHDRAWAL` 추가)
   - ✅ ③-a 출금 서비스·정문 (`AccountService.withdraw`: 잔액 차감과 출금 전표를 한 트랜잭션에, 출금 뒤에도 원장 ↔ 잔액 대사가 맞음)
-  - ⬜ ③-b 출금 HTTP API (`POST /api/accounts/{accountNumber}/withdrawals`, 422 `INSUFFICIENT_BALANCE`)
+  - ✅ ③-b 출금 HTTP API (`POST /api/accounts/{accountNumber}/withdrawals`, 422 `INSUFFICIENT_BALANCE`)
   - 미뤄 둔 것: MVC 밖에서 난 오류(필터 예외 등)는 Spring Boot `/error`로 가서 응답 `path`에 원래 경로가 실린다(소스 확인, 실제 서버 재현은 안 함). 필터가 생기는 레슨(9 멱등키·인증)에서 막는다. 클라이언트가 연결을 끊은 예외도 ERROR 로그로 남는다. Sentry를 붙이는 레슨 10에서 거른다
-  - 미뤄 둔 것: 계정계에는 `allowedDependencies`가 없어 `shared` 외의 모듈(`health` 등) 의존을 Modulith가 막지 않는다(ArchUnit은 channel·external만 막는다). 모듈 정리 때 `{"shared"}`로 좁힌다. 없는 계좌 404는 계좌가 있는지 알려 준다. 은행도 이체 전 수취인 조회로 알려 주는 정보라 숨기지 않고, 대신 인증(22)·호출 횟수 제한·마스킹(23)으로 열거를 막는다. 지금 더 큰 노출은 인증 없이 아무 계좌에나 입금하면 응답에 예금주 이름과 잔액이 실린다는 점이다(22·23에서 막는다)
+  - 미뤄 둔 것: 계정계에는 `allowedDependencies`가 없어 `shared` 외의 모듈(`health` 등) 의존을 Modulith가 막지 않는다(ArchUnit은 channel·external만 막는다). 모듈 정리 때 `{"shared"}`로 좁힌다. 없는 계좌 404는 계좌가 있는지 알려 준다. 은행도 이체 전 수취인 조회로 알려 주는 정보라 숨기지 않고, 대신 인증(22)·호출 횟수 제한·마스킹(23)으로 열거를 막는다. 지금 더 큰 노출은 인증 없이 아무 계좌에나 입금·출금하면 응답에 예금주 이름과 잔액이 실린다는 점이다(22·23에서 막는다)
+  - 미뤄 둔 것(가장 위험): 출금 API도 인증이 없다. 계좌번호만 알면 누구나 그 계좌에서 돈을 뺄 수 있다. 학습 단계라 그대로 두고 레슨 22(인증·계좌 소유자 확인)에서 막는다. 그 전에는 외부에 열지 않는다. 같은 요청을 다시 보내면 두 번 출금되는 문제는 레슨 9(멱등키), 동시 출금은 레슨 5
 
 ### 5. 동시 출금 — lost update ⬜
 - 개념: 비관적 락(`SELECT ... FOR UPDATE`)과 낙관적 락(`@Version`) 비교, 잔액 확인은 락 안에서, 락 조회를 트랜잭션의 첫 조회로
