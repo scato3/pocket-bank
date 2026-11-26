@@ -1,7 +1,7 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`) 커밋. ②-a 완료(커밋 전). ②-b 출금 전표, ③ 출금 API가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 122개 통과(②-a 기준)
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`), ②-a(`7363a16`) 커밋. ②-b 완료(커밋 전). ③ 출금 API가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 125개 통과(②-b 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
 
@@ -20,6 +20,7 @@
 | ①-d2 | 금액 거부는 `BusinessException(INVALID_AMOUNT)`(400), 입금 후 잔액이 한도를 넘으면 `BALANCE_LIMIT_EXCEEDED`(422) | 프론트가 "금액을 다시 입력"과 "이 계좌엔 더 넣을 수 없음"을 `code`로 나눠 안내한다 |
 | ①-d3 | `AccountController`의 임시 `IllegalArgumentException` 처리기 삭제 | 서버 버그가 400(고객 잘못)으로 숨지 않고 500 + `traceId` + ERROR 로그로 드러난다 |
 | ②-a | `AccountEntity.withdraw`: 금액 규칙은 입금과 같고, 잔액보다 크면 `INSUFFICIENT_BALANCE`(422) | 잔액이 음수가 되지 않는다. 금액 오류와 잔액 부족을 `code`로 나눠 안내한다 |
+| ②-b | 출금 전표(차변 고객예금 / 대변 현금) + V6에서 `entry_type` CHECK에 `WITHDRAWAL` 추가 | 출금도 원장에 남아, 원장 합계로 잔액을 다시 계산할 수 있다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -191,6 +192,40 @@ BigDecimal withdraw(BigDecimal amount) {
 - **422인 이유:** 금액은 맞지만 지금 잔액으로는 처리할 수 없다. 입금해서 잔액이 늘면 같은 요청이 성공한다(①-d2의 `BALANCE_LIMIT_EXCEEDED`와 같은 쪽).
 - **아직 안 막는 것:** 잔액 확인과 차감이 같은 락 안에 있어야 한다. 지금은 잔액 1,000원 계좌에 800원 출금 두 건이 동시에 오면 둘 다 1,000원을 보고 통과해 각자 잔액을 200원으로 덮어쓸 수 있다. 1,600원이 나갔는데 잔액은 200원이다(lost update). 음수가 아니라 DB CHECK도 못 막는다. 레슨 5(비관적 락)에서 재현하고 막는다.
 
+
+### 2-11. 출금 전표와 V6 (②-b)
+
+```java
+// 입금의 반대 방향: 은행이 돌려줄 부채(고객예금)가 줄어 차변, 나간 현금은 자산 감소라 대변
+static JournalEntryEntity withdrawal(long accountId, BigDecimal amount, Instant postedAt) {
+    return of(EntryType.WITHDRAWAL, postedAt, List.of(
+            new Line(LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.DEBIT, amount),
+            new Line(LedgerAccount.CASH, null, Side.CREDIT, amount)));
+}
+```
+
+```sql
+-- V6
+ALTER TABLE journal_entries DROP CONSTRAINT ck_journal_entries_entry_type;
+ALTER TABLE journal_entries
+    ADD CONSTRAINT ck_journal_entries_entry_type CHECK (entry_type IN ('DEPOSIT', 'WITHDRAWAL'));
+```
+
+- **예시:** 1,000원 입금 뒤 300원 출금. 원장에는 두 전표가 남는다.
+
+  | 전표 | 차변 | 대변 |
+  |---|---|---|
+  | 입금 | 현금 1,000 | 고객예금(계좌) 1,000 |
+  | 출금 | 고객예금(계좌) 300 | 현금 300 |
+
+  고객예금은 부채라 대변이 늘어나는 쪽이다. 계좌의 고객예금 잔액 = 대변 1,000 − 차변 300 = 700원으로 계좌 잔액과 같다. 현금(자산)도 차변 1,000 − 대변 300 = 700원이다.
+- **방향을 음수로 적지 않는 이유:** "고객예금 −300"으로 적지 않고 차변·대변으로만 방향을 나타낸다(V3의 `amount > 0`). 음수를 허용하면 같은 거래를 두 가지로 적을 수 있어 합계 규칙이 흐려진다.
+- **V3을 고치지 않고 V6을 만든 이유:** 이미 적용된 마이그레이션을 고치면 Flyway 체크섬이 달라져 기존 DB에서 앱이 시작되지 않는다. 그래서 제약을 지우고 같은 이름으로 다시 만든다.
+- **enum만 바꾸면:** 컴파일과 엔티티 테스트는 통과하지만, 저장할 때 DB CHECK가 거부한다. 실제 DB(Testcontainers)로 저장하는 테스트가 있어야 잡힌다.
+- **큰 테이블이라면:** `ADD CONSTRAINT … CHECK`는 테이블을 잠근 채 기존 행을 모두 검사한다. 운영 규모에서는 `NOT VALID`로 먼저 추가하고(새 행만 검사) `VALIDATE CONSTRAINT`로 따로 검사해 잠금 시간을 줄인다. 지금 규모에서는 한 번에 한다.
+- **빠뜨림을 막는 테스트:** `EntryType`의 모든 값을 DB에 넣어 보는 테스트를 두었다. 다음 전표 종류(이체 등)를 enum에 넣고 마이그레이션을 빠뜨리면 바로 실패한다.
+- **다른 검사는 그대로 맞는다:** 차대 일치 트리거(V4)는 방향과 상관없이 합계만 보고, 고객예금 줄에만 계좌가 있어야 한다는 V3 CHECK도 출금 전표가 지킨다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -211,6 +246,7 @@ BigDecimal withdraw(BigDecimal amount) {
 | 금액 거부·잔액 한도 초과가 `IllegalArgumentException`, API는 `ProblemDetail` 400(9개 실패) | 엔티티가 `INVALID_AMOUNT`·`BALANCE_LIMIT_EXCEEDED`를 던짐 | 통과 |
 | 정문이 서버 버그(`IllegalArgumentException`)를 던지면 500이 아니라 `ProblemDetail` 400(1개 실패) | 컨트롤러의 임시 처리기 삭제 | 통과 |
 | 검사 없는 `withdraw`: 잔액 1000원에서 1001원 출금이 통과해 잔액 −1, 0·소수 금액도 통과(3개 실패) | 금액 검사(`requireWholeWon`) 후 `compareTo`로 잔액 비교, 부족하면 `INSUFFICIENT_BALANCE` | 통과 |
+| enum에만 `WITHDRAWAL`을 넣고 출금 전표를 저장하자 `ck_journal_entries_entry_type` 위반(`DataIntegrityViolationException`) | V6에서 CHECK를 지우고 `WITHDRAWAL`을 포함해 다시 만듦 | 통과 |
 
 ---
 
@@ -254,3 +290,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q13. 잔액 부족 검사를 엔티티에 두는 이유는? 서비스에서 `if`로 확인해도 되지 않나요?**
 잔액을 바꾸는 곳이 `withdraw()` 하나뿐이라 검사도 그 안에 두면 빠뜨릴 수 없습니다. 서비스에서 확인하면 이체·자동이체처럼 출금 경로가 늘어날 때마다 같은 `if`를 다시 써야 하고, 하나라도 빠지면 DB의 `balance >= 0` CHECK에 걸려 고객은 "잔액 부족" 대신 500을 받습니다. 다만 엔티티 검사만으로는 동시 요청을 막지 못합니다. 두 요청이 같은 잔액을 읽으면 둘 다 통과하므로, 잔액을 읽을 때 행을 잠가야 합니다(레슨 5).
+
+**Q14. 출금을 원장에 어떻게 적나요? 금액을 음수로 적으면 안 되나요?**
+출금은 입금의 반대 방향 전표입니다. 차변 고객예금(은행이 돌려줄 부채가 줄어듦), 대변 현금(자산이 나감)으로 같은 금액을 적습니다. 금액은 항상 양수이고 방향은 차변·대변으로만 나타냅니다. 음수를 허용하면 "차변 −300"과 "대변 300"처럼 같은 거래를 두 가지로 적을 수 있어서, 차대 합계 검사와 계정 잔액 계산이 표기 방식에 따라 달라집니다.

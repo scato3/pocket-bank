@@ -84,6 +84,40 @@ class JournalEntryRepositoryTest {
     }
 
     @Test
+    void 출금_전표도_저장하고_다시_읽을_수_있다() {
+        JournalEntryEntity saved =
+                journalEntryRepository.save(JournalEntryEntity.withdrawal(accountId, new BigDecimal("300"), NOW));
+        entityManager.flush();
+        entityManager.clear();
+
+        JournalEntryEntity found =
+                journalEntryRepository.findById(saved.getId()).orElseThrow();
+
+        assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.WITHDRAWAL);
+        assertThat(found.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, accountId, "300"),
+                        tuple(LedgerAccount.CASH, Side.CREDIT, null, "300"));
+    }
+
+    @Test
+    void 코드의_전표_종류는_모두_DB가_허용한다() {
+        // enum 에 값을 넣고 ck_journal_entries_entry_type 마이그레이션을 빠뜨리면 여기서 잡힌다
+        // 줄 없는 전표라 커밋하면 V4 트리거가 거부하지만, 이 테스트는 롤백해 트리거가 돌지 않는다
+        for (JournalEntryEntity.EntryType type : JournalEntryEntity.EntryType.values()) {
+            entityManager
+                    .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at) VALUES (:type, now())")
+                    .setParameter("type", type.name())
+                    .executeUpdate();
+        }
+    }
+
+    @Test
     void 다시_읽은_줄은_id_순서다() {
         // 디스크에 놓이는 순서가 id 와 반대가 되도록 큰 id 를 먼저 넣는다
         long entryId = ((Number) entityManager

@@ -2,6 +2,7 @@ package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.groups.Tuple.tuple;
 
 import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
 import com.pocketbank.account.domain.JournalEntryEntity.Line;
@@ -37,6 +38,22 @@ class JournalEntryEntityTest {
         assertThat(deposit.getSide()).isEqualTo(Side.CREDIT);
         assertThat(deposit.getAccountId()).isEqualTo(7L);
         assertThat(deposit.getAmount()).isEqualByComparingTo("1000");
+    }
+
+    @Test
+    void 출금_전표는_차변_고객예금과_대변_현금_두_줄이다() {
+        JournalEntryEntity entry = JournalEntryEntity.withdrawal(7L, new BigDecimal("300"), NOW);
+
+        assertThat(entry.getEntryType()).isEqualTo(EntryType.WITHDRAWAL);
+        assertThat(entry.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, 7L, "300"),
+                        tuple(LedgerAccount.CASH, Side.CREDIT, null, "300"));
     }
 
     @Test

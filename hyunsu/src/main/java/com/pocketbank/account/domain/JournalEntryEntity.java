@@ -53,6 +53,16 @@ class JournalEntryEntity {
                         new Line(LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.CREDIT, amount)));
     }
 
+    // 입금의 반대 방향: 은행이 돌려줄 부채(고객예금)가 줄어 차변, 나간 현금은 자산 감소라 대변
+    static JournalEntryEntity withdrawal(long accountId, BigDecimal amount, Instant postedAt) {
+        return of(
+                EntryType.WITHDRAWAL,
+                postedAt,
+                List.of(
+                        new Line(LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.DEBIT, amount),
+                        new Line(LedgerAccount.CASH, null, Side.CREDIT, amount)));
+    }
+
     // 전표 종류마다 이름 있는 팩토리(deposit 등)가 이 메서드로 줄을 조합한다
     static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> lines) {
         if (entryType == null) {
@@ -111,9 +121,10 @@ class JournalEntryEntity {
         return List.copyOf(lines);
     }
 
-    // 값을 추가하면 V3 의 ck_journal_entries_entry_type 도 새 마이그레이션으로 함께 바꾼다
+    // 값을 추가하면 ck_journal_entries_entry_type(마지막 정의는 V6)도 새 마이그레이션으로 함께 바꾼다. 안 바꾸면 저장할 때 DB 가 거부한다
     enum EntryType {
-        DEPOSIT
+        DEPOSIT,
+        WITHDRAWAL
     }
 
     // 저장 전의 분개 줄 한 칸. V3 의 줄 단위 CHECK 와 같은 규칙을 만들 때 확인해 flush 때 DB 예외가 되기 전에 막는다

@@ -95,7 +95,6 @@ class LedgerReconciliationTest {
     @Test
     void 고객예금_차변_줄은_잔액에서_뺀다() {
         // 출금(레슨 4)처럼 고객예금이 차변에 오는 전표. 계정과목표의 정상 방향(대변)과 반대라 뺀다
-        // 전표 종류는 아직 DEPOSIT 만 허용돼(V3 CHECK) DEPOSIT 으로 넣는다. 대사는 종류를 보지 않는다
         String accountNumber = accountService.open("홍길동").accountNumber();
         accountService.deposit(accountNumber, new BigDecimal("1000"));
         entityManager.flush();
@@ -105,7 +104,7 @@ class LedgerReconciliationTest {
                 .query(Long.class)
                 .single();
         long entryId = jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSIT', now()) RETURNING id")
+                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('WITHDRAWAL', now()) RETURNING id")
                 .query(Long.class)
                 .single();
         jdbcClient
