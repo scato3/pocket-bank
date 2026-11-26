@@ -1,7 +1,7 @@
 # 04. 출금 — 잔액 부족과 에러 처리 기본
 
-- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`) 커밋. ①-d3 완료(커밋 전). ② 출금 규칙과 전표, ③ 출금 API가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 113개 통과
+- 진행: ①-a·①-b(`fc613d2`), ①-b2(`b82bfcb`), ①-c1(`a75ab4d`), ①-c2(`82ad38f`), ①-d1(`d6dd8f3`), ①-d2(`5836b71`), ①-d3(`c847259`) 커밋. ②-a 완료(커밋 전). ②-b 출금 전표, ③ 출금 API가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 122개 통과(②-a 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `04-withdrawal-1a.md`부터 있다
 
@@ -19,6 +19,7 @@
 | ①-d1 | 엔티티가 이름을 거부하면 `BusinessException(INVALID_OWNER_NAME)`, 서버가 만든 값(계좌번호·개설 시각)은 `IllegalArgumentException` 그대로 | 고객이 고칠 수 있는 입력 오류(400)와 서버 버그(500)를 예외 종류로 나눈다 |
 | ①-d2 | 금액 거부는 `BusinessException(INVALID_AMOUNT)`(400), 입금 후 잔액이 한도를 넘으면 `BALANCE_LIMIT_EXCEEDED`(422) | 프론트가 "금액을 다시 입력"과 "이 계좌엔 더 넣을 수 없음"을 `code`로 나눠 안내한다 |
 | ①-d3 | `AccountController`의 임시 `IllegalArgumentException` 처리기 삭제 | 서버 버그가 400(고객 잘못)으로 숨지 않고 500 + `traceId` + ERROR 로그로 드러난다 |
+| ②-a | `AccountEntity.withdraw`: 금액 규칙은 입금과 같고, 잔액보다 크면 `INSUFFICIENT_BALANCE`(422) | 잔액이 음수가 되지 않는다. 금액 오류와 잔액 부족을 `code`로 나눠 안내한다 |
 
 ```json
 { "code": "SUCCESS", "message": "success", "data": { "accountNumber": "100-0000000001", "balance": 10000 } }
@@ -169,6 +170,27 @@ if (stripped.scale() > 0) {
 - **지울 수 있었던 이유:** ①-c2·①-d1·①-d2에서 고객 입력 거부(계좌 없음·이름·금액·잔액 한도)를 모두 `BusinessException`으로 옮겼다. 남은 `IllegalArgumentException`은 계좌번호 생성·개설 시각·원장 불변식처럼 서버가 만든 값의 검사뿐이다.
 - **테스트 방법:** 실제 요청으로는 서버 버그를 일으키기 어렵다. `@WebMvcTest`로 컨트롤러만 띄우고 정문 `AccountApi`를 `@MockitoBean`(가짜)으로 바꿔 예외를 던지게 했다. 전역 처리기(`@RestControllerAdvice`)는 웹 슬라이스에 함께 올라온다.
 
+
+### 2-10. `AccountEntity.withdraw` — 출금 규칙 (②-a)
+
+```java
+BigDecimal withdraw(BigDecimal amount) {
+    BigDecimal won = requireWholeWon(amount);            // 입금과 같은 금액 규칙 → INVALID_AMOUNT
+    if (balance.compareTo(won) < 0) {
+        throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE); // 422
+    }
+    this.balance = balance.subtract(won);
+    return won;                                          // 원장에 적을 정수 금액
+}
+```
+
+- **예시:** 잔액 1,000원 계좌에서 1,001원을 출금하면 `INSUFFICIENT_BALANCE`(422)이고 잔액은 그대로 1,000원이다. 1,000원은 출금되어 0원이 된다(경계).
+- **검사가 없으면:** 엔티티의 잔액이 −1원이 된다. 저장할 때 V1의 `ck_accounts_balance_non_negative`(`balance >= 0`)가 마지막으로 막지만, 그 예외는 업무 오류가 아니라 DB 오류라 500이 된다. 고객에게 "잔액이 부족합니다"로 안내하려면 엔티티가 먼저 거부해야 한다.
+- **검사 순서:** 금액 형식을 먼저 본다. 잔액 0원 계좌에 100.5원을 출금하면 "잔액 부족"이 아니라 "금액을 확인해 주세요"가 맞는 안내다.
+- **`compareTo`로 비교:** `equals`는 scale까지 비교해서 `1000`과 `1000.0`을 다르다고 본다. 금액 크기는 `compareTo`로만 비교한다.
+- **422인 이유:** 금액은 맞지만 지금 잔액으로는 처리할 수 없다. 입금해서 잔액이 늘면 같은 요청이 성공한다(①-d2의 `BALANCE_LIMIT_EXCEEDED`와 같은 쪽).
+- **아직 안 막는 것:** 잔액 확인과 차감이 같은 락 안에 있어야 한다. 지금은 잔액 1,000원 계좌에 800원 출금 두 건이 동시에 오면 둘 다 1,000원을 보고 통과해 각자 잔액을 200원으로 덮어쓸 수 있다. 1,600원이 나갔는데 잔액은 200원이다(lost update). 음수가 아니라 DB CHECK도 못 막는다. 레슨 5(비관적 락)에서 재현하고 막는다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -188,6 +210,7 @@ if (stripped.scale() > 0) {
 | 이름 거부가 `IllegalArgumentException`, API는 `code` 없는 `ProblemDetail`(7개 실패) | 엔티티가 이름 거부에 `BusinessException(INVALID_OWNER_NAME)`을 던짐 | 통과 |
 | 금액 거부·잔액 한도 초과가 `IllegalArgumentException`, API는 `ProblemDetail` 400(9개 실패) | 엔티티가 `INVALID_AMOUNT`·`BALANCE_LIMIT_EXCEEDED`를 던짐 | 통과 |
 | 정문이 서버 버그(`IllegalArgumentException`)를 던지면 500이 아니라 `ProblemDetail` 400(1개 실패) | 컨트롤러의 임시 처리기 삭제 | 통과 |
+| 검사 없는 `withdraw`: 잔액 1000원에서 1001원 출금이 통과해 잔액 −1, 0·소수 금액도 통과(3개 실패) | 금액 검사(`requireWholeWon`) 후 `compareTo`로 잔액 비교, 부족하면 `INSUFFICIENT_BALANCE` | 통과 |
 
 ---
 
@@ -228,3 +251,6 @@ Spring `@Transactional`은 기본적으로 `RuntimeException`과 `Error`에만 �
 
 **Q12. 컨트롤러마다 `@ExceptionHandler`를 두지 않고 전역 처리기 하나로 모은 이유는?**
 컨트롤러 안의 처리기는 전역 처리기보다 먼저 선택됩니다. 그래서 한 컨트롤러에 넓은 처리기(`IllegalArgumentException` 전체)가 있으면, 그 컨트롤러에서 난 서버 버그까지 400으로 바뀌어 장애 알림에서 빠집니다. 오류 응답 형식도 컨트롤러마다 달라집니다. 업무 오류는 `BusinessException` + `ErrorCode`로 던지고, 응답으로 바꾸는 일은 전역 처리기 한 곳에서만 합니다.
+
+**Q13. 잔액 부족 검사를 엔티티에 두는 이유는? 서비스에서 `if`로 확인해도 되지 않나요?**
+잔액을 바꾸는 곳이 `withdraw()` 하나뿐이라 검사도 그 안에 두면 빠뜨릴 수 없습니다. 서비스에서 확인하면 이체·자동이체처럼 출금 경로가 늘어날 때마다 같은 `if`를 다시 써야 하고, 하나라도 빠지면 DB의 `balance >= 0` CHECK에 걸려 고객은 "잔액 부족" 대신 500을 받습니다. 다만 엔티티 검사만으로는 동시 요청을 막지 못합니다. 두 요청이 같은 잔액을 읽으면 둘 다 통과하므로, 잔액을 읽을 때 행을 잠가야 합니다(레슨 5).

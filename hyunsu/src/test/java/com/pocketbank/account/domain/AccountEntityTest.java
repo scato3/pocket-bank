@@ -191,6 +191,48 @@ class AccountEntityTest {
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
+    @Test
+    void 출금하면_잔액이_줄고_정수로_맞춘_금액을_돌려준다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("1000"));
+
+        BigDecimal won = account.withdraw(new BigDecimal("3E+2"));
+
+        assertThat(won).isEqualTo(new BigDecimal("300")); // 원장에 적을 값이라 scale 까지 본다
+        assertThat(account.getBalance()).isEqualByComparingTo("700");
+    }
+
+    @Test
+    void 잔액과_같은_금액은_출금할_수_있다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("1000"));
+
+        account.withdraw(new BigDecimal("1000"));
+
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void 잔액보다_큰_출금은_INSUFFICIENT_BALANCE이고_잔액은_그대로다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("1000"));
+
+        assertRejected(() -> account.withdraw(new BigDecimal("1001")), ErrorCode.INSUFFICIENT_BALANCE);
+        assertThat(account.getBalance()).isEqualByComparingTo("1000");
+    }
+
+    @Test
+    void 출금_금액은_입금과_같은_규칙으로_거부하고_잔액_부족보다_먼저_본다() {
+        // 잔액 0 인 계좌라 금액 검사가 뒤에 있으면 INSUFFICIENT_BALANCE 가 나온다
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        for (String amount : new String[] {"0", "-1000", "100.5", "1E+2147483647"}) {
+            assertRejected(() -> account.withdraw(new BigDecimal(amount)), ErrorCode.INVALID_AMOUNT);
+        }
+        assertRejected(() -> account.withdraw(null), ErrorCode.INVALID_AMOUNT);
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
     private static void assertRejectedName(ThrowingCallable open) {
         assertRejected(open, ErrorCode.INVALID_OWNER_NAME);
     }
