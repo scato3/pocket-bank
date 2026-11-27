@@ -120,6 +120,9 @@ class AccountEntity {
     }
 
     BigDecimal deposit(BigDecimal amount) {
+        if (!canReceive()) {
+            throw new BusinessException(ErrorCode.ACCOUNT_CLOSED);
+        }
         BigDecimal won = requireWholeWon(amount);
         BigDecimal newBalance = balance.add(won);
         if (newBalance.compareTo(MAX_BALANCE) > 0) {
@@ -129,15 +132,46 @@ class AccountEntity {
         return won;
     }
 
-    // 금액 형식을 먼저 본다. 잔액 0 인 계좌에 100.5 를 출금하면 "잔액 부족"이 아니라 "금액 오류"로 안내한다
+    // 금액 형식을 잔액보다 먼저 본다. 잔액 0 인 계좌에 100.5 를 출금하면 "잔액 부족"이 아니라 "금액 오류"로 안내한다
     // 잔액 확인과 차감은 같은 락 안에 있어야 한다. 호출하는 쪽이 계좌를 잠그고 읽는다(AccountRepository.findForUpdateByAccountNumber)
     BigDecimal withdraw(BigDecimal amount) {
+        requireCanSend();
         BigDecimal won = requireWholeWon(amount);
         if (balance.compareTo(won) < 0) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE);
         }
         this.balance = balance.subtract(won);
         return won;
+    }
+
+    // 상태에 따른 거래 차단. 사용자 결정: 정지 계좌는 나가는 돈만 막고(입금·이체 받기 허용), 해지 계좌는 모두 막는다
+    // 금액보다 먼저 본다. 금액을 고쳐 다시 보내도 어차피 거부된다
+    // 안 막으면 정지 계좌에서 돈이 나가고, 해지 계좌 입금은 V9 제약에만 걸려 500 이 된다(재현 기록: 08-account-status-2.md)
+    // default 를 두지 않는다. 상태가 늘면 빠뜨린 곳이 컴파일 오류로 드러난다
+    // 함정: enum 의 switch 문은 빠뜨려도 컴파일된다. case null 이 있어야 모든 상태를 다뤘는지 검사한다(javac 25 로 확인).
+    // status 는 NOT NULL 이라 case null 은 실제로 오지 않는다. 지우면 검사가 사라진다
+    void requireCanSend() {
+        switch (status) {
+            case ACTIVE -> {}
+            case SUSPENDED -> throw new BusinessException(ErrorCode.ACCOUNT_SUSPENDED);
+            case CLOSED -> throw new BusinessException(ErrorCode.ACCOUNT_CLOSED);
+            case null -> throw new IllegalStateException("status is null");
+        }
+    }
+
+    // 이체 받는 계좌. 입금과 같은 규칙이지만 코드가 다르다(ErrorCode.TRANSFER_RECEIVER_CLOSED)
+    void requireCanReceiveTransfer() {
+        if (!canReceive()) {
+            throw new BusinessException(ErrorCode.TRANSFER_RECEIVER_CLOSED);
+        }
+    }
+
+    // switch 식은 case null 없이도 모든 상태를 다뤄야 컴파일된다
+    private boolean canReceive() {
+        return switch (status) {
+            case ACTIVE, SUSPENDED -> true;
+            case CLOSED -> false;
+        };
     }
 
     // 허용하는 전이: ACTIVE → SUSPENDED, SUSPENDED → ACTIVE, ACTIVE → CLOSED(잔액 0원). CLOSED 는 되돌리지 않는다. 같은 상태로 바꾸기도 거부한다

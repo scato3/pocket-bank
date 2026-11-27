@@ -21,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -33,6 +34,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -413,6 +415,132 @@ class AccountServiceTest {
             CommittedAccounts.delete(jdbcClient, transactionManager, from);
             CommittedAccounts.delete(jdbcClient, transactionManager, to);
         }
+    }
+
+    @Test
+    void 정지_계좌에서_출금하면_ACCOUNT_SUSPENDED이고_원장을_쓰지_않는다() {
+        String account = accountService.open("홍길동").accountNumber();
+        accountService.deposit(account, new BigDecimal("1000"));
+        changeStatus(account, AccountStatus.SUSPENDED);
+
+        assertRejected(() -> accountService.withdraw(account, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
+
+        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(balanceOf(accountIdOf(account))).isEqualTo("1000");
+    }
+
+    @Test
+    void 정지_계좌로_입금과_이체_받기는_된다() {
+        String suspended = accountService.open("홍길동").accountNumber();
+        String sender = accountService.open("김철수").accountNumber();
+        accountService.deposit(sender, new BigDecimal("1000"));
+        changeStatus(suspended, AccountStatus.SUSPENDED);
+
+        accountService.deposit(suspended, new BigDecimal("100"));
+        accountService.transfer(sender, suspended, new BigDecimal("300"));
+        entityManager.flush();
+
+        assertThat(balanceOf(accountIdOf(suspended))).isEqualTo("400");
+        assertThat(balanceOf(accountIdOf(sender))).isEqualTo("700");
+    }
+
+    @Test
+    void 정지_계좌에서_이체를_보내면_ACCOUNT_SUSPENDED이고_두_계좌_모두_그대로다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("1000"));
+        changeStatus(from, AccountStatus.SUSPENDED);
+
+        assertRejected(() -> accountService.transfer(from, to, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
+
+        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
+        assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
+    }
+
+    @Test
+    void 해지_계좌로_입금하면_ACCOUNT_CLOSED이고_원장을_쓰지_않는다() {
+        String account = accountService.open("홍길동").accountNumber();
+        changeStatus(account, AccountStatus.CLOSED);
+
+        // flush 까지 해야 DB 제약(해지 계좌 잔액 0원) 위반도 여기서 드러난다
+        assertRejected(
+                () -> {
+                    accountService.deposit(account, new BigDecimal("1000"));
+                    entityManager.flush();
+                },
+                ErrorCode.ACCOUNT_CLOSED);
+
+        verify(journalEntryRepository, never()).save(any());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // 커밋 경로라야 보내는 계좌 차감이 롤백됐는지 확인할 수 있다
+    void 해지_계좌로_이체하면_TRANSFER_RECEIVER_CLOSED이고_보내는_계좌도_롤백된다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String closed = accountService.open("김철수").accountNumber();
+        try {
+            accountService.deposit(from, new BigDecimal("1000"));
+            changeStatusCommitted(closed, AccountStatus.CLOSED);
+
+            assertRejected(
+                    () -> accountService.transfer(from, closed, new BigDecimal("300")),
+                    ErrorCode.TRANSFER_RECEIVER_CLOSED);
+
+            assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
+            assertThat(journalLineCountOf(accountIdOf(from))).isEqualTo(1L); // 입금분만
+        } finally {
+            CommittedAccounts.delete(jdbcClient, transactionManager, from);
+            CommittedAccounts.delete(jdbcClient, transactionManager, closed);
+        }
+    }
+
+    @Test
+    void 받는_계좌가_해지됐으면_보내는_계좌_잔액보다_먼저_알린다() {
+        // 잔액 부족을 먼저 알리면 고객이 금액을 고쳐 다시 보낸 뒤에야 받는 계좌가 해지된 걸 안다
+        String from = accountService.open("홍길동").accountNumber();
+        String closed = accountService.open("김철수").accountNumber();
+        changeStatus(closed, AccountStatus.CLOSED);
+
+        assertRejected(
+                () -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.TRANSFER_RECEIVER_CLOSED);
+    }
+
+    @Test
+    void 보내는_계좌가_정지되고_받는_계좌가_해지됐으면_보내는_계좌_상태를_먼저_알린다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String closed = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("1000"));
+        changeStatus(from, AccountStatus.SUSPENDED);
+        changeStatus(closed, AccountStatus.CLOSED);
+
+        assertRejected(() -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
+    }
+
+    // 상태 변경 서비스는 ③에서 만든다. 그 전까지 SQL 로 바꾼다
+    // 영속성 컨텍스트에 남은 계좌(개설·입금 때 읽은 것)는 SQL 변경을 모른다. 비우지 않으면 락 조회가 옛 상태를 돌려준다
+    private void changeStatus(String accountNumber, AccountStatus status) {
+        entityManager.flush();
+        jdbcClient
+                .sql("UPDATE accounts SET status = :status WHERE account_number = :no")
+                .param("status", status.name())
+                .param("no", accountNumber)
+                .update();
+        entityManager.clear();
+    }
+
+    // 테스트 트랜잭션 밖(NOT_SUPPORTED)에서 쓴다. auto-commit 이 꺼져 있어 트랜잭션으로 감싸야 커밋된다(CommittedAccounts 참고)
+    private void changeStatusCommitted(String accountNumber, AccountStatus status) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> jdbcClient
+                .sql("UPDATE accounts SET status = :status WHERE account_number = :no")
+                .param("status", status.name())
+                .param("no", accountNumber)
+                .update());
+    }
+
+    private static void assertRejected(ThrowingCallable call, ErrorCode expected) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                .isEqualTo(expected));
     }
 
     private List<String> journalLinesOf(long accountId) {

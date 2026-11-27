@@ -75,6 +75,10 @@ public class AccountService {
         AccountEntity second = lockAccount(senderFirst ? toAccountNumber : fromAccountNumber);
         AccountEntity sender = senderFirst ? first : second;
         AccountEntity receiver = senderFirst ? second : first;
+        // 두 계좌의 상태를 금액·잔액보다 먼저 본다. withdraw 는 보내는 계좌 상태만 보고 잔액 부족을 먼저 알려, 받는 계좌가
+        // 해지된 걸 고객이 금액을 고쳐 다시 보낸 뒤에야 알게 된다(AccountServiceTest)
+        sender.requireCanSend();
+        receiver.requireCanReceiveTransfer();
         BigDecimal won = sender.withdraw(amount);
         receiver.deposit(won);
         journalEntryRepository.save(

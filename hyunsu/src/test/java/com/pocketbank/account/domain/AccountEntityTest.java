@@ -295,6 +295,41 @@ class AccountEntityTest {
         assertThat(account.getBalance()).isEqualByComparingTo("1");
     }
 
+    @Test
+    void 정지_계좌는_입금은_되고_출금은_거부한다() {
+        // 사용자 결정: 정지 계좌는 나가는 돈만 막는다(입금·이체 받기는 허용)
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("1000"));
+        account.suspend();
+
+        account.deposit(new BigDecimal("500"));
+        assertRejected(() -> account.withdraw(new BigDecimal("100")), ErrorCode.ACCOUNT_SUSPENDED);
+        assertThat(account.getBalance()).isEqualByComparingTo("1500");
+    }
+
+    @Test
+    void 해지_계좌는_입금도_출금도_거부한다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.close();
+
+        assertRejected(() -> account.deposit(new BigDecimal("1000")), ErrorCode.ACCOUNT_CLOSED);
+        assertRejected(() -> account.withdraw(new BigDecimal("1000")), ErrorCode.ACCOUNT_CLOSED);
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void 거래할_수_없는_계좌면_금액보다_상태를_먼저_알린다() {
+        // 금액을 고쳐 다시 보내도 어차피 거부된다
+        AccountEntity closed = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        closed.close();
+        AccountEntity suspended = AccountEntity.open("100-0000000002", "홍길동", NOW);
+        suspended.suspend();
+
+        assertRejected(() -> closed.deposit(new BigDecimal("100.5")), ErrorCode.ACCOUNT_CLOSED);
+        assertRejected(() -> closed.withdraw(null), ErrorCode.ACCOUNT_CLOSED);
+        assertRejected(() -> suspended.withdraw(new BigDecimal("-1")), ErrorCode.ACCOUNT_SUSPENDED);
+    }
+
     private static void assertRejectedName(ThrowingCallable open) {
         assertRejected(open, ErrorCode.INVALID_OWNER_NAME);
     }

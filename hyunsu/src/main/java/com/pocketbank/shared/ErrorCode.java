@@ -18,6 +18,10 @@ public enum ErrorCode {
     // 409 가 아니라 422 다. 409(CONCURRENT_TRANSACTION)는 "다시 보내면 된다"는 뜻으로 쓰는데, 상태 전이 거부는 다시 보내도 같다
     INVALID_STATUS_TRANSITION(HttpStatus.UNPROCESSABLE_CONTENT, "지금 계좌 상태에서는 처리할 수 없습니다"),
     ACCOUNT_BALANCE_REMAINING(HttpStatus.UNPROCESSABLE_CONTENT, "잔액이 남아 있어 해지할 수 없습니다"),
+    ACCOUNT_SUSPENDED(HttpStatus.UNPROCESSABLE_CONTENT, "정지된 계좌에서는 출금·이체할 수 없습니다"),
+    ACCOUNT_CLOSED(HttpStatus.UNPROCESSABLE_CONTENT, "해지된 계좌입니다"),
+    // 이체에서 받는 계좌 때문에 거부됐다. ACCOUNT_CLOSED 로 답하면 보내는 사람은 자기 계좌가 해지된 것인지 알 수 없다
+    TRANSFER_RECEIVER_CLOSED(HttpStatus.UNPROCESSABLE_CONTENT, "받는 계좌가 해지되어 이체할 수 없습니다"),
     // 같은 계좌의 다른 거래와 겹쳐 처리하지 못했다. 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다
     // 여러 트랜잭션으로 나뉘는 흐름(지급 보류 → 송금 등)에서는 앞 단계가 커밋됐을 수 있어 이 코드로 재시도를 안내하지 않는다
     CONCURRENT_TRANSACTION(HttpStatus.CONFLICT, "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"),
