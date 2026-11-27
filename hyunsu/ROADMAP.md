@@ -230,7 +230,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
     - ✅ R6a auto-commit에 기대 우연히 통과하던 커밋 경로 테스트를 `@BeforeEach` 없는 `JournalCommitTest`로 분리
     - ✅ R6b Mockito 호출 횟수 검사 → DB 결과(호출 자체가 업무 규칙인 검증은 유지)
     - ✅ R6c-1 업무 오류 단언을 공용 `BusinessErrorAssertions.assertRejected` 하나로
-    - ⬜ R6c-2 DB 조회 헬퍼(잔액·계좌 id·원장 줄 수) 통합, 커밋 데이터 정리 방식 통일
+    - ✅ R6c-2 DB 조회 도우미(잔액·계좌 id·원장 줄 수)를 `TestAccounts`(전 `CommittedAccounts`) 하나로
+    - ⬜ R6c-3 커밋 데이터 정리 방식 통일(try/finally·필드·리스트 → 한 방식)
     - ⬜ R6d 파라미터화(`@CsvSource`, for 루프), 컨트롤러 테스트 헬퍼 정리
   - ✅ R7 원장 append-only를 레슨 8a로(트리거와 계정 권한 분리 비교)
 - 미뤄 둔 것(사용자 결정): 지급정지 사유별 거래 제한(사고 신고·압류 등), 미결 거래·자금 홀드가 있는 계좌의 해지 제한(레슨 12a 지급 보류와 함께)

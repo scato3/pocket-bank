@@ -3,7 +3,7 @@ package com.pocketbank.account.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.pocketbank.CommittedAccounts;
+import com.pocketbank.TestAccounts;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -100,10 +100,10 @@ class JournalCommitTest {
                                     .isEqualTo("23514")); // check_violation. V4 가 내는 오류 코드
 
             // 계좌·전표·줄이 모두 롤백됐다
-            assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
+            assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
         } finally {
             // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 

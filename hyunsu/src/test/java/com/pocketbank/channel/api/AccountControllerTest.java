@@ -1,10 +1,11 @@
 package com.pocketbank.channel.api;
 
+import static com.pocketbank.TestAccounts.balanceOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 import com.jayway.jsonpath.JsonPath;
-import com.pocketbank.CommittedAccounts;
+import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +45,8 @@ class AccountControllerTest {
     @AfterEach
     void 커밋된_계좌_지우기() {
         for (String accountNumber : createdAccountNumbers) {
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
-            assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
         }
     }
 
@@ -153,7 +154,7 @@ class AccountControllerTest {
                 .isEqualTo(accountNumber)
                 .jsonPath("$.data.balance")
                 .isEqualTo(1234);
-        assertThat(balanceOf(accountNumber)).isEqualTo("1234");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
     }
 
     @ParameterizedTest
@@ -175,7 +176,7 @@ class AccountControllerTest {
         String accountNumber = openAccount();
 
         expectDeposit(accountNumber, body, 400, "INVALID_AMOUNT");
-        assertThat(balanceOf(accountNumber)).isEqualTo("0");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
     }
 
     @Test
@@ -184,7 +185,7 @@ class AccountControllerTest {
         expectDeposit(accountNumber, "{\"amount\": 9999999999999999999}", 200, "SUCCESS");
 
         expectDeposit(accountNumber, "{\"amount\": 1}", 422, "BALANCE_LIMIT_EXCEEDED");
-        assertThat(balanceOf(accountNumber)).isEqualTo("9999999999999999999");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("9999999999999999999");
     }
 
     @Test
@@ -227,7 +228,7 @@ class AccountControllerTest {
                 .isEqualTo(accountNumber)
                 .jsonPath("$.data.balance")
                 .isEqualTo(700);
-        assertThat(balanceOf(accountNumber)).isEqualTo("700");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
     }
 
     @Test
@@ -239,7 +240,7 @@ class AccountControllerTest {
 
         assertThat(JsonPath.<String>read(body, "$.message")).isEqualTo("잔액이 부족합니다");
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
-        assertThat(balanceOf(accountNumber)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
     }
 
     @ParameterizedTest
@@ -260,7 +261,7 @@ class AccountControllerTest {
         expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
 
         expectWithdrawal(accountNumber, parts[0], 400, parts[1]);
-        assertThat(balanceOf(accountNumber)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
     }
 
     @Test
@@ -282,8 +283,8 @@ class AccountControllerTest {
         assertThat(JsonPath.<String>read(body, "$.data.accountNumber")).isEqualTo(from);
         assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isEqualTo(700);
         assertThat(body).doesNotContain("김철수").doesNotContain(to);
-        assertThat(balanceOf(from)).isEqualTo("700");
-        assertThat(balanceOf(to)).isEqualTo("300");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("700");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("300");
     }
 
     @Test
@@ -295,8 +296,8 @@ class AccountControllerTest {
         String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 1001), 422, "INSUFFICIENT_BALANCE");
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
-        assertThat(balanceOf(from)).isEqualTo("1000");
-        assertThat(balanceOf(to)).isEqualTo("0");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
     }
 
     @Test
@@ -308,7 +309,7 @@ class AccountControllerTest {
                 account, Map.of("toAccountNumber", account, "amount", 300), 400, "SAME_ACCOUNT_TRANSFER");
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
-        assertThat(balanceOf(account)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
 
     @Test
@@ -321,7 +322,7 @@ class AccountControllerTest {
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         assertThat(body).doesNotContain("100-9999999999").doesNotContain(from);
-        assertThat(balanceOf(from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
     }
 
     @Test
@@ -334,7 +335,7 @@ class AccountControllerTest {
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         assertThat(body).doesNotContain("100-0000000000").doesNotContain(to);
-        assertThat(balanceOf(to)).isEqualTo("0");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
     }
 
     @ParameterizedTest
@@ -355,8 +356,8 @@ class AccountControllerTest {
 
         String body = "{\"toAccountNumber\": \"" + to + "\", \"amount\": " + parts[0] + "}";
         expectTransfer(from, body, 400, parts[1]);
-        assertThat(balanceOf(from)).isEqualTo("1000");
-        assertThat(balanceOf(to)).isEqualTo("0");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
     }
 
     @Test
@@ -372,7 +373,7 @@ class AccountControllerTest {
                 Map.of("toAccountNumber", to, "amount", 0))) {
             expectTransfer(from, request, 400, "INVALID_REQUEST");
         }
-        assertThat(balanceOf(from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
     }
 
     @Test
@@ -546,13 +547,5 @@ class AccountControllerTest {
                 .getResponseBody();
         assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo(code);
         return response;
-    }
-
-    private String balanceOf(String accountNumber) {
-        return jdbcClient
-                .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
-                .param("no", accountNumber)
-                .query(String.class)
-                .single();
     }
 }

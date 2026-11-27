@@ -1,8 +1,10 @@
 package com.pocketbank.account;
 
+import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.ledgerLineCount;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.pocketbank.CommittedAccounts;
+import com.pocketbank.TestAccounts;
 import com.pocketbank.account.domain.AccountDomainTestConfig;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
@@ -40,12 +42,7 @@ class AccountApiTest {
             assertThat(result.balance()).isEqualByComparingTo("0");
             assertThat(result.status()).isEqualTo(AccountStatus.ACTIVE);
             // 반환값만 보면 커밋이 안 돼도 통과하므로, 다른 세션에서 실제로 저장됐는지 센다
-            assertThat(jdbcClient
-                            .sql("SELECT COUNT(*) FROM accounts WHERE account_number = :no")
-                            .param("no", result.accountNumber())
-                            .query(Long.class)
-                            .single())
-                    .isEqualTo(1L);
+            assertThat(TestAccounts.count(jdbcClient, result.accountNumber())).isEqualTo(1L);
         } finally {
             deleteCommitted(result.accountNumber());
         }
@@ -60,19 +57,8 @@ class AccountApiTest {
 
             assertThat(result.accountNumber()).isEqualTo(accountNumber);
             assertThat(result.balance()).isEqualByComparingTo("1234");
-            assertThat(jdbcClient
-                            .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
-                            .param("no", accountNumber)
-                            .query(String.class)
-                            .single())
-                    .isEqualTo("1234");
-            assertThat(jdbcClient
-                            .sql("SELECT COUNT(*) FROM journal_lines WHERE account_id ="
-                                    + " (SELECT id FROM accounts WHERE account_number = :no)")
-                            .param("no", accountNumber)
-                            .query(Long.class)
-                            .single())
-                    .isEqualTo(1L);
+            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
+            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
         } finally {
             deleteCommitted(accountNumber);
         }
@@ -103,7 +89,7 @@ class AccountApiTest {
     }
 
     private void deleteCommitted(String accountNumber) {
-        CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
+        TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
     }
 }

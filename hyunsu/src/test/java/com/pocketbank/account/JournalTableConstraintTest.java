@@ -205,7 +205,7 @@ class JournalTableConstraintTest {
 
     @Test
     void 전표와_줄을_함께_지우면_차대_검사를_통과한다() {
-        // 테스트 정리(CommittedAccounts)는 줄 → 전표 순서로 지운다. 줄만 지운 순간에는 빈 전표지만, 커밋 시점에 전표도 없으면 통과해야 한다
+        // 테스트 정리(TestAccounts)는 줄 → 전표 순서로 지운다. 줄만 지운 순간에는 빈 전표지만, 커밋 시점에 전표도 없으면 통과해야 한다
         insertLine(entryId, "CASH", null, "DEBIT", "1000");
         insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "1000");
         checkDeferredConstraintsNow();

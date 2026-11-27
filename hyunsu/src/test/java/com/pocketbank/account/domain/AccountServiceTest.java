@@ -1,5 +1,7 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.ledgerLineCount;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -8,7 +10,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
-import com.pocketbank.CommittedAccounts;
+import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
@@ -138,9 +140,8 @@ class AccountServiceTest {
         entityManager.clear();
 
         assertThat(result.balance()).isEqualByComparingTo("1000");
-        long accountId = accountIdOf(accountNumber);
-        assertThat(balanceOf(accountId)).isEqualTo("1000");
-        assertThat(journalLinesOf(accountId)).containsExactly("CASH:DEBIT:1000", "CUSTOMER_DEPOSIT:CREDIT:1000");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
+        assertThat(journalLinesOf(accountNumber)).containsExactly("CASH:DEBIT:1000", "CUSTOMER_DEPOSIT:CREDIT:1000");
     }
 
     @Test
@@ -148,14 +149,13 @@ class AccountServiceTest {
     void 트랜잭션_밖에서_입금하면_잔액과_원장이_함께_커밋된다() {
         // 테스트 트랜잭션 안에서는 서비스에 @Transactional 이 없어도 통과한다. 운영처럼 서비스가 트랜잭션을 열어야 하는지 본다
         String accountNumber = accountService.open("박영희").accountNumber();
-        long accountId = accountIdOf(accountNumber);
         try {
             accountService.deposit(accountNumber, new BigDecimal("1000"));
 
-            assertThat(balanceOf(accountId)).isEqualTo("1000");
-            assertThat(journalLineCountOf(accountId)).isEqualTo(1L);
+            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
+            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 
@@ -165,7 +165,6 @@ class AccountServiceTest {
         // 한계: 이 테스트 혼자서는 @Transactional 을 지워도 통과한다(확인함). 트랜잭션이 없으면 잔액이 애초에 저장되지
         //   않아서다. 바로 위 커밋 테스트가 그 경우를 잡으므로 둘이 짝이다
         String accountNumber = accountService.open("박영희").accountNumber();
-        long accountId = accountIdOf(accountNumber);
         doThrow(new IllegalStateException("원장 저장 실패"))
                 .when(journalEntryRepository)
                 .save(any());
@@ -173,10 +172,10 @@ class AccountServiceTest {
             assertThatThrownBy(() -> accountService.deposit(accountNumber, new BigDecimal("1000")))
                     .isInstanceOf(IllegalStateException.class);
 
-            assertThat(balanceOf(accountId)).isEqualTo("0");
-            assertThat(journalLineCountOf(accountId)).isZero();
+            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
+            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isZero();
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 
@@ -230,9 +229,8 @@ class AccountServiceTest {
         entityManager.clear();
 
         assertThat(result.balance()).isEqualByComparingTo("700");
-        long accountId = accountIdOf(accountNumber);
-        assertThat(balanceOf(accountId)).isEqualTo("700");
-        assertThat(journalLinesOf(accountId))
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
+        assertThat(journalLinesOf(accountNumber))
                 .containsExactly(
                         "CASH:DEBIT:1000",
                         "CUSTOMER_DEPOSIT:CREDIT:1000",
@@ -245,16 +243,15 @@ class AccountServiceTest {
     void 트랜잭션_밖에서_출금하면_잔액과_원장이_함께_커밋되고_대사가_맞는다() {
         // 커밋해야 V4 차대 트리거가 돈다. 대사는 원장으로 계산한 잔액(대변 1000 − 차변 300)과 계좌 잔액을 비교한다
         String accountNumber = accountService.open("박영희").accountNumber();
-        long accountId = accountIdOf(accountNumber);
         try {
             accountService.deposit(accountNumber, new BigDecimal("1000"));
             accountService.withdraw(accountNumber, new BigDecimal("300"));
 
-            assertThat(balanceOf(accountId)).isEqualTo("700");
-            assertThat(journalLineCountOf(accountId)).isEqualTo(2L);
+            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
+            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(2L);
             assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 
@@ -262,7 +259,6 @@ class AccountServiceTest {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 출금_원장_저장이_실패하면_잔액도_그대로다() {
         String accountNumber = accountService.open("박영희").accountNumber();
-        long accountId = accountIdOf(accountNumber);
         try {
             accountService.deposit(accountNumber, new BigDecimal("1000"));
             doThrow(new IllegalStateException("원장 저장 실패"))
@@ -272,10 +268,10 @@ class AccountServiceTest {
             assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("300")))
                     .isInstanceOf(IllegalStateException.class);
 
-            assertThat(balanceOf(accountId)).isEqualTo("1000");
-            assertThat(journalLineCountOf(accountId)).isEqualTo(1L); // 입금분만
+            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
+            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L); // 입금분만
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
     }
 
@@ -311,10 +307,9 @@ class AccountServiceTest {
 
         assertThat(result.accountNumber()).isEqualTo(from); // 보내는 계좌의 결과를 돌려준다
         assertThat(result.balance()).isEqualByComparingTo("700");
-        assertThat(balanceOf(accountIdOf(from))).isEqualTo("700");
-        assertThat(balanceOf(accountIdOf(to))).isEqualTo("300");
-        assertThat(journalLinesOf(accountIdOf(to)))
-                .containsExactly("CUSTOMER_DEPOSIT:DEBIT:300", "CUSTOMER_DEPOSIT:CREDIT:300");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("700");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("300");
+        assertThat(journalLinesOf(to)).containsExactly("CUSTOMER_DEPOSIT:DEBIT:300", "CUSTOMER_DEPOSIT:CREDIT:300");
     }
 
     @Test
@@ -339,8 +334,8 @@ class AccountServiceTest {
 
         assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
         assertThat(ledgerLinesOf(to)).isZero();
-        assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
-        assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
     }
 
     @Test
@@ -369,12 +364,12 @@ class AccountServiceTest {
 
             assertRejected(() -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
 
-            assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
-            assertThat(balanceOf(accountIdOf(to))).isEqualTo("9999999999999999999");
-            assertThat(journalLineCountOf(accountIdOf(from))).isEqualTo(1L); // 입금분만
+            assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+            assertThat(balanceOf(jdbcClient, to)).isEqualTo("9999999999999999999");
+            assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, from);
-            CommittedAccounts.delete(jdbcClient, transactionManager, to);
+            TestAccounts.delete(jdbcClient, transactionManager, from);
+            TestAccounts.delete(jdbcClient, transactionManager, to);
         }
     }
 
@@ -392,12 +387,12 @@ class AccountServiceTest {
             assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("300")))
                     .isInstanceOf(IllegalStateException.class);
 
-            assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
-            assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
-            assertThat(journalLineCountOf(accountIdOf(to))).isZero();
+            assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+            assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
+            assertThat(ledgerLineCount(jdbcClient, to)).isZero();
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, from);
-            CommittedAccounts.delete(jdbcClient, transactionManager, to);
+            TestAccounts.delete(jdbcClient, transactionManager, from);
+            TestAccounts.delete(jdbcClient, transactionManager, to);
         }
     }
 
@@ -410,7 +405,7 @@ class AccountServiceTest {
         assertRejected(() -> accountService.withdraw(account, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
 
         assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
-        assertThat(balanceOf(accountIdOf(account))).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
 
     @Test
@@ -424,8 +419,8 @@ class AccountServiceTest {
         accountService.transfer(sender, suspended, new BigDecimal("300"));
         entityManager.flush();
 
-        assertThat(balanceOf(accountIdOf(suspended))).isEqualTo("400");
-        assertThat(balanceOf(accountIdOf(sender))).isEqualTo("700");
+        assertThat(balanceOf(jdbcClient, suspended)).isEqualTo("400");
+        assertThat(balanceOf(jdbcClient, sender)).isEqualTo("700");
     }
 
     @Test
@@ -439,8 +434,8 @@ class AccountServiceTest {
 
         assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
         assertThat(ledgerLinesOf(to)).isZero();
-        assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
-        assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
     }
 
     @Test
@@ -472,11 +467,11 @@ class AccountServiceTest {
                     () -> accountService.transfer(from, closed, new BigDecimal("300")),
                     ErrorCode.TRANSFER_RECEIVER_CLOSED);
 
-            assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
-            assertThat(journalLineCountOf(accountIdOf(from))).isEqualTo(1L); // 입금분만
+            assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+            assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
         } finally {
-            CommittedAccounts.delete(jdbcClient, transactionManager, from);
-            CommittedAccounts.delete(jdbcClient, transactionManager, closed);
+            TestAccounts.delete(jdbcClient, transactionManager, from);
+            TestAccounts.delete(jdbcClient, transactionManager, closed);
         }
     }
 
@@ -514,7 +509,7 @@ class AccountServiceTest {
         entityManager.clear();
     }
 
-    // 테스트 트랜잭션 밖(NOT_SUPPORTED)에서 쓴다. auto-commit 이 꺼져 있어 트랜잭션으로 감싸야 커밋된다(CommittedAccounts 참고)
+    // 테스트 트랜잭션 밖(NOT_SUPPORTED)에서 쓴다. auto-commit 이 꺼져 있어 트랜잭션으로 감싸야 커밋된다(TestAccounts 참고)
     private void changeStatusCommitted(String accountNumber, AccountStatus status) {
         new TransactionTemplate(transactionManager).executeWithoutResult(tx -> jdbcClient
                 .sql("UPDATE accounts SET status = :status WHERE account_number = :no")
@@ -523,38 +518,22 @@ class AccountServiceTest {
                 .update());
     }
 
-    private List<String> journalLinesOf(long accountId) {
+    private List<String> journalLinesOf(String accountNumber) {
         return jdbcClient
                 .sql("SELECT l.ledger_account || ':' || l.side || ':' || l.amount FROM journal_lines l"
                         + " WHERE l.journal_entry_id IN (SELECT journal_entry_id FROM journal_lines"
-                        + " WHERE account_id = :id) ORDER BY l.id")
-                .param("id", accountId)
+                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no)) ORDER BY l.id")
+                .param("no", accountNumber)
                 .query(String.class)
                 .list();
     }
 
-    private long accountIdOf(String accountNumber) {
-        return jdbcClient
-                .sql("SELECT id FROM accounts WHERE account_number = :no")
-                .param("no", accountNumber)
-                .query(Long.class)
-                .single();
-    }
-
-    private String balanceOf(long accountId) {
-        return jdbcClient
-                .sql("SELECT balance::text FROM accounts WHERE id = :id")
-                .param("id", accountId)
-                .query(String.class)
-                .single();
-    }
-
-    // 테스트 트랜잭션 안에서 쓴다(커밋 경로 테스트는 journalLineCountOf). 원장 저장 "호출 횟수"가 아니라 원장에 실제로 남은
-    // 줄을 본다. 고객예금 줄만 계좌를 가리킨다. 지금은 IDENTITY 라 save 때 INSERT 가 바로 나가지만, id 전략이 바뀌어
+    // 테스트 트랜잭션 안에서 쓴다(커밋 경로 테스트는 TestAccounts.ledgerLineCount). 원장 저장 "호출 횟수"가 아니라 원장에 실제로 남은
+    // 줄을 본다. 지금은 IDENTITY 라 save 때 INSERT 가 바로 나가지만, id 전략이 바뀌어
     // 쓰기가 미뤄져도 세도록 먼저 flush 한다
     private long ledgerLinesOf(String accountNumber) {
         entityManager.flush();
-        return journalLineCountOf(accountIdOf(accountNumber));
+        return ledgerLineCount(jdbcClient, accountNumber);
     }
 
     // 계좌가 없어 계좌로 셀 수 없을 때 쓴다. 공유 컨테이너에 다른 클래스가 커밋한 줄이 있어 앞뒤 차이로 본다
@@ -562,14 +541,6 @@ class AccountServiceTest {
         entityManager.flush();
         return jdbcClient
                 .sql("SELECT COUNT(*) FROM journal_lines")
-                .query(Long.class)
-                .single();
-    }
-
-    private long journalLineCountOf(long accountId) {
-        return jdbcClient
-                .sql("SELECT COUNT(*) FROM journal_lines WHERE account_id = :id")
-                .param("id", accountId)
                 .query(Long.class)
                 .single();
     }

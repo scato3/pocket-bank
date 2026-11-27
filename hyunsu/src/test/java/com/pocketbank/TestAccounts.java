@@ -5,13 +5,14 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 테스트 트랜잭션 밖에서 커밋된 계좌를 원장과 함께 지운다(공유 컨테이너 규칙). 저장소는 계정계 domain 안이라 SQL 로 지운다
+// 테스트에서 계좌·원장을 SQL 로 확인하고 지운다. 저장소·엔티티는 계정계 domain 안이라 다른 패키지 테스트도 쓰게 SQL 로 둔다
+// delete: 테스트 트랜잭션 밖에서 커밋된 계좌를 원장과 함께 지운다(공유 컨테이너 규칙)
 // 외래 키 때문에 줄 → 전표 → 계좌 순서여야 한다. application.yml 의 auto-commit: false 때문에 트랜잭션 밖의 DELETE 는
 // 커밋되지 않고 커넥션 반납 때 사라진다(확인: 줄 DELETE 가 2행을 지웠다고 나온 뒤 다음 테스트에서 줄이 그대로 있었다)
 // 한계: 전표 단위로 지우므로 이체처럼 한 전표에 여러 계좌가 있으면 상대 계좌의 줄도 함께 지운다
-public final class CommittedAccounts {
+public final class TestAccounts {
 
-    private CommittedAccounts() {}
+    private TestAccounts() {}
 
     public static void delete(
             JdbcClient jdbcClient, PlatformTransactionManager transactionManager, String accountNumber) {
@@ -42,6 +43,26 @@ public final class CommittedAccounts {
     public static long count(JdbcClient jdbcClient, String accountNumber) {
         return jdbcClient
                 .sql("SELECT COUNT(*) FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(Long.class)
+                .single();
+    }
+
+    // 문자열로 읽어 저장된 표기(scale 0)까지 고정한다. 컬럼 scale 이 바뀌면 "1000.00" 이 되어 실패한다(compareTo 비교는 놓친다)
+    public static String balanceOf(JdbcClient jdbcClient, String accountNumber) {
+        return jdbcClient
+                .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(String.class)
+                .single();
+    }
+
+    // 계좌를 가리키는 원장 줄 수. 고객예금 줄만 계좌를 가리켜 입금·출금 한 건은 1줄, 이체는 양쪽 계좌에 1줄씩이다
+    // 계좌 행에서 시작한다. 줄에서 시작해 계좌를 서브쿼리로 찾으면, 계좌가 없을 때 0 이 나와 "원장 없음" 확인이 거짓으로 통과한다
+    public static long ledgerLineCount(JdbcClient jdbcClient, String accountNumber) {
+        return jdbcClient
+                .sql("SELECT (SELECT COUNT(*) FROM journal_lines l WHERE l.account_id = a.id)"
+                        + " FROM accounts a WHERE a.account_number = :no")
                 .param("no", accountNumber)
                 .query(Long.class)
                 .single();

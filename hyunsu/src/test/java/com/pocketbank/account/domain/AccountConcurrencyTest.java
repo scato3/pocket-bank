@@ -1,9 +1,10 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestAccounts.balanceOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.pocketbank.CommittedAccounts;
+import com.pocketbank.TestAccounts;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
@@ -62,10 +63,10 @@ class AccountConcurrencyTest {
     @AfterEach
     void 커밋된_계좌_지우기() {
         if (accountNumber != null) {
-            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
         }
         if (otherAccountNumber != null) {
-            CommittedAccounts.delete(jdbcClient, transactionManager, otherAccountNumber);
+            TestAccounts.delete(jdbcClient, transactionManager, otherAccountNumber);
         }
     }
 
@@ -191,7 +192,7 @@ class AccountConcurrencyTest {
         assertThat(errors).extracting(AccountConcurrencyTest::describe).isEmpty();
         // 양방향 50건씩이라 두 계좌 모두 처음 잔액으로 돌아온다
         assertThat(balance()).isEqualTo("10000");
-        assertThat(balanceOf(otherAccountNumber)).isEqualTo("10000");
+        assertThat(balanceOf(jdbcClient, otherAccountNumber)).isEqualTo("10000");
         assertThat(entryCount("TRANSFER")).isEqualTo(transfers);
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch())
                 .doesNotContain(accountNumber, otherAccountNumber);
@@ -236,15 +237,7 @@ class AccountConcurrencyTest {
     }
 
     private String balance() {
-        return balanceOf(accountNumber);
-    }
-
-    private String balanceOf(String number) {
-        return jdbcClient
-                .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
-                .param("no", number)
-                .query(String.class)
-                .single();
+        return balanceOf(jdbcClient, accountNumber);
     }
 
     private long entryCount(String entryType) {
