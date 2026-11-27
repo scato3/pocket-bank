@@ -14,7 +14,7 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.function.Function;
+import java.util.Objects;
 
 // setter 는 두지 않는다. 계좌는 open() 으로만 만들고, 잔액은 이름 있는 도메인 메서드(deposit 등)로만 바꾼다
 @Entity
@@ -50,17 +50,11 @@ class AccountEntity {
     protected AccountEntity() {} // JPA 전용. 필수값 없는 계좌를 밖에서 만들지 못하게 protected
 
     static AccountEntity open(String accountNumber, String ownerName, Instant openedAt) {
-        if (openedAt == null) {
-            throw new IllegalArgumentException("openedAt must not be null");
-        }
+        Objects.requireNonNull(openedAt, "openedAt");
         AccountEntity account = new AccountEntity();
-        // 계좌번호는 서버가 만든 값이라 틀리면 버그(500)이고, 이름은 고객 입력이라 업무 오류(400)다
-        account.accountNumber = requireText(
-                accountNumber,
-                ACCOUNT_NUMBER_MAX_LENGTH,
-                reason -> new IllegalArgumentException("accountNumber " + reason));
-        account.ownerName = requireText(
-                ownerName, OWNER_NAME_MAX_LENGTH, reason -> new BusinessException(ErrorCode.INVALID_OWNER_NAME));
+        // 계좌번호는 서버가 AccountNumber.format 으로만 만든다. 형식·길이는 거기서 보장하고(AccountNumberTest) 여기서는 빠진 값만 막는다
+        account.accountNumber = Objects.requireNonNull(accountNumber, "accountNumber");
+        account.ownerName = normalizeOwnerName(ownerName);
         account.balance = BigDecimal.ZERO;
         account.status = AccountStatus.ACTIVE;
         // TIMESTAMPTZ 는 마이크로초까지만 저장한다(그 아래는 반올림). 미리 잘라 두지 않으면
@@ -69,25 +63,26 @@ class AccountEntity {
         return account;
     }
 
-    // 채널계 검증과 별개로 여기서도 지킨다. 공백만 있는 문자열은 DB 의 NOT NULL 로 못 막는다
-    private static String requireText(String value, int maxLength, Function<String, RuntimeException> rejected) {
-        if (value == null) {
-            throw rejected.apply("must not be blank");
+    // 고객 입력이라 거부는 업무 오류(400 INVALID_OWNER_NAME)다. 채널계 검증과 별개로 여기서도 지킨다
+    // 공백만 있는 문자열은 DB 의 NOT NULL 로 못 막는다
+    private static String normalizeOwnerName(String ownerName) {
+        if (ownerName == null) {
+            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
         }
         // 앞뒤 공백·줄바꿈·탭은 지운다(복사·붙여넣기로 흔히 붙는다). 그 뒤 가운데 남은 숨은 문자는 거부한다
-        String trimmed = stripUnicodeSpaces(value);
+        String trimmed = stripUnicodeSpaces(ownerName);
         if (trimmed.isEmpty()) {
-            throw rejected.apply("must not be blank");
+            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
         }
         // 제어 문자(NUL 등)는 PostgreSQL 이 저장을 거부해 500 이 되고, 서식 문자(폭 없는 공백, ZWJ 등)·
         // 줄·문단 구분자·짝 없는 서로게이트는 보이지 않거나 깨진 글자로 저장된다
         // 서식 문자를 모두 거부하므로 ZWNJ 가 들어간 페르시아어 이름, 가족 이모지 시퀀스도 거부된다(의도한 결정)
         if (trimmed.codePoints().anyMatch(AccountEntity::isForbiddenChar)) {
-            throw rejected.apply("must not contain control or invisible characters");
+            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
         }
         // length() 는 이모지·확장 한자를 2로 센다. VARCHAR 와 같은 글자 수 기준으로 센다
-        if (trimmed.codePointCount(0, trimmed.length()) > maxLength) {
-            throw rejected.apply("must be at most " + maxLength + " characters");
+        if (trimmed.codePointCount(0, trimmed.length()) > OWNER_NAME_MAX_LENGTH) {
+            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
         }
         return trimmed;
     }

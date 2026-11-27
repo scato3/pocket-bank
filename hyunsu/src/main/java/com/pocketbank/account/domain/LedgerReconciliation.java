@@ -22,6 +22,7 @@ class LedgerReconciliation {
     // 원장 잔액의 부호 규칙은 V5 의 normal_side 주석 참고
     // LEFT JOIN: 원장 줄이 하나도 없는 계좌도 원장 잔액 0 으로 비교한다
     // 계정을 고객예금으로 좁힌다. 계좌를 가리키는 다른 계정(대출 등)이 생기면 그 줄이 섞인다
+    // PostgreSQL 은 기본 키로 묶으면 그 테이블의 다른 컬럼(account_number, balance)도 SELECT·HAVING 에 쓸 수 있다
     @Transactional(readOnly = true)
     List<String> findAccountsWithBalanceMismatch() {
         return jdbcClient.sql("""
@@ -30,7 +31,7 @@ class LedgerReconciliation {
                           LEFT JOIN journal_lines l
                                  ON l.account_id = a.id AND l.ledger_account = 'CUSTOMER_DEPOSIT'
                           LEFT JOIN ledger_accounts la ON la.code = l.ledger_account
-                         GROUP BY a.id, a.account_number, a.balance
+                         GROUP BY a.id
                         HAVING a.balance <> COALESCE(SUM(CASE WHEN l.side = la.normal_side THEN l.amount
                                                                WHEN l.side IS NOT NULL THEN -l.amount
                                                           END), 0)

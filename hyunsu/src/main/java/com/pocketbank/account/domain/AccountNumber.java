@@ -6,7 +6,6 @@ import java.util.Locale;
 final class AccountNumber {
 
     private static final String BRANCH_CODE = "100";
-    private static final int SEQUENCE_DIGITS = 10;
     static final long MAX_SEQUENCE = 9_999_999_999L; // V2 시퀀스의 MAXVALUE 와 같아야 한다 (AccountRepositoryTest 가 확인)
 
     private AccountNumber() {}
@@ -16,6 +15,6 @@ final class AccountNumber {
             throw new IllegalArgumentException("account sequence out of range: " + sequence);
         }
         // Locale.ROOT 가 없으면 서버 언어가 페르시아어일 때 "100-۰۰۰۰۰۰۰۰۰۷" 처럼 다른 숫자 문자가 나온다
-        return BRANCH_CODE + "-" + String.format(Locale.ROOT, "%0" + SEQUENCE_DIGITS + "d", sequence);
+        return String.format(Locale.ROOT, "%s-%010d", BRANCH_CODE, sequence);
     }
 }

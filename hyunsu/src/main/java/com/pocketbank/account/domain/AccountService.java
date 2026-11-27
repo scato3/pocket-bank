@@ -42,9 +42,7 @@ public class AccountService {
     // 잠그고 읽는다. 락 없이 읽으면 동시 입금이 같은 잔액에 더해 한쪽 변경이 사라진다(AccountConcurrencyTest)
     @Transactional
     public AccountResult deposit(String accountNumber, BigDecimal amount) {
-        AccountEntity account = accountRepository
-                .findForUpdateByAccountNumber(accountNumber)
-                .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
+        AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.deposit(amount);
         journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
         return toResult(account);
@@ -53,9 +51,7 @@ public class AccountService {
     // 트랜잭션과 락이 필요한 이유는 deposit 과 같다
     @Transactional
     public AccountResult withdraw(String accountNumber, BigDecimal amount) {
-        AccountEntity account = accountRepository
-                .findForUpdateByAccountNumber(accountNumber)
-                .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
+        AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.withdraw(amount);
         journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
         return toResult(account);

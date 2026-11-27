@@ -115,18 +115,17 @@ class AccountEntityTest {
     }
 
     @Test
-    void 계좌번호가_비었거나_20자를_넘으면_개설할_수_없다() {
-        // 공백 계좌번호는 NOT NULL 로 못 막는다
-        assertThatThrownBy(() -> AccountEntity.open(" ", "홍길동", NOW)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open(null, "홍길동", NOW)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountEntity.open("1".repeat(21), "홍길동", NOW))
-                .isInstanceOf(IllegalArgumentException.class);
+    void 계좌번호가_없으면_개설할_수_없다() {
+        assertThatThrownBy(() -> AccountEntity.open(null, "홍길동", NOW))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("accountNumber");
     }
 
     @Test
     void 개설_시각이_없으면_개설할_수_없다() {
         assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍길동", null))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("openedAt");
     }
 
     @Test
