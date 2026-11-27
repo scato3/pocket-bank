@@ -233,6 +233,68 @@ class AccountEntityTest {
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
+    @Test
+    void 정상_계좌는_정지하고_정지를_풀_수_있다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        account.suspend();
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.SUSPENDED);
+
+        account.reactivate();
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void 잔액이_0원인_정상_계좌는_해지할_수_있다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+
+        account.close();
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.CLOSED);
+    }
+
+    @Test
+    void 잔액이_남은_계좌는_해지할_수_없고_상태는_그대로다() {
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("1"));
+
+        assertRejected(account::close, ErrorCode.ACCOUNT_BALANCE_REMAINING);
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void 허용하지_않은_상태_전이는_거부하고_상태는_그대로다() {
+        // 허용: ACTIVE→SUSPENDED, SUSPENDED→ACTIVE, ACTIVE→CLOSED. 나머지는 모두 거부(같은 상태로 바꾸기 포함)
+        AccountEntity active = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        assertRejected(active::reactivate, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertThat(active.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+
+        AccountEntity suspended = AccountEntity.open("100-0000000002", "홍길동", NOW);
+        suspended.suspend();
+        assertRejected(suspended::suspend, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertRejected(suspended::close, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertThat(suspended.getStatus()).isEqualTo(AccountStatus.SUSPENDED);
+
+        AccountEntity closed = AccountEntity.open("100-0000000003", "홍길동", NOW);
+        closed.close();
+        assertRejected(closed::suspend, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertRejected(closed::reactivate, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertRejected(closed::close, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertThat(closed.getStatus()).isEqualTo(AccountStatus.CLOSED);
+    }
+
+    @Test
+    void 정지_계좌에_잔액이_있어도_해지_거부_이유는_상태다() {
+        // 잔액을 비워도 해지할 수 없으니 "잔액이 남았다"고 안내하면 고객이 헛걸음한다
+        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        account.deposit(new BigDecimal("1"));
+        account.suspend();
+
+        assertRejected(account::close, ErrorCode.INVALID_STATUS_TRANSITION);
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.SUSPENDED);
+        assertThat(account.getBalance()).isEqualByComparingTo("1");
+    }
+
     private static void assertRejectedName(ThrowingCallable open) {
         assertRejected(open, ErrorCode.INVALID_OWNER_NAME);
     }

@@ -15,6 +15,9 @@ public enum ErrorCode {
     // 아래 둘은 금액 자체는 맞지만 지금 계좌 상태로는 처리할 수 없다. 형식 오류(400)와 나눠 422 로 둔다
     BALANCE_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_CONTENT, "잔액 한도를 넘어 입금할 수 없습니다"),
     INSUFFICIENT_BALANCE(HttpStatus.UNPROCESSABLE_CONTENT, "잔액이 부족합니다"),
+    // 409 가 아니라 422 다. 409(CONCURRENT_TRANSACTION)는 "다시 보내면 된다"는 뜻으로 쓰는데, 상태 전이 거부는 다시 보내도 같다
+    INVALID_STATUS_TRANSITION(HttpStatus.UNPROCESSABLE_CONTENT, "지금 계좌 상태에서는 처리할 수 없습니다"),
+    ACCOUNT_BALANCE_REMAINING(HttpStatus.UNPROCESSABLE_CONTENT, "잔액이 남아 있어 해지할 수 없습니다"),
     // 같은 계좌의 다른 거래와 겹쳐 처리하지 못했다. 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다
     // 여러 트랜잭션으로 나뉘는 흐름(지급 보류 → 송금 등)에서는 앞 단계가 커밋됐을 수 있어 이 코드로 재시도를 안내하지 않는다
     CONCURRENT_TRANSACTION(HttpStatus.CONFLICT, "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"),

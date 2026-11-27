@@ -140,6 +140,34 @@ class AccountEntity {
         return won;
     }
 
+    // 허용하는 전이: ACTIVE → SUSPENDED, SUSPENDED → ACTIVE, ACTIVE → CLOSED(잔액 0원). CLOSED 는 되돌리지 않는다. 같은 상태로 바꾸기도 거부한다
+    // 정지 중 해지는 정지를 푼 뒤에만 한다. 정지 사유(사고 신고 등)를 확인하지 않고 해지로 정지를 우회하지 못하게
+    // 호출하는 쪽이 계좌를 잠그고 읽어야 한다(잔액 확인과 상태 변경을 같은 락 안에서). 해지·입금 동시 요청 재현은 레슨 8 ③
+    void suspend() {
+        requireStatus(AccountStatus.ACTIVE);
+        this.status = AccountStatus.SUSPENDED;
+    }
+
+    void reactivate() {
+        requireStatus(AccountStatus.SUSPENDED);
+        this.status = AccountStatus.ACTIVE;
+    }
+
+    // 상태를 먼저 본다. 정지 계좌에 "잔액이 남았다"고 안내하면 잔액을 비워도 해지되지 않는다
+    void close() {
+        requireStatus(AccountStatus.ACTIVE);
+        if (balance.signum() != 0) {
+            throw new BusinessException(ErrorCode.ACCOUNT_BALANCE_REMAINING);
+        }
+        this.status = AccountStatus.CLOSED;
+    }
+
+    private void requireStatus(AccountStatus expected) {
+        if (status != expected) {
+            throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION);
+        }
+    }
+
     // NUMERIC(19,0) 은 소수를 거부하지 않고 반올림해 저장한다(100.5 → 101). 그래서 저장 전에 여기서 거부한다
     // 100.0, 1E+3 처럼 소수부가 0인 표현은 정수로 보고 scale 0 으로 맞춘다
     // deposit·withdraw 는 이 값을 돌려준다. 원장에는 이 값을 적어 잔액과 원장이 같은 금액을 쓰게 한다

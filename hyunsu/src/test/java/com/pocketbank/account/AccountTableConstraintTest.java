@@ -40,6 +40,25 @@ class AccountTableConstraintTest {
     }
 
     @Test
+    void 정지와_해지_상태는_DB가_받는다() {
+        insertAccount("T-0000000006", "0", "SUSPENDED");
+        insertAccount("T-0000000007", "0", "CLOSED");
+
+        assertThat(jdbcClient
+                        .sql("SELECT COUNT(*) FROM accounts WHERE account_number IN ('T-0000000006', 'T-0000000007')")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(2L);
+    }
+
+    @Test
+    void 잔액이_남은_해지_계좌는_DB가_거부한다() {
+        assertThatThrownBy(() -> insertAccount("T-0000000008", "1", "CLOSED"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_accounts_closed_zero_balance");
+    }
+
+    @Test
     void 정의되지_않은_상태값은_DB가_거부한다() {
         // 수동 SQL 로 들어온 오타 값은 나중에 JPA 가 읽을 때 터진다
         assertThatThrownBy(() -> insertAccount("T-0000000003", "0", "ACTIV"))
