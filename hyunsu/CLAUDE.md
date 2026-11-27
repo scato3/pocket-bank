@@ -10,6 +10,7 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 - DB: **PostgreSQL**, 로컬은 docker compose + `spring-boot-docker-compose`, 테스트는 Testcontainers + `@ServiceConnection`
 - H2 사용 금지 (락 동작이 다르다)
 - 스키마는 Flyway로만 바꾼다. `ddl-auto`는 `validate`
+- 조회: 단순 조회는 Spring Data 저장소(쿼리 메서드), 조인·동적 조건이 있는 복잡한 조회는 **QueryDSL**(OpenFeign 포크 `io.github.openfeign.querydsl`)로 쓴다. JdbcClient 순수 SQL은 QueryDSL로 표현하기 어려운 경우(엔티티가 없는 테이블, 복잡한 집계)에만 이유를 적고 쓴다. 잠금 조회(`@Lock`)와 DB 함수 호출(`nextval` native `@Query`)은 Spring Data 저장소에 둔다 (레슨 7에서 사용자 결정)
 - 이름 규칙: JPA 엔티티 클래스는 `...Entity`로 끝낸다 (`AccountEntity`). 테이블과 연결된 클래스인 게 이름에서 드러나고, API 응답(`...Response`)·결과(`...Result`)와 섞이지 않는다
 - SQL 표기: 키워드는 대문자(`CREATE TABLE`, `NOT NULL`), 테이블·컬럼·제약 이름은 소문자 snake_case(`account_number`). 따옴표로 감싼 대문자 이름은 쓰지 않는다
 - `open-in-view: false`, 시간은 UTC로 저장 (Hibernate `jdbc.time_zone`, JVM `user.timezone`, DB 컨테이너 모두)
