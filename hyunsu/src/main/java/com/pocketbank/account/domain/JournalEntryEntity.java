@@ -63,6 +63,20 @@ class JournalEntryEntity {
                         new Line(LedgerAccount.CASH, null, Side.CREDIT, amount)));
     }
 
+    // 은행 안에서 돈이 옮겨 갈 뿐이라 현금 줄이 없다. 보내는 고객예금(부채)이 줄어 차변, 받는 고객예금이 늘어 대변
+    static JournalEntryEntity transfer(long fromAccountId, long toAccountId, BigDecimal amount, Instant postedAt) {
+        // 같은 계좌면 차대는 맞지만 아무 일도 없는 전표가 남는다. 서버 불변식이라 IllegalArgumentException 이다
+        if (fromAccountId == toAccountId) {
+            throw new IllegalArgumentException("transfer accounts must differ");
+        }
+        return of(
+                EntryType.TRANSFER,
+                postedAt,
+                List.of(
+                        new Line(LedgerAccount.CUSTOMER_DEPOSIT, fromAccountId, Side.DEBIT, amount),
+                        new Line(LedgerAccount.CUSTOMER_DEPOSIT, toAccountId, Side.CREDIT, amount)));
+    }
+
     // 전표 종류마다 이름 있는 팩토리(deposit 등)가 이 메서드로 줄을 조합한다
     static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> lines) {
         if (entryType == null) {
@@ -121,10 +135,11 @@ class JournalEntryEntity {
         return List.copyOf(lines);
     }
 
-    // 값을 추가하면 ck_journal_entries_entry_type(마지막 정의는 V6)도 새 마이그레이션으로 함께 바꾼다. 안 바꾸면 저장할 때 DB 가 거부한다
+    // 값을 추가하면 ck_journal_entries_entry_type(마지막 정의는 V7)도 새 마이그레이션으로 함께 바꾼다. 안 바꾸면 저장할 때 DB 가 거부한다
     enum EntryType {
         DEPOSIT,
-        WITHDRAWAL
+        WITHDRAWAL,
+        TRANSFER
     }
 
     // 저장 전의 분개 줄 한 칸. V3 의 줄 단위 CHECK 와 같은 규칙을 만들 때 확인해 flush 때 DB 예외가 되기 전에 막는다

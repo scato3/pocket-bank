@@ -106,6 +106,33 @@ class JournalEntryRepositoryTest {
     }
 
     @Test
+    void 이체_전표도_저장하고_다시_읽을_수_있다() {
+        long toAccountId = ((Number) entityManager
+                        .createNativeQuery("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                                + " VALUES ('T-0000000203', '김철수', 'ACTIVE', now()) RETURNING id")
+                        .getSingleResult())
+                .longValue();
+        JournalEntryEntity saved = journalEntryRepository.save(
+                JournalEntryEntity.transfer(accountId, toAccountId, new BigDecimal("300"), NOW));
+        entityManager.flush();
+        entityManager.clear();
+
+        JournalEntryEntity found =
+                journalEntryRepository.findById(saved.getId()).orElseThrow();
+
+        assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.TRANSFER);
+        assertThat(found.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, accountId, "300"),
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, toAccountId, "300"));
+    }
+
+    @Test
     void 코드의_전표_종류는_모두_DB가_허용한다() {
         // enum 에 값을 넣고 ck_journal_entries_entry_type 마이그레이션을 빠뜨리면 여기서 잡힌다
         // 줄 없는 전표라 커밋하면 V4 트리거가 거부하지만, 이 테스트는 롤백해 트리거가 돌지 않는다

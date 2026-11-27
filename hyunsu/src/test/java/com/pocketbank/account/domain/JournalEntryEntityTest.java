@@ -57,6 +57,28 @@ class JournalEntryEntityTest {
     }
 
     @Test
+    void 이체_전표는_차변_보내는_고객예금과_대변_받는_고객예금_두_줄이다() {
+        JournalEntryEntity entry = JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW);
+
+        assertThat(entry.getEntryType()).isEqualTo(EntryType.TRANSFER);
+        assertThat(entry.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, 7L, "300"),
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, 8L, "300"));
+    }
+
+    @Test
+    void 같은_계좌로는_이체_전표를_만들_수_없다() {
+        assertThatThrownBy(() -> JournalEntryEntity.transfer(7L, 7L, new BigDecimal("300"), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void 줄은_자기_전표를_가리킨다() {
         // 외래 키(journal_entry_id)는 줄 쪽이 저장한다. 줄에 전표를 이어 주지 않으면 INSERT 가 NOT NULL 로 실패한다
         JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
