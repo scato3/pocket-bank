@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 6번 이체까지 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금, `POST /api/accounts/{accountNumber}/withdrawals`로 출금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 성공·실패 응답은 모두 `ApiResponse`(`{code, message, data}`)이고, 업무 오류는 `BusinessException` + `ErrorCode`(4xx), 예상 못 한 오류는 500 + `traceId`다. 3a 복식부기(차대 일치, 계정과목표, 원장 ↔ 잔액 대사)는 출금 뒤에도 맞는다. 5번 동시 출금 완료(비관적 락, 락 대기 상한 3초 → 409). 6번 이체 완료(이체 전표, 계좌번호 순서로 잠가 데드락 없음, 이체 API). 7번 거래 내역 조회 진행 중(① 커서 페이징 조회, ② 인덱스 실험 완료)
+- **현재 위치:** 6번 이체까지 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금, `POST /api/accounts/{accountNumber}/withdrawals`로 출금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 성공·실패 응답은 모두 `ApiResponse`(`{code, message, data}`)이고, 업무 오류는 `BusinessException` + `ErrorCode`(4xx), 예상 못 한 오류는 500 + `traceId`다. 3a 복식부기(차대 일치, 계정과목표, 원장 ↔ 잔액 대사)는 출금 뒤에도 맞는다. 5번 동시 출금 완료(비관적 락, 락 대기 상한 3초 → 409). 6번 이체 완료(이체 전표, 계좌번호 순서로 잠가 데드락 없음, 이체 API). 7번 거래 내역 조회 진행 중(① 커서 페이징 조회, ② 인덱스 실험, ③-a 커서 암호화 완료)
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -206,7 +206,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 통과 기준: 커서 페이징에서는 중복도 누락도 없음
   - ✅ ① 계정계 거래 내역 조회 (`TransactionHistoryQuery`: 오프셋 페이징 중 새 거래가 들어오면 300·200·200·100으로 중복 → 줄 id 커서 페이징)
   - ✅ ② 인덱스 비교·조회 성능 실험 (줄 300만 건 폐기용 DB에서 후보 6개를 실행 계획·버퍼·크기·INSERT 비용으로 비교 → V8 부분 복합 인덱스 `(account_id, id DESC) WHERE account_id IS NOT NULL`, 기존 `(account_id)` 단일 인덱스는 대체돼 삭제)
-  - ⬜ ③ 거래 내역 HTTP API (`GET /api/accounts/{accountNumber}/transactions`, 커서 형식, 쪽 크기 상한)
+  - ✅ ③-a 커서 코덱 (`CursorCodec`: 원장 줄 id를 AES-256-GCM으로 암호화한 불투명 커서, 계좌번호를 AAD에 넣어 다른 계좌 커서 재사용 차단, 키는 환경변수 `POCKETBANK_CURSOR_KEY`로만, 틀린 키는 앱 시작 실패, 잘못된 커서는 400 `INVALID_CURSOR`)
+  - ⬜ ③-b 거래 내역 HTTP API (`GET /api/accounts/{accountNumber}/transactions`, 실제 쪽 넘기기, 쪽 크기 검증)
 
 ### 8. 계좌 정지·해지와 일일 이체 한도 ⬜
 - 개념: 상태 전이 규칙, 한도 집계를 락 안에서, 한국 날짜 기준 한도(`ZoneId`)와 UTC 저장

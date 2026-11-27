@@ -1,3 +1,6 @@
+import java.security.SecureRandom
+import java.util.Base64
+
 plugins {
     java
     id("org.springframework.boot") version "4.1.2"
@@ -63,6 +66,11 @@ dependencyManagement {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // 테스트 JVM 마다 새 커서 키를 만든다. 키를 저장소에 두지 않는다(doFirst 라 테스트 캐시 입력이 바뀌지 않는다)
+    doFirst {
+        val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        environment("POCKETBANK_CURSOR_KEY", Base64.getEncoder().encodeToString(key))
+    }
     // 개발자 PC 가 KST 여도 테스트가 UTC 로 돌게
     jvmArgs("-Duser.timezone=UTC")
     finalizedBy(tasks.jacocoTestReport)

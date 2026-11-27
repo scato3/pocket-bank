@@ -29,3 +29,12 @@ spring:
 
   flyway:
     locations: classpath:db/migration
+
+  # .env(커밋하지 않음)를 설정으로 읽는다. 없으면 환경변수만 본다. bootRun 이 docker compose 와 같은 .env 를 쓰게 한다
+  config:
+    import: optional:file:.env[.properties]
+
+pocketbank:
+  cursor:
+    # 거래 내역 커서 암호화 키(Base64, 32바이트). 값은 환경변수로만 준다. 없거나 틀리면 앱이 시작하지 않는다
+    key: ${POCKETBANK_CURSOR_KEY:}
