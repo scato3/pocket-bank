@@ -5,8 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.pocketbank.CommittedAccounts;
@@ -205,7 +203,7 @@ class AccountServiceTest {
                 .isInstanceOfSatisfying(
                         BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_AMOUNT));
 
-        verify(journalEntryRepository, never()).save(any());
+        assertThat(ledgerLinesOf(accountNumber)).isZero();
     }
 
     @Test
@@ -217,16 +215,17 @@ class AccountServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                         .isEqualTo(ErrorCode.BALANCE_LIMIT_EXCEEDED));
 
-        verify(journalEntryRepository, times(1)).save(any()); // 첫 입금분만
+        assertThat(ledgerLinesOf(accountNumber)).isEqualTo(1L); // 첫 입금분만
     }
 
     @Test
     void 없는_계좌에는_입금할_수_없다() {
+        long linesBefore = allLedgerLines();
         assertThatThrownBy(() -> accountService.deposit("100-9999999999", new BigDecimal("1000")))
                 .isInstanceOfSatisfying(
                         BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
 
-        verify(journalEntryRepository, never()).save(any());
+        assertThat(allLedgerLines()).isEqualTo(linesBefore);
     }
 
     @Test
@@ -297,16 +296,17 @@ class AccountServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                         .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
 
-        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(ledgerLinesOf(accountNumber)).isEqualTo(1L); // 입금분만
     }
 
     @Test
     void 없는_계좌에서는_출금할_수_없다() {
+        long linesBefore = allLedgerLines();
         assertThatThrownBy(() -> accountService.withdraw("100-9999999999", new BigDecimal("1000")))
                 .isInstanceOfSatisfying(
                         BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
 
-        verify(journalEntryRepository, never()).save(any());
+        assertThat(allLedgerLines()).isEqualTo(linesBefore);
     }
 
     @Test
@@ -336,7 +336,7 @@ class AccountServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                         .isEqualTo(ErrorCode.SAME_ACCOUNT_TRANSFER));
 
-        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
     }
 
     @Test
@@ -348,9 +348,9 @@ class AccountServiceTest {
         assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("1001")))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                         .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
-        entityManager.flush();
 
-        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
+        assertThat(ledgerLinesOf(to)).isZero();
         assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
         assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
     }
@@ -366,7 +366,7 @@ class AccountServiceTest {
                     .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                             .isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
         }
-        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
     }
 
     @Test
@@ -423,7 +423,7 @@ class AccountServiceTest {
 
         assertRejected(() -> accountService.withdraw(account, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
 
-        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
         assertThat(balanceOf(accountIdOf(account))).isEqualTo("1000");
     }
 
@@ -451,7 +451,8 @@ class AccountServiceTest {
 
         assertRejected(() -> accountService.transfer(from, to, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
 
-        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
+        assertThat(ledgerLinesOf(to)).isZero();
         assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
         assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
     }
@@ -469,7 +470,7 @@ class AccountServiceTest {
                 },
                 ErrorCode.ACCOUNT_CLOSED);
 
-        verify(journalEntryRepository, never()).save(any());
+        assertThat(ledgerLinesOf(account)).isZero();
     }
 
     @Test
@@ -564,6 +565,23 @@ class AccountServiceTest {
                 .sql("SELECT balance::text FROM accounts WHERE id = :id")
                 .param("id", accountId)
                 .query(String.class)
+                .single();
+    }
+
+    // 테스트 트랜잭션 안에서 쓴다(커밋 경로 테스트는 journalLineCountOf). 원장 저장 "호출 횟수"가 아니라 원장에 실제로 남은
+    // 줄을 본다. 고객예금 줄만 계좌를 가리킨다. 지금은 IDENTITY 라 save 때 INSERT 가 바로 나가지만, id 전략이 바뀌어
+    // 쓰기가 미뤄져도 세도록 먼저 flush 한다
+    private long ledgerLinesOf(String accountNumber) {
+        entityManager.flush();
+        return journalLineCountOf(accountIdOf(accountNumber));
+    }
+
+    // 계좌가 없어 계좌로 셀 수 없을 때 쓴다. 공유 컨테이너에 다른 클래스가 커밋한 줄이 있어 앞뒤 차이로 본다
+    private long allLedgerLines() {
+        entityManager.flush();
+        return jdbcClient
+                .sql("SELECT COUNT(*) FROM journal_lines")
+                .query(Long.class)
                 .single();
     }
 
