@@ -32,6 +32,9 @@ spring:
     import: optional:file:.env[.properties]
 
 pocketbank:
+  transfer:
+    # 계좌당 하루(한국 날짜 00:00~24:00)에 보낼 수 있는 이체 합계(원). 출금은 넣지 않는다(레슨 8 사용자 결정)
+    daily-limit: 5000000
   cursor:
     # 거래 내역 커서 암호화 키(Base64, 32바이트). 값은 환경변수로만 준다. 없거나 틀리면 앱이 시작하지 않는다
     key: ${POCKETBANK_CURSOR_KEY:}

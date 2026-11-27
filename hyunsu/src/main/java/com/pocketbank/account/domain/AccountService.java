@@ -15,12 +15,17 @@ public class AccountService {
 
     private final AccountRepository accountRepository;
     private final JournalEntryRepository journalEntryRepository;
+    private final DailyTransferLimit dailyTransferLimit;
     private final Clock clock;
 
     public AccountService(
-            AccountRepository accountRepository, JournalEntryRepository journalEntryRepository, Clock clock) {
+            AccountRepository accountRepository,
+            JournalEntryRepository journalEntryRepository,
+            DailyTransferLimit dailyTransferLimit,
+            Clock clock) {
         this.accountRepository = accountRepository;
         this.journalEntryRepository = journalEntryRepository;
+        this.dailyTransferLimit = dailyTransferLimit;
         this.clock = clock;
     }
 
@@ -76,9 +81,14 @@ public class AccountService {
         sender.requireCanSend();
         receiver.requireCanReceiveTransfer();
         BigDecimal won = sender.withdraw(amount);
+        // 거래 시각은 한 번만 읽어 한도 검사와 전표에 같이 쓴다. 따로 읽으면 그 사이 한국 자정을 넘길 때 11-17 한도로 검사한
+        // 이체가 11-18 전표로 남아 다음 날 한도까지 쓴다(재현 기록: docs/changes/08-account-status-6.md)
+        Instant postedAt = Instant.now(clock);
+        // 한도는 보내는 계좌를 잠근 뒤 센다. 락 전에 세면 동시 이체가 모두 같은 "오늘 보낸 합계"를 읽어 한도를 넘는다
+        // (재현 기록: docs/changes/08-account-status-5.md)
+        dailyTransferLimit.check(sender.getId(), won, postedAt);
         receiver.deposit(won);
-        journalEntryRepository.save(
-                JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, Instant.now(clock)));
+        journalEntryRepository.save(JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, postedAt));
         return toResult(sender);
     }
 

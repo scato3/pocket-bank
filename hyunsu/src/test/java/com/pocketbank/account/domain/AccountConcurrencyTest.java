@@ -215,6 +215,25 @@ class AccountConcurrencyTest {
         }
     }
 
+    @Test
+    void 동시에_이체해도_하루_한도를_넘지_않는다() throws Exception {
+        // 100만 원 이체 8건을 동시에 보낸다. 한도 500만 원이라 정확히 5건만 성공해야 한다
+        accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
+        otherAccountNumber = accountService.open("김철수").accountNumber();
+        committedAccounts.add(otherAccountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("10000000"));
+
+        List<Throwable> errors = runConcurrently(
+                () -> accountService.transfer(accountNumber, otherAccountNumber, new BigDecimal("1000000")));
+
+        assertThat(errors).hasSize(REQUESTS - 5).allSatisfy(e -> assertThat(e)
+                .isInstanceOfSatisfying(BusinessException.class, b -> assertThat(b.errorCode())
+                        .isEqualTo(ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED)));
+        assertThat(balance()).isEqualTo("5000000");
+        assertThat(balanceOf(jdbcClient, otherAccountNumber)).isEqualTo("5000000");
+    }
+
     // 데드락(40P01)과 락 대기 초과(55P03)가 같은 예외 클래스라 SQLState 를 함께 보여 준다
     private static String describe(Throwable e) {
         String sqlState =

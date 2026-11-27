@@ -17,9 +17,7 @@ import com.pocketbank.account.AccountStatus;
 import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -37,24 +35,34 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
-// @DataJpaTest 는 @Service 와 운영 ClockConfig 를 스캔하지 않아 직접 넣는다. Clock 빈은 FixedClockConfig 하나다
+// @DataJpaTest 는 @Service 와 운영 ClockConfig 를 스캔하지 않아 직접 넣는다. Clock 빈은 StepClockConfig 의 StepClock 하나다
 @Import({
     TestcontainersConfiguration.class,
     AccountService.class,
+    DailyTransferLimit.class,
     LedgerReconciliation.class,
-    AccountServiceTest.FixedClockConfig.class
+    AccountServiceTest.StepClockConfig.class
 })
 class AccountServiceTest {
 
     static final Instant FIXED_NOW = Instant.parse("2026-11-17T09:00:00Z");
 
     @TestConfiguration
-    static class FixedClockConfig {
+    static class StepClockConfig {
         @Bean
-        Clock clock() {
-            return Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+        StepClock clock() {
+            return new StepClock(FIXED_NOW);
         }
     }
+
+    // 컨텍스트를 같이 쓰는 테스트끼리 시계 상태가 새지 않게 되돌린다
+    @AfterEach
+    void 시계_되돌리기() {
+        clock.reset(FIXED_NOW);
+    }
+
+    @Autowired
+    StepClock clock;
 
     @Autowired
     AccountService accountService;
@@ -528,6 +536,148 @@ class AccountServiceTest {
                 .param("no", accountNumber)
                 .query(String.class)
                 .single();
+    }
+
+    @Test
+    void 오늘_보낸_합계가_하루_한도와_같아질_때까지는_이체되고_넘으면_거부된다() {
+        // 한도 500만 원(application.yml). 같아지는 것까지는 된다
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("6000000"));
+        accountService.transfer(from, to, new BigDecimal("3000000"));
+        accountService.transfer(from, to, new BigDecimal("2000000"));
+
+        assertRejected(
+                () -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
+
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000000");
+        assertThat(ledgerLinesOf(to)).isEqualTo(2L); // 성공한 이체 2건만
+    }
+
+    @Test
+    void 출금은_이체_한도에_넣지_않는다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("10000000"));
+        accountService.withdraw(from, new BigDecimal("6000000"));
+
+        accountService.transfer(from, to, new BigDecimal("4000000"));
+        entityManager.flush();
+
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("4000000");
+    }
+
+    @Test
+    void 한국_자정에_한_이체는_UTC로는_어제여도_오늘_한도에_들어간다() {
+        // 지금(FIXED_NOW)은 2026-11-17 09:00 UTC = 한국 11-17 18:00. 한국 오늘은 11-16 15:00 UTC(한국 자정) 부터다
+        // 정확히 그 순간의 이체를 넣는다. UTC 날짜(11-16)로 세거나 자정을 포함하지 않으면(> 대신 >=) 빠져 한도를 넘는다
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("10000000"));
+        insertTransfer(from, to, "4000000", "2026-11-16T15:00:00Z");
+
+        assertRejected(
+                () -> accountService.transfer(from, to, new BigDecimal("2000000")),
+                ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void 한국_날짜로_어제인_이체는_24시간_안이어도_한도에_넣지_않는다() {
+        // 11-16 14:59:59 UTC 는 한국 11-16 23:59:59(어제)다. 최근 24시간으로 세면 들어가 한도에 걸린다
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("10000000"));
+        insertTransfer(from, to, "4000000", "2026-11-16T14:59:59Z");
+
+        accountService.transfer(from, to, new BigDecimal("5000000"));
+        entityManager.flush();
+
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("5000000");
+    }
+
+    @Test
+    void 오늘_받은_이체는_보낸_합계에_넣지_않는다() {
+        // 보내는 계좌가 받은 이체는 같은 전표의 대변 줄이다. 차변만 세야 한다
+        String account = accountService.open("홍길동").accountNumber();
+        String other = accountService.open("김철수").accountNumber();
+        accountService.deposit(other, new BigDecimal("4000000"));
+        accountService.transfer(other, account, new BigDecimal("4000000"));
+
+        accountService.transfer(account, other, new BigDecimal("4000000")); // 받은 4백만을 세면 한도를 넘는다
+        entityManager.flush();
+
+        assertThat(balanceOf(jdbcClient, other)).isEqualTo("4000000");
+    }
+
+    @Test
+    void 처리_도중_한국_자정을_넘긴_이체는_한도를_검사한_날짜로_기록된다() {
+        // 한국 11-17 23:59:59.999 에 이체를 시작해, 처리하는 사이 11-18 00:00 이 된다
+        // 한도 검사와 전표 기록이 시계를 따로 읽으면, 11-17 한도로 검사한 500만 원이 11-18 전표로 남는다
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("6000000"));
+        Instant beforeMidnight = Instant.parse("2026-11-17T14:59:59.999Z"); // 한국 11-17 23:59:59.999
+        Instant midnight = Instant.parse("2026-11-17T15:00:00Z"); // 한국 11-18 00:00
+        // 시계를 두 번 읽는 구현이면 두 번째 값(midnight)이 전표 시각이 된다. 한 번만 읽으면 다음 이체의 시각으로 남는다
+        clock.thenReturn(beforeMidnight, midnight);
+
+        accountService.transfer(from, to, new BigDecimal("5000000"));
+        entityManager.flush();
+
+        assertThat(lastTransferPostedAt(from)).isEqualTo(beforeMidnight);
+        // 한국 11-18 에 새로 보내는 이체는 11-18 한도를 처음부터 쓴다
+        accountService.transfer(from, to, new BigDecimal("1000000"));
+        entityManager.flush();
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("6000000");
+    }
+
+    @Test
+    void 처리_도중_한국_자정을_넘겨도_시작한_날의_한도로_검사한다() {
+        // 반대 방향: 전표 시각을 먼저 읽고 한도를 나중에 읽는 구현이면 11-18 한도(0원 사용)로 검사해 통과시킨다
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("10000000"));
+        insertTransfer(from, to, "4000000", "2026-11-17T10:00:00Z"); // 한국 11-17 19:00 에 이미 400만 원
+        clock.thenReturn(Instant.parse("2026-11-17T14:59:59.999Z"), Instant.parse("2026-11-17T15:00:00Z"));
+
+        assertRejected(
+                () -> accountService.transfer(from, to, new BigDecimal("2000000")),
+                ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
+    }
+
+    private Instant lastTransferPostedAt(String accountNumber) {
+        return jdbcClient
+                .sql("SELECT e.posted_at FROM journal_entries e JOIN journal_lines l ON l.journal_entry_id = e.id"
+                        + " WHERE e.entry_type = 'TRANSFER'"
+                        + " AND l.account_id = (SELECT id FROM accounts WHERE account_number = :no)"
+                        + " ORDER BY e.id DESC LIMIT 1")
+                .param("no", accountNumber)
+                .query(java.time.OffsetDateTime.class)
+                .single()
+                .toInstant();
+    }
+
+    // 지난 이체를 원하는 시각으로 원장에만 넣는다. 잔액을 바꾸지 않아 이체할 돈을 따로 입금하지 않아도 된다
+    // 차대가 맞는 전표라 V4 트리거도 통과한다(테스트 트랜잭션이 롤백돼 커밋 검사는 돌지 않는다)
+    private void insertTransfer(String from, String to, String amount, String postedAt) {
+        entityManager.flush();
+        long entryId = jdbcClient
+                .sql("INSERT INTO journal_entries (entry_type, posted_at)"
+                        + " VALUES ('TRANSFER', CAST(:at AS TIMESTAMPTZ)) RETURNING id")
+                .param("at", postedAt)
+                .query(Long.class)
+                .single();
+        for (String[] line : new String[][] {{from, "DEBIT"}, {to, "CREDIT"}}) {
+            jdbcClient
+                    .sql("INSERT INTO journal_lines (journal_entry_id, ledger_account, account_id, side, amount)"
+                            + " VALUES (:entry, 'CUSTOMER_DEPOSIT',"
+                            + " (SELECT id FROM accounts WHERE account_number = :no), :side, CAST(:amount AS NUMERIC))")
+                    .param("entry", entryId)
+                    .param("no", line[0])
+                    .param("side", line[1])
+                    .param("amount", amount)
+                    .update();
+        }
     }
 
     // 상태 변경 서비스는 ③에서 만든다. 그 전까지 SQL 로 바꾼다

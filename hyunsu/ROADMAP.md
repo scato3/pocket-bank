@@ -2,7 +2,7 @@
 
 ## 현재 위치와 진행 방향
 
-- **현재 위치:** 7번 거래 내역 조회까지 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금, `POST /api/accounts/{accountNumber}/withdrawals`로 출금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 성공·실패 응답은 모두 `ApiResponse`(`{code, message, data}`)이고, 업무 오류는 `BusinessException` + `ErrorCode`(4xx), 예상 못 한 오류는 500 + `traceId`다. 3a 복식부기(차대 일치, 계정과목표, 원장 ↔ 잔액 대사)는 출금 뒤에도 맞는다. 5번 동시 출금 완료(비관적 락, 락 대기 상한 3초 → 409). 6번 이체 완료(이체 전표, 계좌번호 순서로 잠가 데드락 없음, 이체 API). 7번 거래 내역 조회 완료(`GET /api/accounts/{accountNumber}/transactions`: 줄 id 커서 페이징, V8 부분 복합 인덱스, AES-256-GCM 불투명 커서)
+- **현재 위치:** 8번 계좌 정지·해지와 일일 이체 한도까지 완료. `POST /api/accounts`로 계좌를 개설하고, `POST /api/accounts/{accountNumber}/deposits`로 입금, `POST /api/accounts/{accountNumber}/withdrawals`로 출금한다(채널계 컨트롤러 → 계정계 정문 `AccountApi` → 서비스 → 잔액 변경 + 복식부기 전표를 한 트랜잭션에). 성공·실패 응답은 모두 `ApiResponse`(`{code, message, data}`)이고, 업무 오류는 `BusinessException` + `ErrorCode`(4xx), 예상 못 한 오류는 500 + `traceId`다. 3a 복식부기(차대 일치, 계정과목표, 원장 ↔ 잔액 대사)는 출금 뒤에도 맞는다. 5번 동시 출금 완료(비관적 락, 락 대기 상한 3초 → 409). 6번 이체 완료(이체 전표, 계좌번호 순서로 잠가 데드락 없음, 이체 API). 7번 거래 내역 조회 완료(`GET /api/accounts/{accountNumber}/transactions`: 줄 id 커서 페이징, V8 부분 복합 인덱스, AES-256-GCM 불투명 커서)
 - **목표:** REST API를 만드는 연습이 아니라, 실제 금융 IT 시스템의 구조와 거래 처리 방식을 시뮬레이션하며 배운다. 계정계·채널계·대외계에 더해 복식부기 원장, 금융 전문통신, FEP, 가상 공동망, 영업일·마감, 대사·청산까지 다룬다. 기술을 쓰는 것 자체가 목적이 아니라, **그 기술이 왜 필요한지를 장애와 실패로 먼저 겪는 것**이 목적이다.
 - **순서:** 돈의 정확성 → 은행 업무 기본(복식부기·취소·보류) → 실패·중복 요청 복구 → 외부 연동(HTTP) → 전문통신·FEP → 가상 공동망 → (문제를 겪고) 서비스 분리 → 이벤트 → 접근 통제와 운영. 각 단계는 바로 앞 단계에서 만든 거래를 재사용한다.
 - **우선순위:** 레슨 제목 끝에 표시한다. 표시가 없으면 **필수**. `[심화]`는 필수를 끝낸 뒤, `[선택]`은 원할 때만 한다. 은행에서 빠지면 안 되는 업무(원장·복식부기, 취소·정정, 지급 보류, 영업일·마감, 대사, 청산, 이상거래탐지 기본)는 모두 필수다.
@@ -209,7 +209,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ③-a 커서 코덱 (`CursorCodec`: 원장 줄 id를 AES-256-GCM으로 암호화한 불투명 커서, 계좌번호를 AAD에 넣어 다른 계좌 커서 재사용 차단, 키는 환경변수 `POCKETBANK_CURSOR_KEY`로만, 틀린 키는 앱 시작 실패, 잘못된 커서는 400 `INVALID_CURSOR`)
   - ✅ ③-b 거래 내역 HTTP API (`GET /api/accounts/{accountNumber}/transactions`, 실제 쪽 넘기기: 쪽 사이 새 거래가 들어와도 중복·누락 없음, 쪽 크기 1~100 검증 없이는 500 → 400 `INVALID_REQUEST`)
 
-### 8. 계좌 정지·해지와 일일 이체 한도 ⬜ (진행 중)
+### 8. 계좌 정지·해지와 일일 이체 한도 ✅
 - 개념: 상태 전이 규칙, 한도 집계를 락 안에서, 한국 날짜 기준 한도(`ZoneId`)와 UTC 저장
 - 재현: 해지된 계좌로 입금 성공 / 동시 이체로 한도 초과
 - 통과 기준: 허용되지 않은 상태 전이는 거부, 동시 요청에도 한도를 지킴
@@ -219,7 +219,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ② 상태에 따른 거래 차단 (`AccountEntity.requireCanSend`·`canReceive`, 이체는 두 계좌 상태를 금액·잔액보다 먼저, 422 `ACCOUNT_SUSPENDED`·`ACCOUNT_CLOSED`·`TRANSFER_RECEIVER_CLOSED`. 사용자 결정: 정지 계좌는 나가는 돈(출금·이체 보내기)만 차단, 입금·이체 받기는 허용. 해지 계좌는 모두 차단. 거래 내역 조회는 둘 다 허용)
   - ✅ ③ 상태 변경 서비스 (`AccountService.suspend`·`reactivate`·`close`, 비관적 락 조회. 락 없이 읽으면 해지가 동시 입금을 옛 잔액 0으로 덮어써 입금이 사라짐을 재현)
   - ✅ ④ 정지·정지 해제·해지 HTTP API (`POST /api/accounts/{accountNumber}/suspend|reactivate|close`, 해지 계좌 내역 조회 허용 확인. 같은 상태 재요청이 422라 재시도 시 오해할 수 있음 → 레슨 9 재현 사례)
-  - ⬜ ⑤ 일일 이체 한도 (한국 날짜 하루, 락 안에서 원장으로 집계, 동시 이체로 한도 초과 재현)
+  - ✅ ⑤ 일일 이체 한도 (`DailyTransferLimit`: 한국 날짜 하루, 락 안에서 원장으로 집계. 락 전에 세면 동시 이체 8건이 모두 통과, 락 전에 계좌를 읽으면 옛 엔티티로 잔액 유실을 재현. 후속: 한도 검사와 전표가 시계를 따로 읽어 자정 경계에서 날짜가 갈리던 것을 락 뒤 `Instant` 한 번으로)
 - 전수 검토 개선(레슨 8 ② 뒤, 사용자 요청. 에이전트 5개로 레슨 1~8 코드를 검토하고 사용자가 기준을 정했다. 금융 업무 규칙은 바꾸지 않는다. 보고서 `08-review-fixes-N.md`)
   - ✅ R1 계정계 운영 코드: `requireText` 일반화 제거(이름 검증 정책 유지), 입금·출금도 `lockAccount`, `AccountNumber.format` 서식, 대사 `GROUP BY a.id`
   - ✅ R2 채널계·공통 운영 코드: `CursorCodec` 불필요한 지역 변수, `json` 오버로드, `CursorProperties`는 검증·시작 실패 정책 유지

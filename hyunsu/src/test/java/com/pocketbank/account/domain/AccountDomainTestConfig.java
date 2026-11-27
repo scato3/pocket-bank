@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Import;
     TestcontainersConfiguration.class,
     AccountApi.class,
     AccountService.class,
+    DailyTransferLimit.class,
     TransactionHistoryQuery.class,
     LedgerReconciliation.class
 })
