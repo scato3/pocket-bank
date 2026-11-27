@@ -8,6 +8,9 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -42,6 +45,14 @@ class JournalCommitTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    final List<String> committedAccounts = new ArrayList<>();
+
+    @AfterEach
+    void 커밋된_계좌_지우기() {
+        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
+    }
+
     @Test
     void 차대가_어긋난_전표는_커밋할_때_거부되고_아무것도_남지_않는다() {
         // 실패하면 전부 롤백되므로 지울 데이터가 없다
@@ -74,37 +85,33 @@ class JournalCommitTest {
         // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 금액을 바꿔 DB 트리거만 걸리게 한다
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         String accountNumber = "T-0000000202";
-        try {
-            assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-                        long newAccountId = ((Number) entityManager
-                                        .createNativeQuery(
-                                                "INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                                                        + " VALUES (:no, '홍길동', 'ACTIVE', now()) RETURNING id")
-                                        .setParameter("no", accountNumber)
-                                        .getSingleResult())
-                                .longValue();
-                        JournalEntryEntity saved = journalEntryRepository.save(
-                                JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW));
-                        entityManager.flush();
-                        entityManager
-                                .createNativeQuery("UPDATE journal_lines SET amount = 900"
-                                        + " WHERE journal_entry_id = :id AND side = 'CREDIT'")
-                                .setParameter("id", saved.getId())
-                                .executeUpdate();
-                    }))
-                    // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
-                    // (확인: 메시지 "Unable to commit against JDBC Connection")
-                    .isInstanceOf(DataIntegrityViolationException.class)
-                    .satisfies(
-                            e -> assertThat(((SQLException) NestedExceptionUtils.getMostSpecificCause(e)).getSQLState())
-                                    .isEqualTo("23514")); // check_violation. V4 가 내는 오류 코드
+        // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
+        committedAccounts.add(accountNumber);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+                    long newAccountId = ((Number) entityManager
+                                    .createNativeQuery(
+                                            "INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                                                    + " VALUES (:no, '홍길동', 'ACTIVE', now()) RETURNING id")
+                                    .setParameter("no", accountNumber)
+                                    .getSingleResult())
+                            .longValue();
+                    JournalEntryEntity saved = journalEntryRepository.save(
+                            JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW));
+                    entityManager.flush();
+                    entityManager
+                            .createNativeQuery("UPDATE journal_lines SET amount = 900"
+                                    + " WHERE journal_entry_id = :id AND side = 'CREDIT'")
+                            .setParameter("id", saved.getId())
+                            .executeUpdate();
+                }))
+                // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
+                // (확인: 메시지 "Unable to commit against JDBC Connection")
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .satisfies(e -> assertThat(((SQLException) NestedExceptionUtils.getMostSpecificCause(e)).getSQLState())
+                        .isEqualTo("23514")); // check_violation. V4 가 내는 오류 코드
 
-            // 계좌·전표·줄이 모두 롤백됐다
-            assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
-        } finally {
-            // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        }
+        // 계좌·전표·줄이 모두 롤백됐다
+        assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
     }
 
     private void insertCashLine(long journalEntryId, String side, String amount) {

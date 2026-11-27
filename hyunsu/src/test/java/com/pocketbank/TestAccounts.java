@@ -1,5 +1,7 @@
 package com.pocketbank;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import java.util.List;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -38,6 +40,17 @@ public final class TestAccounts {
                     .param("no", accountNumber)
                     .update();
         });
+    }
+
+    // 테스트가 커밋한 계좌를 @AfterEach 에서 지운다. 지운 뒤 남았는지 확인해, 정리가 조용히 실패해 다음 테스트로 새는 일을 막는다
+    // 모두 지운 다음에 확인한다. 계좌마다 바로 확인하면 앞 계좌에서 실패할 때 뒤 계좌가 남는다
+    public static void deleteAll(
+            JdbcClient jdbcClient, PlatformTransactionManager transactionManager, List<String> accountNumbers) {
+        accountNumbers.forEach(accountNumber -> delete(jdbcClient, transactionManager, accountNumber));
+        assertThat(accountNumbers)
+                .as("지운 뒤에도 남은 계좌")
+                .filteredOn(accountNumber -> count(jdbcClient, accountNumber) > 0)
+                .isEmpty();
     }
 
     public static long count(JdbcClient jdbcClient, String accountNumber) {

@@ -20,7 +20,9 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -76,6 +78,14 @@ class AccountServiceTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    final List<String> committedAccounts = new ArrayList<>();
+
+    @AfterEach
+    void 커밋된_계좌_지우기() {
+        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
+    }
+
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 트랜잭션_밖에서_개설하면_DB에_커밋되어_다른_조회에서도_보인다() {
@@ -84,12 +94,8 @@ class AccountServiceTest {
         // 한계: @Transactional 을 지워도 통과한다(확인함). save() 가 자기 트랜잭션으로 커밋해서다
         //   입금 + 원장 단계의 "중간 실패 시 전부 롤백" 테스트로 따로 잡는다
         String accountNumber = accountService.open("박영희").accountNumber();
-        try {
-            assertThat(accountRepository.findByAccountNumber(accountNumber)).isPresent();
-        } finally {
-            // 커밋된 데이터라 직접 지운다
-            accountRepository.findByAccountNumber(accountNumber).ifPresent(accountRepository::delete);
-        }
+        committedAccounts.add(accountNumber);
+        assertThat(accountRepository.findByAccountNumber(accountNumber)).isPresent();
     }
 
     @Test
@@ -149,14 +155,11 @@ class AccountServiceTest {
     void 트랜잭션_밖에서_입금하면_잔액과_원장이_함께_커밋된다() {
         // 테스트 트랜잭션 안에서는 서비스에 @Transactional 이 없어도 통과한다. 운영처럼 서비스가 트랜잭션을 열어야 하는지 본다
         String accountNumber = accountService.open("박영희").accountNumber();
-        try {
-            accountService.deposit(accountNumber, new BigDecimal("1000"));
+        committedAccounts.add(accountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("1000"));
 
-            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
-            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        }
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
+        assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
     }
 
     @Test
@@ -165,18 +168,15 @@ class AccountServiceTest {
         // 한계: 이 테스트 혼자서는 @Transactional 을 지워도 통과한다(확인함). 트랜잭션이 없으면 잔액이 애초에 저장되지
         //   않아서다. 바로 위 커밋 테스트가 그 경우를 잡으므로 둘이 짝이다
         String accountNumber = accountService.open("박영희").accountNumber();
+        committedAccounts.add(accountNumber);
         doThrow(new IllegalStateException("원장 저장 실패"))
                 .when(journalEntryRepository)
                 .save(any());
-        try {
-            assertThatThrownBy(() -> accountService.deposit(accountNumber, new BigDecimal("1000")))
-                    .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> accountService.deposit(accountNumber, new BigDecimal("1000")))
+                .isInstanceOf(IllegalStateException.class);
 
-            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
-            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isZero();
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        }
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
+        assertThat(ledgerLineCount(jdbcClient, accountNumber)).isZero();
     }
 
     @Test
@@ -243,36 +243,30 @@ class AccountServiceTest {
     void 트랜잭션_밖에서_출금하면_잔액과_원장이_함께_커밋되고_대사가_맞는다() {
         // 커밋해야 V4 차대 트리거가 돈다. 대사는 원장으로 계산한 잔액(대변 1000 − 차변 300)과 계좌 잔액을 비교한다
         String accountNumber = accountService.open("박영희").accountNumber();
-        try {
-            accountService.deposit(accountNumber, new BigDecimal("1000"));
-            accountService.withdraw(accountNumber, new BigDecimal("300"));
+        committedAccounts.add(accountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.withdraw(accountNumber, new BigDecimal("300"));
 
-            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
-            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(2L);
-            assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        }
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
+        assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(2L);
+        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
     }
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 출금_원장_저장이_실패하면_잔액도_그대로다() {
         String accountNumber = accountService.open("박영희").accountNumber();
-        try {
-            accountService.deposit(accountNumber, new BigDecimal("1000"));
-            doThrow(new IllegalStateException("원장 저장 실패"))
-                    .when(journalEntryRepository)
-                    .save(any());
+        committedAccounts.add(accountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        doThrow(new IllegalStateException("원장 저장 실패"))
+                .when(journalEntryRepository)
+                .save(any());
 
-            assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("300")))
-                    .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("300")))
+                .isInstanceOf(IllegalStateException.class);
 
-            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
-            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L); // 입금분만
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        }
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
+        assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L); // 입금분만
     }
 
     @Test
@@ -357,43 +351,37 @@ class AccountServiceTest {
     void 받는_계좌가_한도를_넘으면_이미_줄인_보내는_계좌도_롤백된다() {
         // 보내는 쪽 withdraw 가 끝난 뒤 받는 쪽 deposit 에서 실패하는 유일한 경로. 커밋 경로라야 롤백을 확인할 수 있다
         String from = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(from);
         String to = accountService.open("김철수").accountNumber();
-        try {
-            accountService.deposit(from, new BigDecimal("1000"));
-            accountService.deposit(to, new BigDecimal("9999999999999999999"));
+        committedAccounts.add(to);
+        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(to, new BigDecimal("9999999999999999999"));
 
-            assertRejected(() -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
+        assertRejected(() -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
 
-            assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
-            assertThat(balanceOf(jdbcClient, to)).isEqualTo("9999999999999999999");
-            assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, from);
-            TestAccounts.delete(jdbcClient, transactionManager, to);
-        }
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("9999999999999999999");
+        assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
     }
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 이체_원장_저장이_실패하면_두_계좌_모두_그대로다() {
         String from = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(from);
         String to = accountService.open("김철수").accountNumber();
-        try {
-            accountService.deposit(from, new BigDecimal("1000"));
-            doThrow(new IllegalStateException("원장 저장 실패"))
-                    .when(journalEntryRepository)
-                    .save(any());
+        committedAccounts.add(to);
+        accountService.deposit(from, new BigDecimal("1000"));
+        doThrow(new IllegalStateException("원장 저장 실패"))
+                .when(journalEntryRepository)
+                .save(any());
 
-            assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("300")))
-                    .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("300")))
+                .isInstanceOf(IllegalStateException.class);
 
-            assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
-            assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
-            assertThat(ledgerLineCount(jdbcClient, to)).isZero();
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, from);
-            TestAccounts.delete(jdbcClient, transactionManager, to);
-        }
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
+        assertThat(ledgerLineCount(jdbcClient, to)).isZero();
     }
 
     @Test
@@ -458,21 +446,17 @@ class AccountServiceTest {
     @Transactional(propagation = Propagation.NOT_SUPPORTED) // 커밋 경로라야 보내는 계좌 차감이 롤백됐는지 확인할 수 있다
     void 해지_계좌로_이체하면_TRANSFER_RECEIVER_CLOSED이고_보내는_계좌도_롤백된다() {
         String from = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(from);
         String closed = accountService.open("김철수").accountNumber();
-        try {
-            accountService.deposit(from, new BigDecimal("1000"));
-            changeStatusCommitted(closed, AccountStatus.CLOSED);
+        committedAccounts.add(closed);
+        accountService.deposit(from, new BigDecimal("1000"));
+        changeStatusCommitted(closed, AccountStatus.CLOSED);
 
-            assertRejected(
-                    () -> accountService.transfer(from, closed, new BigDecimal("300")),
-                    ErrorCode.TRANSFER_RECEIVER_CLOSED);
+        assertRejected(
+                () -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.TRANSFER_RECEIVER_CLOSED);
 
-            assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
-            assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
-        } finally {
-            TestAccounts.delete(jdbcClient, transactionManager, from);
-            TestAccounts.delete(jdbcClient, transactionManager, closed);
-        }
+        assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
+        assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
     }
 
     @Test

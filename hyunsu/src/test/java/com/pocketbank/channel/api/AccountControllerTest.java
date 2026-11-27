@@ -44,10 +44,7 @@ class AccountControllerTest {
 
     @AfterEach
     void 커밋된_계좌_지우기() {
-        for (String accountNumber : createdAccountNumbers) {
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-            assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
-        }
+        TestAccounts.deleteAll(jdbcClient, transactionManager, createdAccountNumbers);
     }
 
     @Test

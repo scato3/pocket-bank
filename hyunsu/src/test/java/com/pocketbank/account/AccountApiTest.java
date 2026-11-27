@@ -7,6 +7,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.account.domain.AccountDomainTestConfig;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -32,64 +35,56 @@ class AccountApiTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    final List<String> committedAccounts = new ArrayList<>();
+
+    @AfterEach
+    void 커밋된_계좌_지우기() {
+        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
+    }
+
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED) // 운영처럼 정문 → 서비스가 스스로 트랜잭션을 연다
     void 정문으로_계좌를_개설하면_결과_객체를_받는다() {
         AccountResult result = accountApi.open("홍길동");
-        try {
-            assertThat(result.accountNumber()).matches("100-\\d{10}");
-            assertThat(result.ownerName()).isEqualTo("홍길동");
-            assertThat(result.balance()).isEqualByComparingTo("0");
-            assertThat(result.status()).isEqualTo(AccountStatus.ACTIVE);
-            // 반환값만 보면 커밋이 안 돼도 통과하므로, 다른 세션에서 실제로 저장됐는지 센다
-            assertThat(TestAccounts.count(jdbcClient, result.accountNumber())).isEqualTo(1L);
-        } finally {
-            deleteCommitted(result.accountNumber());
-        }
+        committedAccounts.add(result.accountNumber());
+        assertThat(result.accountNumber()).matches("100-\\d{10}");
+        assertThat(result.ownerName()).isEqualTo("홍길동");
+        assertThat(result.balance()).isEqualByComparingTo("0");
+        assertThat(result.status()).isEqualTo(AccountStatus.ACTIVE);
+        // 반환값만 보면 커밋이 안 돼도 통과하므로, 다른 세션에서 실제로 저장됐는지 센다
+        assertThat(TestAccounts.count(jdbcClient, result.accountNumber())).isEqualTo(1L);
     }
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 정문으로_입금하면_잔액과_원장이_함께_커밋된다() {
         String accountNumber = accountApi.open("홍길동").accountNumber();
-        try {
-            AccountResult result = accountApi.deposit(accountNumber, new BigDecimal("1234"));
+        committedAccounts.add(accountNumber);
+        AccountResult result = accountApi.deposit(accountNumber, new BigDecimal("1234"));
 
-            assertThat(result.accountNumber()).isEqualTo(accountNumber);
-            assertThat(result.balance()).isEqualByComparingTo("1234");
-            assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
-            assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
-        } finally {
-            deleteCommitted(accountNumber);
-        }
+        assertThat(result.accountNumber()).isEqualTo(accountNumber);
+        assertThat(result.balance()).isEqualByComparingTo("1234");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
+        assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
     }
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 정문으로_커밋된_거래_내역을_커서로_넘겨_읽는다() {
         String accountNumber = accountApi.open("홍길동").accountNumber();
-        try {
-            accountApi.deposit(accountNumber, new BigDecimal("1000"));
-            accountApi.withdraw(accountNumber, new BigDecimal("300"));
+        committedAccounts.add(accountNumber);
+        accountApi.deposit(accountNumber, new BigDecimal("1000"));
+        accountApi.withdraw(accountNumber, new BigDecimal("300"));
 
-            TransactionPage first = accountApi.transactions(accountNumber, null, 1);
-            TransactionPage second = accountApi.transactions(accountNumber, first.nextCursor(), 1);
+        TransactionPage first = accountApi.transactions(accountNumber, null, 1);
+        TransactionPage second = accountApi.transactions(accountNumber, first.nextCursor(), 1);
 
-            assertThat(first.items())
-                    .extracting(TransactionPage.Item::type)
-                    .containsExactly(TransactionPage.Type.WITHDRAWAL);
-            assertThat(first.nextCursor()).isNotNull();
-            assertThat(second.items())
-                    .extracting(TransactionPage.Item::type)
-                    .containsExactly(TransactionPage.Type.DEPOSIT);
-            assertThat(second.nextCursor()).isNull();
-        } finally {
-            deleteCommitted(accountNumber);
-        }
-    }
-
-    private void deleteCommitted(String accountNumber) {
-        TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
+        assertThat(first.items())
+                .extracting(TransactionPage.Item::type)
+                .containsExactly(TransactionPage.Type.WITHDRAWAL);
+        assertThat(first.nextCursor()).isNotNull();
+        assertThat(second.items()).extracting(TransactionPage.Item::type).containsExactly(TransactionPage.Type.DEPOSIT);
+        assertThat(second.nextCursor()).isNull();
     }
 }

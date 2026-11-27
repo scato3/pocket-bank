@@ -10,6 +10,7 @@ import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -56,23 +57,20 @@ class AccountConcurrencyTest {
     PlatformTransactionManager transactionManager;
 
     String accountNumber;
-
-    // 이체 상대 계좌도 커밋되므로 따로 지운다
     String otherAccountNumber;
+
+    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    final List<String> committedAccounts = new ArrayList<>();
 
     @AfterEach
     void 커밋된_계좌_지우기() {
-        if (accountNumber != null) {
-            TestAccounts.delete(jdbcClient, transactionManager, accountNumber);
-        }
-        if (otherAccountNumber != null) {
-            TestAccounts.delete(jdbcClient, transactionManager, otherAccountNumber);
-        }
+        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
     }
 
     @Test
     void 잔액_만원에_만원_출금을_동시에_보내면_한_건만_성공한다() throws Exception {
         accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
         accountService.deposit(accountNumber, new BigDecimal("10000"));
         AtomicInteger success = new AtomicInteger();
         AtomicInteger insufficient = new AtomicInteger();
@@ -100,6 +98,7 @@ class AccountConcurrencyTest {
     @Test
     void 동시에_입금해도_모든_금액이_잔액에_남는다() throws Exception {
         accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
 
         List<Throwable> unexpected =
                 runConcurrently(() -> accountService.deposit(accountNumber, new BigDecimal("1000")));
@@ -119,6 +118,7 @@ class AccountConcurrencyTest {
     @Test
     void 다른_거래가_계좌를_오래_잠그고_있으면_상한만큼만_기다리고_실패한다() throws Exception {
         accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
         accountService.deposit(accountNumber, new BigDecimal("1000"));
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -159,7 +159,9 @@ class AccountConcurrencyTest {
     @Timeout(120)
     void 양방향_이체_100건을_동시에_보내도_데드락_없이_합계가_그대로다() throws Exception {
         accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
         otherAccountNumber = accountService.open("김철수").accountNumber();
+        committedAccounts.add(otherAccountNumber);
         accountService.deposit(accountNumber, new BigDecimal("10000"));
         accountService.deposit(otherAccountNumber, new BigDecimal("10000"));
         int transfers = 100; // 스레드 REQUESTS(8)개가 나눠 처리한다
