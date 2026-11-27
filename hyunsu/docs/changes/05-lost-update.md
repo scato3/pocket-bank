@@ -1,7 +1,7 @@
 # 05. 동시 출금 — lost update
 
-- 진행: ①(`e560d22`), ②-a(`d968f3b`) 커밋. ②-b 409 응답 완료(커밋 전). ③ 낙관적 락과 비교가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 145개 통과(②-b 기준)
+- 진행: ①(`e560d22`), ②-a(`d968f3b`), ②-b(`a09885c`) 커밋. ③ 낙관적 락 비교 완료(커밋 전, 문서만). 레슨 5 완료
+- 검증: `./gradlew check` 종료 코드 0, 테스트 145개 통과(②-b 기준, ③ 실험을 되돌린 뒤에도 같다)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `05-lost-update-1.md`부터 있다
 
@@ -14,6 +14,7 @@
 | ① | `AccountRepository.findForUpdateByAccountNumber`(`PESSIMISTIC_WRITE` → PostgreSQL `FOR NO KEY UPDATE`)를 입금·출금의 첫 조회로 | 같은 계좌의 잔액 변경이 한 줄로 서서, 잔액 확인과 변경 사이에 다른 요청이 끼어들지 못한다 |
 | ②-a | 커넥션마다 `lock_timeout=3s`(PgJDBC 접속 파라미터 `options`) | 한 거래가 계좌를 오래 잠가도 다른 요청이 무한정 기다리며 커넥션 풀을 바닥내지 않는다 |
 | ②-b | 락 대기 초과(`PessimisticLockingFailureException`)는 409 `CONCURRENT_TRANSACTION`, WARN 로그 | 혼잡이 500·ERROR(서버 장애)로 보이지 않고, 고객에게 "잠시 후 다시 시도"를 안내한다 |
+| ③ | 낙관적 락(`@Version`)으로 바꿔 같은 동시성 테스트를 돌려 본 뒤 되돌림(운영 코드 변화 없음) | 잔액 변경에 비관적 락을 고른 이유를 실제 결과로 확인한다 |
 
 ---
 
@@ -126,6 +127,36 @@ ResponseEntity<Object> handleLockConflict(PessimisticLockingFailureException e) 
 - **로그:** WARN, 예외 클래스 이름과 SQLState만. 예외 메시지에는 SQL이 있어서 응답에도 로그에도 싣지 않는다. 락 대기 초과(55P03)와 데드락(40P01)은 Spring 예외 클래스가 같아서(`CannotAcquireLockException`, 소스 기준) SQLState로 구분한다. 많이 쌓이면 락을 오래 쥐는 거래가 있다는 신호다.
 - **처리기 선택:** 전역 처리기 안에서 예외 계층이 더 가까운 처리기가 선택된다. `CannotAcquireLockException`은 `PessimisticLockingFailureException`의 하위 클래스라 `Exception` 처리기보다 이 처리기가 먼저다.
 
+### 2-6. 실험 — 낙관적 락(`@Version`)이면 어떻게 되나 (③, 되돌림)
+
+**실험 방법:** 운영 코드를 잠시 아래처럼 바꾸고 동시성 테스트(`AccountConcurrencyTest`)를 세 번 돌렸다. 결과를 적은 뒤 모두 되돌렸다(`git checkout`, 임시 V7 삭제). 임시 V7은 매번 새로 만드는 테스트 컨테이너에만 적용됐다(테스트 컨테이너 재사용 설정이 없고, 로컬 개발 DB 컨테이너는 꺼져 있었다).
+- 임시 V7: `ALTER TABLE accounts ADD COLUMN version BIGINT NOT NULL DEFAULT 0;`
+- `AccountEntity`에 `@Version long version`
+- `AccountService.deposit`·`withdraw`의 첫 조회를 락 없는 `findByAccountNumber`로
+
+**낙관적 락의 동작:** 읽을 때는 잠그지 않는다. 저장할 때 `update accounts set balance=?, …, version=? where id=? and version=?`처럼 읽었던 버전을 조건에 넣는다. 그 사이 다른 트랜잭션이 먼저 커밋해 버전이 바뀌었으면 바뀐 행이 0개라 예외가 난다.
+
+**결과 (세 번 모두 같음)**
+
+| 시나리오 | 비관적 락(지금) | 낙관적 락(실험) |
+|---|---|---|
+| 잔액 10,000원에 10,000원 출금 8건 동시 | 성공 1, `INSUFFICIENT_BALANCE` 7 | 성공 1, **`ObjectOptimisticLockingFailureException` 7** |
+| 1,000원 입금 8건 동시 | 8건 모두 성공, 잔액 8,000원 | **성공 1, 실패 7**, 잔액 1,000원 |
+| 잔액·원장 정합성(대사) | 맞음 | 맞음 |
+| 실패한 요청의 응답(지금 처리기 기준) | 422 "잔액이 부족합니다" | 500. `ObjectOptimisticLockingFailureException`은 `PessimisticLockingFailureException`과 형제 계열이라 `Exception` 처리기로 간다(Spring 소스 기준. 실험은 서비스를 직접 불러 HTTP 응답은 실행 확인 안 함) |
+| 다른 거래가 행을 오래 잠근 경우 | 락 조회에서 3초 뒤 `CannotAcquireLockException`(409) | 락 없이 읽은 뒤 쓰기 단계(전표 INSERT의 외래 키 검사 또는 계좌 UPDATE)에서 행 락을 기다려 3초 뒤 같은 `CannotAcquireLockException`(테스트 통과, 3.07초). 어느 문장에서 기다렸는지는 확인 안 함 |
+
+- 건수는 타이밍에 따라 달라진다. 이번 세 번은 래치로 8건을 한 번에 출발시켜 모두 첫 커밋 전에 계좌를 읽었기 때문에 1건 성공, 7건 충돌이었다. 이긴 거래가 커밋된 **뒤에** 읽은 요청은 최신 잔액을 보므로, 낙관적 락에서도 출금은 `INSUFFICIENT_BALANCE`를, 입금은 성공을 받는다.
+
+**읽는 법**
+- 둘 다 lost update는 막는다. 돈이 사라지거나 두 번 나가지 않았고 대사도 맞다.
+- 차이는 **진 쪽이 무엇을 받느냐**다. 비관적 락은 줄을 서서 앞 거래가 끝난 최신 잔액을 보고 판단하므로, 진 출금은 언제나 "잔액이 부족합니다"라는 정확한 이유를 받는다. 낙관적 락에서 앞 거래가 끝나기 전에 먼저 읽어 버린 진 쪽은 저장할 때 버려져 "충돌"만 안다. 잔액이 부족한지는 다시 시도해 봐야 안다.
+- 입금은 더 분명하다. 동시에 읽은 8건 모두 정상 요청인데 7건이 실패했다. 고객에게 재시도를 시키거나, 서버가 자동으로 재시도해야 한다. 같은 계좌에 요청이 몰릴수록 실패와 재시도가 늘어난다.
+
+- 다른 방법도 있다: 조건부 UPDATE 한 문장(`UPDATE accounts SET balance = balance - :amt WHERE id = :id AND balance >= :amt`, 바뀐 행이 0이면 잔액 부족)은 확인과 변경을 원자적으로 한다. 다만 엔티티 메서드(`withdraw`)의 업무 규칙이 SQL로 옮겨 가고 원장 저장 금액과의 연결도 직접 챙겨야 해서 이 프로젝트에서는 쓰지 않는다.
+
+**결정:** 잔액 변경은 비관적 락을 유지한다. 같은 계좌에 동시 요청이 실제로 생기고(급여 입금과 자동이체, 앱과 ATM), 진 쪽이 정확한 이유를 받아야 하며, 정상 입금이 충돌로 실패하면 안 된다. 낙관적 락은 충돌이 드물고 실패 시 다시 하면 되는 곳(예: 고객 정보 수정, 관리 화면 편집)에 어울린다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -141,6 +172,8 @@ ResponseEntity<Object> handleLockConflict(PessimisticLockingFailureException e) 
 |---|---|---|
 | `SHOW lock_timeout`이 `0`, 다른 거래가 10초 잠근 계좌의 출금이 10.1초 기다린 뒤 성공 | `connection-init-sql`의 `SET` → 여전히 `0`(효과 없음) → 접속 파라미터 `options=-c lock_timeout=3s` | `3s`, 출금이 3.06초 만에 `CannotAcquireLockException`, 잔액·원장 그대로 |
 | 락 대기 초과(`CannotAcquireLockException`)가 500 + `traceId`(`expected: 409 but was: 500`) | 전역 처리기에 `PessimisticLockingFailureException` 처리기 | 409 `CONCURRENT_TRANSACTION`, `data` null |
+
+③은 실험이라 재현 → 수정이 아니라 비교 기록이다(2-6).
 
 ---
 
@@ -169,3 +202,6 @@ JPA 영속성 컨텍스트는 같은 트랜잭션에서 이미 읽은 엔티티�
 
 **Q8. 락 대기 시간을 넘긴 요청에는 어떤 응답을 주나요?**
 409와 `CONCURRENT_TRANSACTION` "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"를 줍니다. 서버 버그가 아니라 같은 계좌를 다른 거래가 쓰고 있어서 생긴 충돌이라 5xx로 장애 알림을 울리지 않고 WARN 로그만 남깁니다. 실패한 요청은 잔액을 바꾸기 전에 롤백돼서 다시 보내도 됩니다. 다만 응답을 못 받은 요청의 재시도는 멱등키가 있어야 안전합니다.
+
+**Q9. 낙관적 락과 비관적 락은 언제 각각 쓰나요? 잔액에는 왜 비관적 락을 썼나요?**
+둘 다 lost update를 막습니다. 낙관적 락(`@Version`)은 읽을 때 잠그지 않고 저장할 때 버전이 바뀌었으면 실패시킵니다. 충돌이 드물고 실패하면 다시 하면 되는 곳에 맞습니다. 비관적 락은 읽을 때 잠가 줄을 세웁니다. 이 프로젝트에서 같은 동시성 테스트(8건을 한 번에 출발)를 두 방식으로 돌려 보니, 출금은 둘 다 1건만 성공했지만 낙관적 락에서는 먼저 읽어 버린 나머지 7건이 "잔액 부족"이 아니라 "충돌" 예외를 받았고, 정상 입금 8건 중 7건도 충돌로 실패했습니다. 잔액은 같은 계좌로 동시 요청이 실제로 오고, 진 쪽이 정확한 이유를 받아야 하고, 정상 입금이 실패하면 안 되므로 비관적 락을 골랐습니다. 대신 락 대기 상한과 짧은 트랜잭션으로 대기 비용을 관리합니다.
