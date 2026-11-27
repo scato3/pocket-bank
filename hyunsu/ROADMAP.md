@@ -226,13 +226,13 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ R3 계정계 enum과 채널계 응답 enum 분리(명시적 switch 매핑, JSON 값 유지)
   - ✅ R4 설정·빌드 정리(미사용 의존성, 기본값과 같은 설정, JaCoCo 중복, 빈 파일), `@AutoConfigureTestDatabase` 제거 후 실제 PostgreSQL 사용 확인
   - ✅ R5 테스트 공용 컨텍스트 설정(전후 컨텍스트 수·전체 테스트 시간 측정)
-  - R6 테스트 신뢰성·정리(네 묶음으로 나눔)
+  - ✅ R6 테스트 신뢰성·정리
     - ✅ R6a auto-commit에 기대 우연히 통과하던 커밋 경로 테스트를 `@BeforeEach` 없는 `JournalCommitTest`로 분리
     - ✅ R6b Mockito 호출 횟수 검사 → DB 결과(호출 자체가 업무 규칙인 검증은 유지)
     - ✅ R6c-1 업무 오류 단언을 공용 `BusinessErrorAssertions.assertRejected` 하나로
     - ✅ R6c-2 DB 조회 도우미(잔액·계좌 id·원장 줄 수)를 `TestAccounts`(전 `CommittedAccounts`) 하나로
     - ✅ R6c-3 커밋 데이터 정리 방식 통일(목록에 등록 + `@AfterEach`에서 `TestAccounts.deleteAll`)
-    - ⬜ R6d 파라미터화(`@CsvSource`, for 루프), 컨트롤러 테스트 헬퍼 정리
+    - ✅ R6d 파라미터화(`@CsvSource`·`@MethodSource`·`@NullSource`·`@EnumSource`), 컨트롤러 테스트 도우미 정리, 동시 실행 도우미 일반화(사용자 요청으로 남은 테스트 정리를 한 묶음·한 커밋으로)
   - ✅ R7 원장 append-only를 레슨 8a로(트리거와 계정 권한 분리 비교)
 - 미뤄 둔 것(사용자 결정): 지급정지 사유별 거래 제한(사고 신고·압류 등), 미결 거래·자금 홀드가 있는 계좌의 해지 제한(레슨 12a 지급 보류와 함께)
 

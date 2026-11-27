@@ -11,8 +11,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
@@ -57,12 +60,7 @@ class JournalEntryRepositoryTest {
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.DEPOSIT);
         assertThat(found.getPostedAt()).isEqualTo(Instant.parse("2026-11-25T01:02:03.123456Z"));
-        assertThat(found.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(found))
                 .containsExactly(
                         tuple(LedgerAccount.CASH, Side.DEBIT, null, "1000"),
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, accountId, "1000"));
@@ -79,12 +77,7 @@ class JournalEntryRepositoryTest {
                 journalEntryRepository.findById(saved.getId()).orElseThrow();
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.WITHDRAWAL);
-        assertThat(found.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(found))
                 .containsExactly(
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, accountId, "300"),
                         tuple(LedgerAccount.CASH, Side.CREDIT, null, "300"));
@@ -106,27 +99,23 @@ class JournalEntryRepositoryTest {
                 journalEntryRepository.findById(saved.getId()).orElseThrow();
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.TRANSFER);
-        assertThat(found.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(found))
                 .containsExactly(
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, accountId, "300"),
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, toAccountId, "300"));
     }
 
-    @Test
-    void 코드의_전표_종류는_모두_DB가_허용한다() {
+    @ParameterizedTest
+    @EnumSource(JournalEntryEntity.EntryType.class)
+    void 코드의_전표_종류는_모두_DB가_허용한다(JournalEntryEntity.EntryType type) {
         // enum 에 값을 넣고 ck_journal_entries_entry_type 마이그레이션을 빠뜨리면 여기서 잡힌다
         // 줄 없는 전표라 커밋하면 V4 트리거가 거부하지만, 이 테스트는 롤백해 트리거가 돌지 않는다
-        for (JournalEntryEntity.EntryType type : JournalEntryEntity.EntryType.values()) {
-            entityManager
-                    .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at) VALUES (:type, now())")
-                    .setParameter("type", type.name())
-                    .executeUpdate();
-        }
+        int inserted = entityManager
+                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at) VALUES (:type, now())")
+                .setParameter("type", type.name())
+                .executeUpdate();
+
+        assertThat(inserted).isEqualTo(1);
     }
 
     @Test
@@ -165,6 +154,17 @@ class JournalEntryRepositoryTest {
         // 금지 이름을 고르는 대신 허용 목록으로 본다. remove… 나 @Modifying 쿼리처럼 다른 이름으로 생긴 길도 잡는다
         assertThat(Arrays.stream(JournalEntryRepository.class.getMethods()).map(Method::getName))
                 .containsExactlyInAnyOrder("save", "findById");
+    }
+
+    // 줄 하나를 (계정과목, 차대, 계좌 id, 금액) 으로 펼친다. 금액은 문자열로 scale 까지 본다
+    private static List<Tuple> lines(JournalEntryEntity entry) {
+        return entry.getLines().stream()
+                .map(line -> tuple(
+                        line.getLedgerAccount(),
+                        line.getSide(),
+                        line.getAccountId(),
+                        line.getAmount().toPlainString()))
+                .toList();
     }
 
     private void insertLine(long id, long entryId, String ledgerAccount, Long lineAccountId, String side) {

@@ -9,6 +9,8 @@ import java.util.Base64;
 import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.annotation.UserConfigurations;
 import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -20,6 +22,8 @@ class CursorCodecTest {
     private static final String ACCOUNT = "100-0000000001";
 
     private final CursorCodec codec = new CursorCodec(new CursorProperties(KEY));
+    private final ApplicationContextRunner runner =
+            new ApplicationContextRunner().withConfiguration(UserConfigurations.of(CursorCodec.class));
 
     @Test
     void 줄_id를_암호화했다가_같은_계좌로_되돌린다() {
@@ -70,12 +74,11 @@ class CursorCodecTest {
         assertInvalid(() -> codec.decode(ACCOUNT, null));
     }
 
-    @Test
-    void 형식이_틀린_커서는_거부한다() {
-        String shortOne = Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[10]);
-        for (String cursor : new String[] {"", "!!!", "abc", shortOne, "123456789"}) {
-            assertInvalid(() -> codec.decode(ACCOUNT, cursor));
-        }
+    @ParameterizedTest
+    // AAAAAAAAAAAAAA: 0 바이트 10개를 Base64URL 로 쓴 값(형식은 맞고 길이가 짧다)
+    @ValueSource(strings = {"", "!!!", "abc", "AAAAAAAAAAAAAA", "123456789"})
+    void 형식이_틀린_커서는_거부한다(String cursor) {
+        assertInvalid(() -> codec.decode(ACCOUNT, cursor));
     }
 
     @Test
@@ -96,34 +99,33 @@ class CursorCodecTest {
         assertInvalid(() -> codec.decode(ACCOUNT, urlBase64(raw)));
     }
 
-    @Test
-    void 키가_없거나_Base64가_아니거나_32바이트가_아니면_앱이_시작하지_않는다() {
-        ApplicationContextRunner runner =
-                new ApplicationContextRunner().withConfiguration(UserConfigurations.of(CursorCodec.class));
-        // 잘린 실제 키처럼 그럴듯한 값을 쓴다. 시작 실패 보고(로그)에 이 값이 나오면 안 된다
-        String shortKey = Base64.getEncoder().encodeToString("sixteen-byte-key".getBytes());
+    @ParameterizedTest
+    // c2l4…: "sixteen-byte-key"(16바이트)의 Base64. 잘린 실제 키처럼 그럴듯한 값이라 시작 실패 보고(로그)에 나오면 안 된다
+    @ValueSource(strings = {"", "not-base64!!", "c2l4dGVlbi1ieXRlLWtleQ=="})
+    void 키가_없거나_Base64가_아니거나_32바이트가_아니면_앱이_시작하지_않는다(String key) {
+        runner.withPropertyValues("pocketbank.cursor.key=" + key).run(context -> {
+            assertThat(context).hasFailed();
+            List<Throwable> chain = causes(context.getStartupFailure());
+            // 우리 검증이 실패시킨 것이다(다른 이유로 실패해도 통과하지 않게)
+            assertThat(chain).anySatisfy(e -> assertThat(e)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("pocketbank.cursor.key"));
+            if (!key.isEmpty()) {
+                assertThat(chain).allSatisfy(e -> assertThat(String.valueOf(e.getMessage()))
+                        .doesNotContain(key));
+                // 바인딩 단계에서 실패하면 Spring 이 값을 BindException 에 담아 시작 실패 보고에 출력한다
+                assertThat(chain).allSatisfy(e -> {
+                    if (e instanceof BindException bind && bind.getProperty() != null) {
+                        assertThat(String.valueOf(bind.getProperty().getValue()))
+                                .doesNotContain(key);
+                    }
+                });
+            }
+        });
+    }
 
-        for (String key : new String[] {"", "not-base64!!", shortKey}) {
-            runner.withPropertyValues("pocketbank.cursor.key=" + key).run(context -> {
-                assertThat(context).hasFailed();
-                List<Throwable> chain = causes(context.getStartupFailure());
-                // 우리 검증이 실패시킨 것이다(다른 이유로 실패해도 통과하지 않게)
-                assertThat(chain).anySatisfy(e -> assertThat(e)
-                        .isInstanceOf(IllegalArgumentException.class)
-                        .hasMessageContaining("pocketbank.cursor.key"));
-                if (!key.isEmpty()) {
-                    assertThat(chain).allSatisfy(e -> assertThat(String.valueOf(e.getMessage()))
-                            .doesNotContain(key));
-                    // 바인딩 단계에서 실패하면 Spring 이 값을 BindException 에 담아 시작 실패 보고에 출력한다
-                    assertThat(chain).allSatisfy(e -> {
-                        if (e instanceof BindException bind && bind.getProperty() != null) {
-                            assertThat(String.valueOf(bind.getProperty().getValue()))
-                                    .doesNotContain(key);
-                        }
-                    });
-                }
-            });
-        }
+    @Test
+    void 키가_올바르면_코덱이_뜬다() {
         runner.withPropertyValues("pocketbank.cursor.key=" + KEY)
                 .run(context -> assertThat(context).hasSingleBean(CursorCodec.class));
     }

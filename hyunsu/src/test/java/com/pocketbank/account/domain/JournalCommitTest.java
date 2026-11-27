@@ -107,8 +107,9 @@ class JournalCommitTest {
                 // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
                 // (확인: 메시지 "Unable to commit against JDBC Connection")
                 .isInstanceOf(DataIntegrityViolationException.class)
-                .satisfies(e -> assertThat(((SQLException) NestedExceptionUtils.getMostSpecificCause(e)).getSQLState())
-                        .isEqualTo("23514")); // check_violation. V4 가 내는 오류 코드
+                .satisfies(e -> assertThat(NestedExceptionUtils.getMostSpecificCause(e))
+                        .isInstanceOfSatisfying(SQLException.class, sql -> assertThat(sql.getSQLState())
+                                .isEqualTo("23514"))); // check_violation. V4 가 내는 오류 코드
 
         // 계좌·전표·줄이 모두 롤백됐다
         assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();

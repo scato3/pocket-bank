@@ -10,9 +10,12 @@ import com.pocketbank.TestcontainersConfiguration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -77,59 +80,36 @@ class AccountControllerTest {
                 .doesNotExist(); // 내부 id 가 응답에 나가지 않는다
     }
 
-    @Test
-    void 예금주_이름이_비었거나_너무_길면_400_INVALID_REQUEST를_돌려준다() {
-        for (String ownerName : new String[] {"", "   ", "가".repeat(51)}) {
-            expectInvalidRequest(restTestClient
-                    .post()
-                    .uri("/api/accounts")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("ownerName", ownerName)));
-        }
+    @ParameterizedTest
+    @MethodSource("blankOrTooLongNames")
+    void 예금주_이름이_비었거나_너무_길면_400_INVALID_REQUEST를_돌려준다(String ownerName) {
+        expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_REQUEST");
+    }
+
+    static Stream<String> blankOrTooLongNames() {
+        return Stream.of("", "   ", "가".repeat(51));
     }
 
     @Test
-    void 예금주_이름이_없으면_400을_돌려준다() {
-        restTestClient
-                .post()
-                .uri("/api/accounts")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of())
-                .exchange()
-                .expectStatus()
-                .isBadRequest();
+    void 예금주_이름이_없으면_400_INVALID_REQUEST를_돌려준다() {
+        expectOpen(Map.of(), 400, "INVALID_REQUEST");
     }
 
     @Test
     void 전각_공백만_있는_이름도_400을_돌려준다() {
         // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다. 요청 검증이 이걸 놓치면 엔티티 예외가 500 으로 나간다
         // 확인: Hibernate Validator 9.1.5 의 @NotBlank 는 전각 공백만 있는 값도 거부한다(요청 검증 오류로 응답)
-        expectInvalidRequest(restTestClient
-                .post()
-                .uri("/api/accounts")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("ownerName", "　　")));
+        expectOpen(Map.of("ownerName", "　　"), 400, "INVALID_REQUEST");
     }
 
-    @Test
-    void 엔티티가_거부하는_숨은_문자_이름은_400_INVALID_OWNER_NAME을_돌려준다() {
-        // 요청 검증(@NotBlank·@Size)은 통과하지만 엔티티 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
-        for (String ownerName : new String[] {"홍\u0000길동", "\u00A0\u00A0", "홍\n길동"}) {
-            restTestClient
-                    .post()
-                    .uri("/api/accounts")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("ownerName", ownerName))
-                    .exchange()
-                    .expectStatus()
-                    .isBadRequest()
-                    .expectBody()
-                    .jsonPath("$.code")
-                    .isEqualTo("INVALID_OWNER_NAME")
-                    // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
-                    .jsonPath("$.message")
-                    .isEqualTo("예금주 이름을 확인해 주세요");
-        }
+    @ParameterizedTest
+    // 요청 검증(@NotBlank·@Size)은 통과하지만 엔티티 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
+    @ValueSource(strings = {"홍\u0000길동", "\u00A0\u00A0", "홍\n길동"})
+    void 엔티티가_거부하는_숨은_문자_이름은_400_INVALID_OWNER_NAME을_돌려준다(String ownerName) {
+        String body = expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_OWNER_NAME");
+
+        // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
+        assertThat(JsonPath.<String>read(body, "$.message")).isEqualTo("예금주 이름을 확인해 주세요");
     }
 
     @Test
@@ -159,11 +139,8 @@ class AccountControllerTest {
     void 금액이_없거나_0_이하면_400_INVALID_REQUEST를_돌려준다(String body) {
         String accountNumber = openAccount();
 
-        expectInvalidRequest(restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body));
+        expectDeposit(accountNumber, body, 400, "INVALID_REQUEST");
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
     }
 
     @ParameterizedTest
@@ -179,7 +156,7 @@ class AccountControllerTest {
     @Test
     void 입금_후_잔액이_한도를_넘으면_422_BALANCE_LIMIT_EXCEEDED를_돌려준다() {
         String accountNumber = openAccount();
-        expectDeposit(accountNumber, "{\"amount\": 9999999999999999999}", 200, "SUCCESS");
+        deposit(accountNumber, "9999999999999999999");
 
         expectDeposit(accountNumber, "{\"amount\": 1}", 422, "BALANCE_LIMIT_EXCEEDED");
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("9999999999999999999");
@@ -208,7 +185,7 @@ class AccountControllerTest {
     @Test
     void 출금하면_200과_줄어든_잔액을_돌려준다() {
         String accountNumber = openAccount();
-        expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(accountNumber, "1000");
 
         restTestClient
                 .post()
@@ -231,7 +208,7 @@ class AccountControllerTest {
     @Test
     void 잔액보다_큰_출금은_422_INSUFFICIENT_BALANCE이고_잔액은_그대로다() {
         String accountNumber = openAccount();
-        expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(accountNumber, "1000");
 
         String body = expectWithdrawal(accountNumber, "{\"amount\": 1001}", 422, "INSUFFICIENT_BALANCE");
 
@@ -242,22 +219,22 @@ class AccountControllerTest {
 
     @ParameterizedTest
     // 0·음수·빈 값은 요청 검증이, 소수는 엔티티 금액 규칙이 거부한다(코드 통일은 레슨 10)
-    @ValueSource(
-            strings = {
-                "{}|INVALID_REQUEST",
-                "{\"amount\": 0}|INVALID_REQUEST",
-                "{\"amount\": null}|INVALID_REQUEST",
-                "{\"amount\": -1000}|INVALID_REQUEST",
-                "{\"amount\": 100.5}|INVALID_AMOUNT",
-                "{\"amount\": 10000000000000000000}|INVALID_AMOUNT",
-                "{\"amount\": 1E+2147483647}|INVALID_AMOUNT"
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{}                                   | INVALID_REQUEST",
+                "{\"amount\": 0}                      | INVALID_REQUEST",
+                "{\"amount\": null}                   | INVALID_REQUEST",
+                "{\"amount\": -1000}                  | INVALID_REQUEST",
+                "{\"amount\": 100.5}                  | INVALID_AMOUNT",
+                "{\"amount\": 10000000000000000000}   | INVALID_AMOUNT",
+                "{\"amount\": 1E+2147483647}          | INVALID_AMOUNT"
             })
-    void 잘못된_출금_금액은_400이고_잔액은_그대로다(String bodyAndCode) {
-        String[] parts = bodyAndCode.split("\\|");
+    void 잘못된_출금_금액은_400이고_잔액은_그대로다(String body, String code) {
         String accountNumber = openAccount();
-        expectDeposit(accountNumber, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(accountNumber, "1000");
 
-        expectWithdrawal(accountNumber, parts[0], 400, parts[1]);
+        expectWithdrawal(accountNumber, body, 400, code);
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
     }
 
@@ -273,7 +250,7 @@ class AccountControllerTest {
     void 이체하면_200과_보내는_계좌의_줄어든_잔액만_돌려준다() {
         String from = openAccount();
         String to = openAccount("김철수");
-        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(from, "1000");
 
         String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 300), 200, "SUCCESS");
 
@@ -288,7 +265,7 @@ class AccountControllerTest {
     void 잔액보다_큰_이체는_422_INSUFFICIENT_BALANCE이고_두_계좌_모두_그대로다() {
         String from = openAccount();
         String to = openAccount("김철수");
-        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(from, "1000");
 
         String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 1001), 422, "INSUFFICIENT_BALANCE");
 
@@ -300,7 +277,7 @@ class AccountControllerTest {
     @Test
     void 같은_계좌로_이체하면_400_SAME_ACCOUNT_TRANSFER를_돌려준다() {
         String account = openAccount();
-        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(account, "1000");
 
         String body = expectTransfer(
                 account, Map.of("toAccountNumber", account, "amount", 300), 400, "SAME_ACCOUNT_TRANSFER");
@@ -312,7 +289,7 @@ class AccountControllerTest {
     @Test
     void 받는_계좌가_없으면_404_ACCOUNT_NOT_FOUND이고_보내는_계좌는_그대로다() {
         String from = openAccount();
-        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(from, "1000");
 
         String body = expectTransfer(
                 from, Map.of("toAccountNumber", "100-9999999999", "amount", 300), 404, "ACCOUNT_NOT_FOUND");
@@ -337,39 +314,40 @@ class AccountControllerTest {
 
     @ParameterizedTest
     // 0·음수·빈 값은 요청 검증이, 소수·최댓값은 엔티티 금액 규칙이 거부한다(코드 통일은 레슨 10)
-    @ValueSource(
-            strings = {
-                "null|INVALID_REQUEST",
-                "-1000|INVALID_REQUEST",
-                "100.5|INVALID_AMOUNT",
-                "10000000000000000000|INVALID_AMOUNT",
-                "1E+2147483647|INVALID_AMOUNT"
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "null                   | INVALID_REQUEST",
+                "-1000                  | INVALID_REQUEST",
+                "100.5                  | INVALID_AMOUNT",
+                "10000000000000000000   | INVALID_AMOUNT",
+                "1E+2147483647          | INVALID_AMOUNT"
             })
-    void 잘못된_이체_금액은_400이고_두_계좌_모두_그대로다(String amountAndCode) {
-        String[] parts = amountAndCode.split("\\|");
+    void 잘못된_이체_금액은_400이고_두_계좌_모두_그대로다(String amount, String code) {
         String from = openAccount();
         String to = openAccount("김철수");
-        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(from, "1000");
 
-        String body = "{\"toAccountNumber\": \"" + to + "\", \"amount\": " + parts[0] + "}";
-        expectTransfer(from, body, 400, parts[1]);
+        expectTransfer(from, "{\"toAccountNumber\": \"%s\", \"amount\": %s}".formatted(to, amount), 400, code);
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("0");
     }
 
-    @Test
-    void 받는_계좌나_금액이_없거나_잘못되면_400_INVALID_REQUEST를_돌려준다() {
+    @ParameterizedTest
+    // %s 자리에 실제 받는 계좌번호가 들어간다
+    @ValueSource(
+            strings = {
+                "{\"amount\": 300}",
+                "{\"toAccountNumber\": \" \", \"amount\": 300}",
+                "{\"toAccountNumber\": \"%s\"}",
+                "{\"toAccountNumber\": \"%s\", \"amount\": 0}"
+            })
+    void 받는_계좌나_금액이_없거나_잘못되면_400_INVALID_REQUEST를_돌려준다(String bodyTemplate) {
         String from = openAccount();
         String to = openAccount("김철수");
-        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(from, "1000");
 
-        for (Map<String, Object> request : List.<Map<String, Object>>of(
-                Map.of("amount", 300),
-                Map.of("toAccountNumber", " ", "amount", 300),
-                Map.of("toAccountNumber", to),
-                Map.of("toAccountNumber", to, "amount", 0))) {
-            expectTransfer(from, request, 400, "INVALID_REQUEST");
-        }
+        expectTransfer(from, bodyTemplate.formatted(to), 400, "INVALID_REQUEST");
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
     }
 
@@ -377,7 +355,7 @@ class AccountControllerTest {
     void 거래_내역을_커서로_넘기면_최신_거래부터_빠짐없이_한_번씩_나온다() {
         String account = openAccount();
         String other = openAccount("김철수");
-        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(account, "1000");
         expectWithdrawal(account, "{\"amount\": 300}", 200, "SUCCESS");
         expectTransfer(account, Map.of("toAccountNumber", other, "amount", 200), 200, "SUCCESS");
         expectTransfer(other, Map.of("toAccountNumber", account, "amount", 100), 200, "SUCCESS");
@@ -396,7 +374,7 @@ class AccountControllerTest {
         assertThat(first).doesNotContain("\"id\"").doesNotContain(other);
 
         // 쪽을 넘기는 사이 새 거래가 들어와도 앞 쪽 거래가 다시 나오지 않는다
-        expectDeposit(account, "{\"amount\": 50}", 200, "SUCCESS");
+        deposit(account, "50");
         String second = expectTransactions(account, "?size=3&cursor=" + cursor, 200, "SUCCESS");
 
         assertThat(JsonPath.<List<String>>read(second, "$.data.items[*].type")).containsExactly("DEPOSIT");
@@ -417,9 +395,9 @@ class AccountControllerTest {
     void 다른_계좌에서_받은_커서를_쓰면_400_INVALID_CURSOR를_돌려준다() {
         String account = openAccount();
         String other = openAccount("김철수");
-        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
-        expectDeposit(account, "{\"amount\": 2000}", 200, "SUCCESS");
-        expectDeposit(other, "{\"amount\": 3000}", 200, "SUCCESS");
+        deposit(account, "1000");
+        deposit(account, "2000");
+        deposit(other, "3000");
         String cursor = JsonPath.read(expectTransactions(account, "?size=1", 200, "SUCCESS"), "$.data.nextCursor");
 
         String body = expectTransactions(other, "?size=1&cursor=" + cursor, 400, "INVALID_CURSOR");
@@ -434,7 +412,7 @@ class AccountControllerTest {
     @ValueSource(strings = {"", "1", "123456789", "!!!", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
     void 위조하거나_잘못된_커서는_400_INVALID_CURSOR를_돌려준다(String cursor) {
         String account = openAccount();
-        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(account, "1000");
 
         expectTransactions(account, "?cursor=" + cursor, 400, "INVALID_CURSOR");
     }
@@ -460,83 +438,54 @@ class AccountControllerTest {
     }
 
     private String openAccount(String ownerName) {
-        restTestClient
-                .post()
-                .uri("/api/accounts")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("ownerName", ownerName))
-                .exchange()
-                .expectStatus()
-                .isCreated()
-                .expectBody()
-                .jsonPath("$.data.accountNumber")
-                .value(String.class, createdAccountNumbers::add);
-        return createdAccountNumbers.getLast();
+        String accountNumber =
+                JsonPath.read(expectOpen(Map.of("ownerName", ownerName), 201, "SUCCESS"), "$.data.accountNumber");
+        createdAccountNumbers.add(accountNumber);
+        return accountNumber;
     }
 
-    // 요청 검증(@Valid) 거부는 전역 처리기가 ApiResponse 로 응답한다
-    private void expectInvalidRequest(RestTestClient.RequestHeadersSpec<?> request) {
-        request.exchange()
-                .expectStatus()
-                .isBadRequest()
-                .expectBody()
-                .jsonPath("$.code")
-                .isEqualTo("INVALID_REQUEST");
+    // 준비 단계 입금. 금액이 long 을 넘는 경우도 있어 문자열로 받는다
+    private void deposit(String accountNumber, String amount) {
+        expectDeposit(accountNumber, "{\"amount\": " + amount + "}", 200, "SUCCESS");
     }
 
-    private void expectDeposit(String accountNumber, String body, int status, String code) {
-        restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .exchange()
-                .expectStatus()
-                .isEqualTo(status)
-                .expectBody()
-                .jsonPath("$.code")
-                .isEqualTo(code);
+    private String expectOpen(Object body, int status, String code) {
+        return expectPost("/api/accounts", body, status, code);
     }
 
-    private String expectWithdrawal(String accountNumber, String body, int status, String code) {
-        String response = restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/withdrawals", accountNumber)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .exchange()
-                .expectStatus()
-                .isEqualTo(status)
-                .expectBody(String.class)
-                .returnResult()
-                .getResponseBody();
-        assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo(code);
-        return response;
+    private String expectDeposit(String accountNumber, Object body, int status, String code) {
+        return expectPost("/api/accounts/" + accountNumber + "/deposits", body, status, code);
     }
 
-    // Map 이나 JSON 문자열을 받는다(null 금액은 Map.of 로 만들 수 없다)
+    private String expectWithdrawal(String accountNumber, Object body, int status, String code) {
+        return expectPost("/api/accounts/" + accountNumber + "/withdrawals", body, status, code);
+    }
+
     private String expectTransfer(String from, Object body, int status, String code) {
-        String response = restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/transfers", from)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .exchange()
-                .expectStatus()
-                .isEqualTo(status)
-                .expectBody(String.class)
-                .returnResult()
-                .getResponseBody();
-        assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo(code);
-        return response;
+        return expectPost("/api/accounts/" + from + "/transfers", body, status, code);
     }
 
     // query 는 "?size=3&cursor=..." 모양. 커서는 Base64URL 이라 인코딩 없이 붙인다
     private String expectTransactions(String accountNumber, String query, int status, String code) {
-        String response = restTestClient
-                .get()
-                .uri("/api/accounts/" + accountNumber + "/transactions" + query)
-                .exchange()
+        return expectResponse(
+                restTestClient.get().uri("/api/accounts/" + accountNumber + "/transactions" + query), status, code);
+    }
+
+    // body 는 Map 이나 JSON 문자열을 받는다(null 금액은 Map.of 로 만들 수 없다)
+    private String expectPost(String uri, Object body, int status, String code) {
+        return expectResponse(
+                restTestClient
+                        .post()
+                        .uri(uri)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(body),
+                status,
+                code);
+    }
+
+    // 모든 응답(성공·오류)은 ApiResponse 라 code 로 결과를 확인한다. 본문을 돌려줘 테스트가 나머지를 본다
+    private String expectResponse(RestTestClient.RequestHeadersSpec<?> request, int status, String code) {
+        String response = request.exchange()
                 .expectStatus()
                 .isEqualTo(status)
                 .expectBody(String.class)

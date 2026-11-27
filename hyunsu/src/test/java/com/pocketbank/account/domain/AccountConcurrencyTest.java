@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -165,31 +166,13 @@ class AccountConcurrencyTest {
         accountService.deposit(accountNumber, new BigDecimal("10000"));
         accountService.deposit(otherAccountNumber, new BigDecimal("10000"));
         int transfers = 100; // 스레드 REQUESTS(8)개가 나눠 처리한다
-        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
-        CountDownLatch start = new CountDownLatch(1);
-        CountDownLatch done = new CountDownLatch(transfers);
-        ExecutorService pool = Executors.newFixedThreadPool(REQUESTS);
-        try {
-            for (int i = 0; i < transfers; i++) {
-                // 절반은 A→B, 절반은 B→A
-                String from = i % 2 == 0 ? accountNumber : otherAccountNumber;
-                String to = i % 2 == 0 ? otherAccountNumber : accountNumber;
-                pool.submit(() -> {
-                    try {
-                        start.await();
-                        accountService.transfer(from, to, new BigDecimal("100"));
-                    } catch (Throwable e) {
-                        errors.add(e);
-                    } finally {
-                        done.countDown();
-                    }
-                });
-            }
-            start.countDown();
-            assertThat(done.await(90, TimeUnit.SECONDS)).as("모든 이체가 끝남").isTrue();
-        } finally {
-            pool.shutdownNow();
-        }
+
+        List<Throwable> errors = runConcurrently(transfers, Duration.ofSeconds(90), i -> {
+            // 절반은 A→B, 절반은 B→A
+            String from = i % 2 == 0 ? accountNumber : otherAccountNumber;
+            String to = i % 2 == 0 ? otherAccountNumber : accountNumber;
+            accountService.transfer(from, to, new BigDecimal("100"));
+        });
 
         assertThat(errors).extracting(AccountConcurrencyTest::describe).isEmpty();
         // 양방향 50건씩이라 두 계좌 모두 처음 잔액으로 돌아온다
@@ -207,20 +190,27 @@ class AccountConcurrencyTest {
         return e.getClass().getSimpleName() + "(" + sqlState + ")";
     }
 
-    // 모든 요청을 준비시킨 뒤 한 번에 출발시킨다. 요청 안에서 난 예외를 모아 돌려준다
     private List<Throwable> runConcurrently(Runnable request) throws InterruptedException {
+        return runConcurrently(REQUESTS, Duration.ofSeconds(30), i -> request.run());
+    }
+
+    // 작업 tasks 개를 스레드 REQUESTS 개로 돌린다. 스레드마다 첫 작업을 준비시킨 뒤 한 번에 출발시킨다
+    // 요청 안에서 난 예외를 모아 돌려준다
+    private List<Throwable> runConcurrently(int tasks, Duration limit, IntConsumer task) throws InterruptedException {
         ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
-        CountDownLatch ready = new CountDownLatch(REQUESTS);
+        // 작업이 스레드보다 많으면 먼저 잡힌 스레드 수만큼만 준비를 기다린다(나머지는 줄에서 기다린다)
+        CountDownLatch ready = new CountDownLatch(Math.min(tasks, REQUESTS));
         CountDownLatch start = new CountDownLatch(1);
-        CountDownLatch done = new CountDownLatch(REQUESTS);
+        CountDownLatch done = new CountDownLatch(tasks);
         ExecutorService pool = Executors.newFixedThreadPool(REQUESTS);
         try {
-            for (int i = 0; i < REQUESTS; i++) {
+            for (int i = 0; i < tasks; i++) {
+                int index = i;
                 pool.submit(() -> {
                     ready.countDown();
                     try {
                         start.await();
-                        request.run();
+                        task.accept(index);
                     } catch (Throwable e) {
                         errors.add(e);
                     } finally {
@@ -230,7 +220,9 @@ class AccountConcurrencyTest {
             }
             ready.await();
             start.countDown();
-            assertThat(done.await(30, TimeUnit.SECONDS)).as("모든 요청이 끝남").isTrue();
+            assertThat(done.await(limit.toSeconds(), TimeUnit.SECONDS))
+                    .as("모든 요청이 끝남")
+                    .isTrue();
         } finally {
             // close() 는 작업이 끝날 때까지 기다려, 락 대기에 걸린 요청이 있으면 테스트가 멈춘다
             pool.shutdownNow();

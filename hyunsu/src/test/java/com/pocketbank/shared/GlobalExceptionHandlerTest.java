@@ -1,7 +1,6 @@
 package com.pocketbank.shared;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -75,13 +74,6 @@ class GlobalExceptionHandlerTest {
         assertThat(result).bodyJson().extractingPath("$.message").isEqualTo("처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요");
         assertThat(result).bodyJson().extractingPath("$.data").isNull(); // 서버 오류가 아니라 traceId 가 없다
         assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
-    }
-
-    @Test
-    void 업무_오류는_5xx_코드로_만들_수_없다() {
-        // 5xx 를 업무 오류로 던지면 INFO 로그만 남고 traceId·ERROR 로그 없이 500 이 나간다
-        assertThatThrownBy(() -> new BusinessException(ErrorCode.INTERNAL_ERROR))
-                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -12,6 +12,9 @@ import java.time.Duration;
 import java.time.Instant;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 // 엔티티와 테이블이 맞는지는 여기서 보지 않는다. JPA 를 띄우는 테스트가 ddl-auto: validate 로 확인한다
 class AccountEntityTest {
@@ -130,7 +133,7 @@ class AccountEntityTest {
 
     @Test
     void 입금하면_잔액이_늘어난다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
 
         account.deposit(new BigDecimal("1000"));
         account.deposit(new BigDecimal("500"));
@@ -141,7 +144,7 @@ class AccountEntityTest {
     @Test
     void 소수부가_0인_금액은_정수로_받는다() {
         // JSON 의 100.0, 1E+3 도 원 단위 정수다. 저장 전 값과 다시 읽은 값의 scale 이 달라지지 않게 정수로 맞춘다
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
 
         account.deposit(new BigDecimal("100.0"));
         account.deposit(new BigDecimal("1E+3"));
@@ -151,48 +154,45 @@ class AccountEntityTest {
 
     @Test
     void 소수_금액은_거부하고_잔액은_그대로다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
 
         assertRejected(() -> account.deposit(new BigDecimal("100.5")), ErrorCode.INVALID_AMOUNT);
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
-    @Test
-    void 영원_이하나_없는_금액은_거부한다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"0", "-1000"})
+    void 영원_이하나_없는_금액은_거부한다(BigDecimal amount) {
+        AccountEntity account = newAccount();
 
-        for (String amount : new String[] {"0", "-1000"}) {
-            assertRejected(() -> account.deposit(new BigDecimal(amount)), ErrorCode.INVALID_AMOUNT);
-        }
-        assertRejected(() -> account.deposit(null), ErrorCode.INVALID_AMOUNT);
+        assertRejected(() -> account.deposit(amount), ErrorCode.INVALID_AMOUNT);
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
     @Test
     void 입금_후_잔액이_NUMERIC_19_0_최댓값을_넘으면_거부한다() {
         // 넘는 값을 그대로 두면 저장할 때 DB 가 numeric field overflow 로 거부해 500 이 된다
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("9999999999999999999"));
 
         assertRejected(() -> account.deposit(BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
         assertThat(account.getBalance()).isEqualByComparingTo("9999999999999999999");
     }
 
-    @Test
-    void 지수가_큰_금액은_계산하지_않고_바로_거부한다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+    @ParameterizedTest
+    @ValueSource(strings = {"1E+1000000000", "1E+2147483647"})
+    void 지수가_큰_금액은_계산하지_않고_바로_거부한다(BigDecimal amount) {
+        AccountEntity account = newAccount();
 
-        for (String amount : new String[] {"1E+1000000000", "1E+2147483647"}) {
-            assertTimeoutPreemptively(
-                    Duration.ofSeconds(1),
-                    () -> assertRejected(() -> account.deposit(new BigDecimal(amount)), ErrorCode.INVALID_AMOUNT));
-        }
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(1), () -> assertRejected(() -> account.deposit(amount), ErrorCode.INVALID_AMOUNT));
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
     @Test
     void 출금하면_잔액이_줄고_정수로_맞춘_금액을_돌려준다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("1000"));
 
         BigDecimal won = account.withdraw(new BigDecimal("3E+2"));
@@ -203,7 +203,7 @@ class AccountEntityTest {
 
     @Test
     void 잔액과_같은_금액은_출금할_수_있다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("1000"));
 
         account.withdraw(new BigDecimal("1000"));
@@ -213,28 +213,27 @@ class AccountEntityTest {
 
     @Test
     void 잔액보다_큰_출금은_INSUFFICIENT_BALANCE이고_잔액은_그대로다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("1000"));
 
         assertRejected(() -> account.withdraw(new BigDecimal("1001")), ErrorCode.INSUFFICIENT_BALANCE);
         assertThat(account.getBalance()).isEqualByComparingTo("1000");
     }
 
-    @Test
-    void 출금_금액은_입금과_같은_규칙으로_거부하고_잔액_부족보다_먼저_본다() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"0", "-1000", "100.5", "1E+2147483647"})
+    void 출금_금액은_입금과_같은_규칙으로_거부하고_잔액_부족보다_먼저_본다(BigDecimal amount) {
         // 잔액 0 인 계좌라 금액 검사가 뒤에 있으면 INSUFFICIENT_BALANCE 가 나온다
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
 
-        for (String amount : new String[] {"0", "-1000", "100.5", "1E+2147483647"}) {
-            assertRejected(() -> account.withdraw(new BigDecimal(amount)), ErrorCode.INVALID_AMOUNT);
-        }
-        assertRejected(() -> account.withdraw(null), ErrorCode.INVALID_AMOUNT);
+        assertRejected(() -> account.withdraw(amount), ErrorCode.INVALID_AMOUNT);
         assertThat(account.getBalance()).isEqualByComparingTo("0");
     }
 
     @Test
     void 정상_계좌는_정지하고_정지를_풀_수_있다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
 
         account.suspend();
         assertThat(account.getStatus()).isEqualTo(AccountStatus.SUSPENDED);
@@ -245,7 +244,7 @@ class AccountEntityTest {
 
     @Test
     void 잔액이_0원인_정상_계좌는_해지할_수_있다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
 
         account.close();
 
@@ -254,7 +253,7 @@ class AccountEntityTest {
 
     @Test
     void 잔액이_남은_계좌는_해지할_수_없고_상태는_그대로다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("1"));
 
         assertRejected(account::close, ErrorCode.ACCOUNT_BALANCE_REMAINING);
@@ -264,17 +263,17 @@ class AccountEntityTest {
     @Test
     void 허용하지_않은_상태_전이는_거부하고_상태는_그대로다() {
         // 허용: ACTIVE→SUSPENDED, SUSPENDED→ACTIVE, ACTIVE→CLOSED. 나머지는 모두 거부(같은 상태로 바꾸기 포함)
-        AccountEntity active = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity active = newAccount();
         assertRejected(active::reactivate, ErrorCode.INVALID_STATUS_TRANSITION);
         assertThat(active.getStatus()).isEqualTo(AccountStatus.ACTIVE);
 
-        AccountEntity suspended = AccountEntity.open("100-0000000002", "홍길동", NOW);
+        AccountEntity suspended = newAccount();
         suspended.suspend();
         assertRejected(suspended::suspend, ErrorCode.INVALID_STATUS_TRANSITION);
         assertRejected(suspended::close, ErrorCode.INVALID_STATUS_TRANSITION);
         assertThat(suspended.getStatus()).isEqualTo(AccountStatus.SUSPENDED);
 
-        AccountEntity closed = AccountEntity.open("100-0000000003", "홍길동", NOW);
+        AccountEntity closed = newAccount();
         closed.close();
         assertRejected(closed::suspend, ErrorCode.INVALID_STATUS_TRANSITION);
         assertRejected(closed::reactivate, ErrorCode.INVALID_STATUS_TRANSITION);
@@ -285,7 +284,7 @@ class AccountEntityTest {
     @Test
     void 정지_계좌에_잔액이_있어도_해지_거부_이유는_상태다() {
         // 잔액을 비워도 해지할 수 없으니 "잔액이 남았다"고 안내하면 고객이 헛걸음한다
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("1"));
         account.suspend();
 
@@ -297,7 +296,7 @@ class AccountEntityTest {
     @Test
     void 정지_계좌는_입금은_되고_출금은_거부한다() {
         // 사용자 결정: 정지 계좌는 나가는 돈만 막는다(입금·이체 받기는 허용)
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.deposit(new BigDecimal("1000"));
         account.suspend();
 
@@ -308,7 +307,7 @@ class AccountEntityTest {
 
     @Test
     void 해지_계좌는_입금도_출금도_거부한다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = newAccount();
         account.close();
 
         assertRejected(() -> account.deposit(new BigDecimal("1000")), ErrorCode.ACCOUNT_CLOSED);
@@ -319,14 +318,19 @@ class AccountEntityTest {
     @Test
     void 거래할_수_없는_계좌면_금액보다_상태를_먼저_알린다() {
         // 금액을 고쳐 다시 보내도 어차피 거부된다
-        AccountEntity closed = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity closed = newAccount();
         closed.close();
-        AccountEntity suspended = AccountEntity.open("100-0000000002", "홍길동", NOW);
+        AccountEntity suspended = newAccount();
         suspended.suspend();
 
         assertRejected(() -> closed.deposit(new BigDecimal("100.5")), ErrorCode.ACCOUNT_CLOSED);
         assertRejected(() -> closed.withdraw(null), ErrorCode.ACCOUNT_CLOSED);
         assertRejected(() -> suspended.withdraw(new BigDecimal("-1")), ErrorCode.ACCOUNT_SUSPENDED);
+    }
+
+    // 개설 규칙을 보지 않는 테스트의 준비. 개설 자체는 위 개설 테스트들이 본다
+    private static AccountEntity newAccount() {
+        return AccountEntity.open("100-0000000001", "홍길동", NOW);
     }
 
     private static void assertRejectedName(ThrowingCallable open) {

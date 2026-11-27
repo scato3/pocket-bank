@@ -24,20 +24,15 @@ class JournalEntryEntityTest {
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.DEPOSIT);
         assertThat(entry.getPostedAt()).isEqualTo(NOW);
-        List<JournalLineEntity> lines = entry.getLines();
-        assertThat(lines).hasSize(2);
-
-        JournalLineEntity cash = lines.get(0);
-        assertThat(cash.getLedgerAccount()).isEqualTo(LedgerAccount.CASH);
-        assertThat(cash.getSide()).isEqualTo(Side.DEBIT);
-        assertThat(cash.getAccountId()).isNull();
-        assertThat(cash.getAmount()).isEqualByComparingTo("1000");
-
-        JournalLineEntity deposit = lines.get(1);
-        assertThat(deposit.getLedgerAccount()).isEqualTo(LedgerAccount.CUSTOMER_DEPOSIT);
-        assertThat(deposit.getSide()).isEqualTo(Side.CREDIT);
-        assertThat(deposit.getAccountId()).isEqualTo(7L);
-        assertThat(deposit.getAmount()).isEqualByComparingTo("1000");
+        assertThat(entry.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CASH, Side.DEBIT, null, "1000"),
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, 7L, "1000"));
     }
 
     @Test
