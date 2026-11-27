@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
@@ -7,7 +8,6 @@ import static org.assertj.core.groups.Tuple.tuple;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionPage.Item;
 import com.pocketbank.account.TransactionPage.Type;
-import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -74,9 +74,7 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 없는_계좌면_ACCOUNT_NOT_FOUND() {
-        assertThatThrownBy(() -> firstPage("100-9999999999", 10))
-                .isInstanceOfSatisfying(
-                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
+        assertRejected(() -> firstPage("100-9999999999", 10), ErrorCode.ACCOUNT_NOT_FOUND);
     }
 
     @Test

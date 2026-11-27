@@ -1,11 +1,11 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.pocketbank.account.AccountStatus;
-import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -331,10 +331,5 @@ class AccountEntityTest {
 
     private static void assertRejectedName(ThrowingCallable open) {
         assertRejected(open, ErrorCode.INVALID_OWNER_NAME);
-    }
-
-    private static void assertRejected(ThrowingCallable call, ErrorCode expected) {
-        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                .isEqualTo(expected));
     }
 }

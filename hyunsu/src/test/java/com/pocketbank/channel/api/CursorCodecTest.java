@@ -1,9 +1,8 @@
 package com.pocketbank.channel.api;
 
+import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -147,7 +146,6 @@ class CursorCodecTest {
     }
 
     private static void assertInvalid(ThrowingCallable call) {
-        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                .isEqualTo(ErrorCode.INVALID_CURSOR));
+        assertRejected(call, ErrorCode.INVALID_CURSOR);
     }
 }

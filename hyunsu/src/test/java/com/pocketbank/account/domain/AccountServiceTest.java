@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,7 +12,6 @@ import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
-import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
@@ -19,7 +19,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -127,9 +126,7 @@ class AccountServiceTest {
 
     @Test
     void 예금주_이름이_비어_있으면_개설되지_않는다() {
-        assertThatThrownBy(() -> accountService.open("  "))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                        .isEqualTo(ErrorCode.INVALID_OWNER_NAME));
+        assertRejected(() -> accountService.open("  "), ErrorCode.INVALID_OWNER_NAME);
     }
 
     @Test
@@ -199,9 +196,7 @@ class AccountServiceTest {
     void 거부된_금액이면_원장을_쓰지_않는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
 
-        assertThatThrownBy(() -> accountService.deposit(accountNumber, new BigDecimal("100.5")))
-                .isInstanceOfSatisfying(
-                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_AMOUNT));
+        assertRejected(() -> accountService.deposit(accountNumber, new BigDecimal("100.5")), ErrorCode.INVALID_AMOUNT);
 
         assertThat(ledgerLinesOf(accountNumber)).isZero();
     }
@@ -211,9 +206,7 @@ class AccountServiceTest {
         String accountNumber = accountService.open("홍길동").accountNumber();
         accountService.deposit(accountNumber, new BigDecimal("9999999999999999999"));
 
-        assertThatThrownBy(() -> accountService.deposit(accountNumber, BigDecimal.ONE))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                        .isEqualTo(ErrorCode.BALANCE_LIMIT_EXCEEDED));
+        assertRejected(() -> accountService.deposit(accountNumber, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
 
         assertThat(ledgerLinesOf(accountNumber)).isEqualTo(1L); // 첫 입금분만
     }
@@ -221,9 +214,8 @@ class AccountServiceTest {
     @Test
     void 없는_계좌에는_입금할_수_없다() {
         long linesBefore = allLedgerLines();
-        assertThatThrownBy(() -> accountService.deposit("100-9999999999", new BigDecimal("1000")))
-                .isInstanceOfSatisfying(
-                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
+        assertRejected(
+                () -> accountService.deposit("100-9999999999", new BigDecimal("1000")), ErrorCode.ACCOUNT_NOT_FOUND);
 
         assertThat(allLedgerLines()).isEqualTo(linesBefore);
     }
@@ -292,9 +284,8 @@ class AccountServiceTest {
         String accountNumber = accountService.open("홍길동").accountNumber();
         accountService.deposit(accountNumber, new BigDecimal("1000"));
 
-        assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("1001")))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                        .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
+        assertRejected(
+                () -> accountService.withdraw(accountNumber, new BigDecimal("1001")), ErrorCode.INSUFFICIENT_BALANCE);
 
         assertThat(ledgerLinesOf(accountNumber)).isEqualTo(1L); // 입금분만
     }
@@ -302,9 +293,8 @@ class AccountServiceTest {
     @Test
     void 없는_계좌에서는_출금할_수_없다() {
         long linesBefore = allLedgerLines();
-        assertThatThrownBy(() -> accountService.withdraw("100-9999999999", new BigDecimal("1000")))
-                .isInstanceOfSatisfying(
-                        BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
+        assertRejected(
+                () -> accountService.withdraw("100-9999999999", new BigDecimal("1000")), ErrorCode.ACCOUNT_NOT_FOUND);
 
         assertThat(allLedgerLines()).isEqualTo(linesBefore);
     }
@@ -332,9 +322,9 @@ class AccountServiceTest {
         String account = accountService.open("홍길동").accountNumber();
         accountService.deposit(account, new BigDecimal("1000"));
 
-        assertThatThrownBy(() -> accountService.transfer(account, account, new BigDecimal("300")))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                        .isEqualTo(ErrorCode.SAME_ACCOUNT_TRANSFER));
+        assertRejected(
+                () -> accountService.transfer(account, account, new BigDecimal("300")),
+                ErrorCode.SAME_ACCOUNT_TRANSFER);
 
         assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
     }
@@ -345,9 +335,7 @@ class AccountServiceTest {
         String to = accountService.open("김철수").accountNumber();
         accountService.deposit(from, new BigDecimal("1000"));
 
-        assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("1001")))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                        .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
+        assertRejected(() -> accountService.transfer(from, to, new BigDecimal("1001")), ErrorCode.INSUFFICIENT_BALANCE);
 
         assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
         assertThat(ledgerLinesOf(to)).isZero();
@@ -362,9 +350,9 @@ class AccountServiceTest {
 
         // 100-0000000000 은 발급되지 않는 번호(시퀀스는 1부터)라 먼저 잠그는 쪽이 없는 경우도 탄다
         for (String[] pair : new String[][] {{account, "100-9999999999"}, {"100-0000000000", account}}) {
-            assertThatThrownBy(() -> accountService.transfer(pair[0], pair[1], new BigDecimal("300")))
-                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                            .isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
+            assertRejected(
+                    () -> accountService.transfer(pair[0], pair[1], new BigDecimal("300")),
+                    ErrorCode.ACCOUNT_NOT_FOUND);
         }
         assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
     }
@@ -379,9 +367,7 @@ class AccountServiceTest {
             accountService.deposit(from, new BigDecimal("1000"));
             accountService.deposit(to, new BigDecimal("9999999999999999999"));
 
-            assertThatThrownBy(() -> accountService.transfer(from, to, BigDecimal.ONE))
-                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                            .isEqualTo(ErrorCode.BALANCE_LIMIT_EXCEEDED));
+            assertRejected(() -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
 
             assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
             assertThat(balanceOf(accountIdOf(to))).isEqualTo("9999999999999999999");
@@ -535,11 +521,6 @@ class AccountServiceTest {
                 .param("status", status.name())
                 .param("no", accountNumber)
                 .update());
-    }
-
-    private static void assertRejected(ThrowingCallable call, ErrorCode expected) {
-        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
-                .isEqualTo(expected));
     }
 
     private List<String> journalLinesOf(long accountId) {
