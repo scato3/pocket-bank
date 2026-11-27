@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 // domain 패키지에 둔 이유: 리포지토리와 엔티티가 public 이 아니다
 // 테스트 계좌번호는 "T-"로 시작해 실제 발급 형식("100-…")과 구분한다
 @DataJpaTest
-@Import(TestcontainersConfiguration.class)
+@Import(AccountDomainTestConfig.class)
 class AccountRepositoryTest {
 
     // 테스트 클래스는 필드 주입이 관례다 (운영 코드는 생성자 주입)

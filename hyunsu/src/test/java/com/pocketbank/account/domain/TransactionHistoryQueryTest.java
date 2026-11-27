@@ -4,39 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
-import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionPage.Item;
 import com.pocketbank.account.TransactionPage.Type;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 @DataJpaTest
-@Import({
-    TestcontainersConfiguration.class,
-    AccountService.class,
-    TransactionHistoryQuery.class,
-    TransactionHistoryQueryTest.ClockConfig.class
-})
+@Import(AccountDomainTestConfig.class)
 class TransactionHistoryQueryTest {
-
-    @TestConfiguration
-    static class ClockConfig {
-        @Bean
-        Clock clock() {
-            return Clock.systemUTC();
-        }
-    }
 
     @Autowired
     AccountService accountService;

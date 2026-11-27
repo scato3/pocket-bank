@@ -2,35 +2,18 @@ package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.pocketbank.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
-import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 @DataJpaTest
-@Import({
-    TestcontainersConfiguration.class,
-    AccountService.class,
-    LedgerReconciliation.class,
-    LedgerReconciliationTest.ClockConfig.class
-})
+@Import(AccountDomainTestConfig.class)
 // 대사는 DB 의 모든 계좌를 본다. 공유 컨테이너에 다른 테스트 클래스의 데이터가 있을 수 있어 이 테스트가 만든 계좌만 단언한다
 class LedgerReconciliationTest {
-
-    @TestConfiguration
-    static class ClockConfig {
-        @Bean
-        Clock clock() {
-            return Clock.systemUTC();
-        }
-    }
 
     @Autowired
     AccountService accountService;

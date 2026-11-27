@@ -3,16 +3,11 @@ package com.pocketbank.account;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.pocketbank.CommittedAccounts;
-import com.pocketbank.TestcontainersConfiguration;
-import com.pocketbank.account.domain.AccountService;
-import com.pocketbank.account.domain.TransactionHistoryQuery;
+import com.pocketbank.account.domain.AccountDomainTestConfig;
 import java.math.BigDecimal;
-import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -23,22 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 // (확인: AccountApi 에 @Transactional(readOnly = true)를 걸면 개설은 "cannot execute nextval() in a read-only transaction",
 // 입금은 "cannot execute INSERT in a read-only transaction"으로 실패한다)
 @DataJpaTest
-@Import({
-    TestcontainersConfiguration.class,
-    AccountApi.class,
-    AccountService.class,
-    TransactionHistoryQuery.class,
-    AccountApiTest.ClockConfig.class
-})
+@Import(AccountDomainTestConfig.class)
 class AccountApiTest {
-
-    @TestConfiguration
-    static class ClockConfig {
-        @Bean
-        Clock clock() {
-            return Clock.systemUTC();
-        }
-    }
 
     @Autowired
     AccountApi accountApi;

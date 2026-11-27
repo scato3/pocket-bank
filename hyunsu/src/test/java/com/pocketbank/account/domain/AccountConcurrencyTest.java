@@ -4,12 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.CommittedAccounts;
-import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -23,8 +21,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.CannotAcquireLockException;
@@ -37,12 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 // 요청을 하나씩 보내는 테스트로는 락 버그가 드러나지 않는다. 같은 계좌에 동시에 보내고 불변식(성공 건수·잔액·대사)을 본다
 // 테스트 트랜잭션을 끈다. 켜 두면 준비한 계좌·입금이 커밋되지 않아 다른 스레드에서 보이지 않는다. 그래서 만든 데이터는 직접 지운다
 @DataJpaTest
-@Import({
-    TestcontainersConfiguration.class,
-    AccountService.class,
-    LedgerReconciliation.class,
-    AccountConcurrencyTest.ClockConfig.class
-})
+@Import(AccountDomainTestConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 // lock_timeout 설정이 빠지면 락 대기가 끝나지 않는다. 그때 테스트가 멈추지 않고 실패하게 한다
 @Timeout(60)
@@ -50,14 +41,6 @@ class AccountConcurrencyTest {
 
     // Hikari 기본 풀(10개)보다 적게 둔다. 모든 요청이 커넥션 대기열이 아니라 DB 행 락에서 경합하게 한다
     private static final int REQUESTS = 8;
-
-    @TestConfiguration
-    static class ClockConfig {
-        @Bean
-        Clock clock() {
-            return Clock.systemUTC();
-        }
-    }
 
     @Autowired
     AccountService accountService;

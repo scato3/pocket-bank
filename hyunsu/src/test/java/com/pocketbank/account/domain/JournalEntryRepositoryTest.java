@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
 import com.pocketbank.CommittedAccounts;
-import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
 import jakarta.persistence.EntityManager;
@@ -29,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
-@Import(TestcontainersConfiguration.class)
+@Import(AccountDomainTestConfig.class)
 class JournalEntryRepositoryTest {
 
     private static final Instant NOW = Instant.parse("2026-11-25T01:02:03.123456789Z");
