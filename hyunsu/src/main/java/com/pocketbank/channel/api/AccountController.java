@@ -93,12 +93,32 @@ class AccountController {
             @NotNull @Positive BigDecimal amount) {}
 
     // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다
+    // enum 도 API 전용을 둔다. 계정계 enum 을 그대로 실으면 계정계에서 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다
+    // 매핑은 default 없는 switch 식이라 계정계에 값이 늘면 여기서 컴파일 오류가 난다(API 값을 정하라는 신호)
     record AccountResponse(
-            String accountNumber, String ownerName, BigDecimal balance, AccountStatus status, Instant openedAt) {
+            String accountNumber, String ownerName, BigDecimal balance, Status status, Instant openedAt) {
 
         static AccountResponse from(AccountResult result) {
             return new AccountResponse(
-                    result.accountNumber(), result.ownerName(), result.balance(), result.status(), result.openedAt());
+                    result.accountNumber(),
+                    result.ownerName(),
+                    result.balance(),
+                    Status.from(result.status()),
+                    result.openedAt());
+        }
+
+        enum Status {
+            ACTIVE,
+            SUSPENDED,
+            CLOSED;
+
+            static Status from(AccountStatus status) {
+                return switch (status) {
+                    case ACTIVE -> ACTIVE;
+                    case SUSPENDED -> SUSPENDED;
+                    case CLOSED -> CLOSED;
+                };
+            }
         }
     }
 
@@ -107,11 +127,27 @@ class AccountController {
         static TransactionsResponse from(TransactionPage page, String nextCursor) {
             return new TransactionsResponse(
                     page.items().stream()
-                            .map(item -> new Item(item.type(), item.amount(), item.postedAt()))
+                            .map(item -> new Item(Type.from(item.type()), item.amount(), item.postedAt()))
                             .toList(),
                     nextCursor);
         }
 
-        record Item(TransactionPage.Type type, BigDecimal amount, Instant postedAt) {}
+        record Item(Type type, BigDecimal amount, Instant postedAt) {}
+
+        enum Type {
+            DEPOSIT,
+            WITHDRAWAL,
+            TRANSFER_IN,
+            TRANSFER_OUT;
+
+            static Type from(TransactionPage.Type type) {
+                return switch (type) {
+                    case DEPOSIT -> DEPOSIT;
+                    case WITHDRAWAL -> WITHDRAWAL;
+                    case TRANSFER_IN -> TRANSFER_IN;
+                    case TRANSFER_OUT -> TRANSFER_OUT;
+                };
+            }
+        }
     }
 }
