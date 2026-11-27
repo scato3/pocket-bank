@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -38,7 +37,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 // 요청을 하나씩 보내는 테스트로는 락 버그가 드러나지 않는다. 같은 계좌에 동시에 보내고 불변식(성공 건수·잔액·대사)을 본다
 // 테스트 트랜잭션을 끈다. 켜 두면 준비한 계좌·입금이 커밋되지 않아 다른 스레드에서 보이지 않는다. 그래서 만든 데이터는 직접 지운다
 @DataJpaTest
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
     TestcontainersConfiguration.class,
     AccountService.class,

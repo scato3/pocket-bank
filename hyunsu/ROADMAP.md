@@ -224,7 +224,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ R1 계정계 운영 코드: `requireText` 일반화 제거(이름 검증 정책 유지), 입금·출금도 `lockAccount`, `AccountNumber.format` 서식, 대사 `GROUP BY a.id`
   - ✅ R2 채널계·공통 운영 코드: `CursorCodec` 불필요한 지역 변수, `json` 오버로드, `CursorProperties`는 검증·시작 실패 정책 유지
   - ✅ R3 계정계 enum과 채널계 응답 enum 분리(명시적 switch 매핑, JSON 값 유지)
-  - ⬜ R4 설정·빌드 정리(미사용 의존성, 기본값과 같은 설정, JaCoCo 중복, 빈 파일), `@AutoConfigureTestDatabase` 제거 후 실제 PostgreSQL 사용 확인
+  - ✅ R4 설정·빌드 정리(미사용 의존성, 기본값과 같은 설정, JaCoCo 중복, 빈 파일), `@AutoConfigureTestDatabase` 제거 후 실제 PostgreSQL 사용 확인
   - ⬜ R5 테스트 공용 컨텍스트 설정(전후 컨텍스트 수·전체 테스트 시간 측정)
   - ⬜ R6 테스트 헬퍼·정리 방식 통합, 호출 횟수 검사 → DB 결과, 파라미터화, auto-commit에 기대 우연히 통과하는 테스트
   - ✅ R7 원장 append-only를 레슨 8a로(트리거와 계정 권한 분리 비교)

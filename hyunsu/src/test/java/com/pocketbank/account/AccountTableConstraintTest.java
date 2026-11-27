@@ -7,7 +7,6 @@ import com.pocketbank.TestcontainersConfiguration;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -16,7 +15,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 // 엔티티를 거치지 않고 SQL 로 넣는다: 앱 코드 검사는 배치·수동 SQL 을 못 막고, DB 제약은 어떤 경로든 막는다
 @JdbcTest
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE) // 없으면 H2 로 바뀐다
 @Import(TestcontainersConfiguration.class)
 class AccountTableConstraintTest {
 

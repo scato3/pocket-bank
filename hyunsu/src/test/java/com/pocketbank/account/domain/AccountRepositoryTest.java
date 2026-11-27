@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.pocketbank.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Instant;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 // domain 패키지에 둔 이유: 리포지토리와 엔티티가 public 이 아니다
 // 테스트 계좌번호는 "T-"로 시작해 실제 발급 형식("100-…")과 구분한다
 @DataJpaTest
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import(TestcontainersConfiguration.class)
 class AccountRepositoryTest {
 
@@ -26,6 +27,18 @@ class AccountRepositoryTest {
 
     @Autowired
     EntityManager entityManager;
+
+    // DB 슬라이스 테스트(@DataJpaTest·@JdbcTest)에 @AutoConfigureTestDatabase 를 두지 않는다. 기본값(NON_TEST)은
+    // @ServiceConnection 컨테이너를 테스트 DB 로 보고 바꾸지 않는다(확인: Boot 4.1.2 소스의 Replace.NON_TEST 설명)
+    // 두 슬라이스는 같은 경로로 DB 를 고르므로 여기 한 곳에서 확인한다. 지금은 임베디드 DB 가 클래스패스에 없어 교체가
+    // 시도되면 컨텍스트가 먼저 실패한다. 이 테스트는 나중에 H2 같은 임베디드 DB 가 의존성으로 들어와 조용히 바뀌는 경우를 잡는다
+    @Test
+    void 테스트_DB는_Testcontainers_PostgreSQL이다(@Autowired DataSource dataSource) throws SQLException {
+        try (Connection connection = dataSource.getConnection()) {
+            assertThat(connection.getMetaData().getDatabaseProductName()).isEqualTo("PostgreSQL");
+            assertThat(connection.getMetaData().getURL()).isEqualTo(TestcontainersConfiguration.jdbcUrl());
+        }
+    }
 
     @Test
     void 시퀀스는_호출할_때마다_더_큰_번호를_준다() {

@@ -11,7 +11,6 @@ import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -24,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 // (확인: AccountApi 에 @Transactional(readOnly = true)를 걸면 개설은 "cannot execute nextval() in a read-only transaction",
 // 입금은 "cannot execute INSERT in a read-only transaction"으로 실패한다)
 @DataJpaTest
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
     TestcontainersConfiguration.class,
     AccountApi.class,

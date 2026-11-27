@@ -21,6 +21,11 @@ public class TestcontainersConfiguration {
             // PGTZ: psql 같은 libpq 클라이언트만 읽는다. JDBC 는 읽지 않고 JVM user.timezone 을 쓴다. compose.yaml 과 맞춘 값
             .withEnv("PGTZ", "UTC");
 
+    // 테스트가 이 컨테이너에 붙었는지 확인할 때 쓴다
+    public static String jdbcUrl() {
+        return POSTGRES.getJdbcUrl();
+    }
+
     @Bean
     @ServiceConnection
     PostgreSQLContainer postgresContainer() {

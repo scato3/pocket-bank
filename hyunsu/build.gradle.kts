@@ -44,7 +44,6 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
-    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.springframework.boot:spring-boot-resttestclient")
     implementation("org.springframework.modulith:spring-modulith-starter-core")
@@ -86,13 +85,16 @@ tasks.bootRun {
 // Q 클래스: QueryDSL 이 만든 코드라 커버리지에서 뺀다(@Generated 라 JaCoCo 가 알아서 빼지만 의도를 드러내려 적는다)
 val jacocoExcludes = listOf("com/pocketbank/PocketBankApplication.class", "com/pocketbank/**/Q*Entity.class")
 
-tasks.jacocoTestReport {
-    dependsOn(tasks.test)
+// 보고서와 커버리지 검사가 같은 범위를 보게 한 곳에서 뺀다
+tasks.withType<JacocoReportBase>().configureEach {
     classDirectories.setFrom(classDirectories.files.map { fileTree(it) { exclude(jacocoExcludes) } })
 }
 
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+}
+
 tasks.jacocoTestCoverageVerification {
-    classDirectories.setFrom(classDirectories.files.map { fileTree(it) { exclude(jacocoExcludes) } })
     violationRules {
         rule {
             limit {
