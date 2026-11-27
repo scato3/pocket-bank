@@ -1,0 +1,119 @@
+package com.pocketbank.account.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.pocketbank.CommittedAccounts;
+import jakarta.persistence.EntityManager;
+import java.math.BigDecimal;
+import java.sql.SQLException;
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+// 원장 차대 검사(V4 지연 트리거)가 운영처럼 커밋할 때 실제로 걸리는지 본다. 테스트 트랜잭션 없이 직접 커밋한다
+// 함정: 커밋 경로 테스트를 @BeforeEach 로 데이터를 넣는 클래스에 두지 않는다. 그 준비가 트랜잭션 밖에서 돌아, 지금은
+// auto-commit 이 꺼져 있어 우연히 버려질 뿐이다(재현 기록: docs/changes/08-review-fixes-6.md). 그래서 @BeforeEach 가 없다
+@DataJpaTest
+@Import(AccountDomainTestConfig.class)
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class JournalCommitTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-25T01:02:03.123456789Z");
+
+    @Autowired
+    JournalEntryRepository journalEntryRepository;
+
+    @Autowired
+    EntityManager entityManager;
+
+    @Autowired
+    JdbcClient jdbcClient;
+
+    @Autowired
+    PlatformTransactionManager transactionManager;
+
+    @Test
+    void 차대가_어긋난_전표는_커밋할_때_거부되고_아무것도_남지_않는다() {
+        // 실패하면 전부 롤백되므로 지울 데이터가 없다
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        String marker = "2001-01-01T00:00:00Z";
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+                    long unbalancedEntryId = jdbcClient
+                            .sql("INSERT INTO journal_entries (entry_type, posted_at)"
+                                    + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ)) RETURNING id")
+                            .param("at", marker)
+                            .query(Long.class)
+                            .single();
+                    insertCashLine(unbalancedEntryId, "DEBIT", "1000");
+                    insertCashLine(unbalancedEntryId, "CREDIT", "900");
+                }))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_journal_entry_balanced");
+
+        assertThat(jdbcClient
+                        .sql("SELECT COUNT(*) FROM journal_entries WHERE posted_at = CAST(:at AS TIMESTAMPTZ)")
+                        .param("at", marker)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    void JPA_트랜잭션에서_DB_차대_검사에_걸리면_커밋할_때_예외가_난다() {
+        // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 금액을 바꿔 DB 트리거만 걸리게 한다
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        String accountNumber = "T-0000000202";
+        try {
+            assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+                        long newAccountId = ((Number) entityManager
+                                        .createNativeQuery(
+                                                "INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                                                        + " VALUES (:no, '홍길동', 'ACTIVE', now()) RETURNING id")
+                                        .setParameter("no", accountNumber)
+                                        .getSingleResult())
+                                .longValue();
+                        JournalEntryEntity saved = journalEntryRepository.save(
+                                JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW));
+                        entityManager.flush();
+                        entityManager
+                                .createNativeQuery("UPDATE journal_lines SET amount = 900"
+                                        + " WHERE journal_entry_id = :id AND side = 'CREDIT'")
+                                .setParameter("id", saved.getId())
+                                .executeUpdate();
+                    }))
+                    // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
+                    // (확인: 메시지 "Unable to commit against JDBC Connection")
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .satisfies(
+                            e -> assertThat(((SQLException) NestedExceptionUtils.getMostSpecificCause(e)).getSQLState())
+                                    .isEqualTo("23514")); // check_violation. V4 가 내는 오류 코드
+
+            // 계좌·전표·줄이 모두 롤백됐다
+            assertThat(CommittedAccounts.count(jdbcClient, accountNumber)).isZero();
+        } finally {
+            // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
+            CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        }
+    }
+
+    private void insertCashLine(long journalEntryId, String side, String amount) {
+        jdbcClient
+                .sql("INSERT INTO journal_lines (journal_entry_id, ledger_account, side, amount)"
+                        + " VALUES (:entryId, 'CASH', :side, CAST(:amount AS NUMERIC))")
+                .param("entryId", journalEntryId)
+                .param("side", side)
+                .param("amount", amount)
+                .update();
+    }
+}

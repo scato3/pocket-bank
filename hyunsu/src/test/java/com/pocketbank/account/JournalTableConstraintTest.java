@@ -13,10 +13,6 @@ import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
@@ -26,9 +22,6 @@ class JournalTableConstraintTest {
 
     @Autowired
     JdbcClient jdbcClient;
-
-    @Autowired
-    PlatformTransactionManager transactionManager;
 
     long accountId;
     long entryId;
@@ -227,35 +220,6 @@ class JournalTableConstraintTest {
                 .update();
 
         checkDeferredConstraintsNow();
-    }
-
-    @Test
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    void 차대가_어긋난_전표는_커밋할_때_거부되고_아무것도_남지_않는다() {
-        // 위 테스트들은 검사 시점을 당겼다. 운영처럼 커밋 시점에 실제로 검사되는지 본다
-        // 실패하면 전부 롤백되므로 지울 데이터가 없다
-        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
-        String marker = "2001-01-01T00:00:00Z";
-
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-                    long unbalancedEntryId = jdbcClient
-                            .sql("INSERT INTO journal_entries (entry_type, posted_at)"
-                                    + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ)) RETURNING id")
-                            .param("at", marker)
-                            .query(Long.class)
-                            .single();
-                    insertLine(unbalancedEntryId, "CASH", null, "DEBIT", "1000");
-                    insertLine(unbalancedEntryId, "CASH", null, "CREDIT", "900");
-                }))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entry_balanced");
-
-        assertThat(jdbcClient
-                        .sql("SELECT COUNT(*) FROM journal_entries WHERE posted_at = CAST(:at AS TIMESTAMPTZ)")
-                        .param("at", marker)
-                        .query(Long.class)
-                        .single())
-                .isZero();
     }
 
     // IMMEDIATE 는 트랜잭션이 끝날 때까지 남아 이후 문장을 하나씩 검사한다. 검사 뒤 DEFERRED 로 돌려 운영과 같게 둔다
