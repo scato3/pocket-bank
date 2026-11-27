@@ -375,6 +375,88 @@ class AccountControllerTest {
         assertThat(balanceOf(from)).isEqualTo("1000");
     }
 
+    @Test
+    void 거래_내역을_커서로_넘기면_최신_거래부터_빠짐없이_한_번씩_나온다() {
+        String account = openAccount();
+        String other = openAccount("김철수");
+        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        expectWithdrawal(account, "{\"amount\": 300}", 200, "SUCCESS");
+        expectTransfer(account, Map.of("toAccountNumber", other, "amount", 200), 200, "SUCCESS");
+        expectTransfer(other, Map.of("toAccountNumber", account, "amount", 100), 200, "SUCCESS");
+
+        String first = expectTransactions(account, "?size=3", 200, "SUCCESS");
+
+        assertThat(JsonPath.<List<String>>read(first, "$.data.items[*].type"))
+                .containsExactly("TRANSFER_IN", "TRANSFER_OUT", "WITHDRAWAL");
+        assertThat(JsonPath.<List<Integer>>read(first, "$.data.items[*].amount"))
+                .containsExactly(100, 200, 300);
+        assertThat(JsonPath.<List<String>>read(first, "$.data.items[*].postedAt"))
+                .allSatisfy(at -> assertThat(at).endsWith("Z"));
+        String cursor = JsonPath.read(first, "$.data.nextCursor");
+        assertThat(cursor).matches("[A-Za-z0-9_-]{50}");
+        // 원장 줄 id·상대 계좌가 응답에 나가지 않는다
+        assertThat(first).doesNotContain("\"id\"").doesNotContain(other);
+
+        // 쪽을 넘기는 사이 새 거래가 들어와도 앞 쪽 거래가 다시 나오지 않는다
+        expectDeposit(account, "{\"amount\": 50}", 200, "SUCCESS");
+        String second = expectTransactions(account, "?size=3&cursor=" + cursor, 200, "SUCCESS");
+
+        assertThat(JsonPath.<List<String>>read(second, "$.data.items[*].type")).containsExactly("DEPOSIT");
+        assertThat(JsonPath.<List<Integer>>read(second, "$.data.items[*].amount"))
+                .containsExactly(1000);
+        assertThat(JsonPath.<Object>read(second, "$.data.nextCursor")).isNull();
+    }
+
+    @Test
+    void 거래가_없는_계좌는_빈_목록과_null_커서를_돌려준다() {
+        String body = expectTransactions(openAccount(), "", 200, "SUCCESS");
+
+        assertThat(JsonPath.<List<Object>>read(body, "$.data.items")).isEmpty();
+        assertThat(JsonPath.<Object>read(body, "$.data.nextCursor")).isNull();
+    }
+
+    @Test
+    void 다른_계좌에서_받은_커서를_쓰면_400_INVALID_CURSOR를_돌려준다() {
+        String account = openAccount();
+        String other = openAccount("김철수");
+        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        expectDeposit(account, "{\"amount\": 2000}", 200, "SUCCESS");
+        expectDeposit(other, "{\"amount\": 3000}", 200, "SUCCESS");
+        String cursor = JsonPath.read(expectTransactions(account, "?size=1", 200, "SUCCESS"), "$.data.nextCursor");
+
+        String body = expectTransactions(other, "?size=1&cursor=" + cursor, 400, "INVALID_CURSOR");
+
+        assertThat(JsonPath.<String>read(body, "$.message")).isEqualTo("거래 내역을 처음부터 다시 조회해 주세요");
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(body).doesNotContain(other).doesNotContain(cursor);
+    }
+
+    @ParameterizedTest
+    // 빈 값, 원장 줄 id 를 그대로 넣은 값, Base64 가 아닌 값, 길이가 맞지 않는 값
+    @ValueSource(strings = {"", "1", "123456789", "!!!", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
+    void 위조하거나_잘못된_커서는_400_INVALID_CURSOR를_돌려준다(String cursor) {
+        String account = openAccount();
+        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        expectTransactions(account, "?cursor=" + cursor, 400, "INVALID_CURSOR");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1", "101", "abc"})
+    void 쪽_크기가_1에서_100_사이가_아니면_400_INVALID_REQUEST를_돌려준다(String size) {
+        String account = openAccount();
+
+        expectTransactions(account, "?size=" + size, 400, "INVALID_REQUEST");
+    }
+
+    @Test
+    void 없는_계좌의_거래_내역은_404_ACCOUNT_NOT_FOUND를_돌려준다() {
+        String body = expectTransactions("100-9999999999", "", 404, "ACCOUNT_NOT_FOUND");
+
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(body).doesNotContain("100-9999999999");
+    }
+
     private String openAccount() {
         return openAccount("홍길동");
     }
@@ -441,6 +523,21 @@ class AccountControllerTest {
                 .uri("/api/accounts/{accountNumber}/transfers", from)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(status)
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+        assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo(code);
+        return response;
+    }
+
+    // query 는 "?size=3&cursor=..." 모양. 커서는 Base64URL 이라 인코딩 없이 붙인다
+    private String expectTransactions(String accountNumber, String query, int status, String code) {
+        String response = restTestClient
+                .get()
+                .uri("/api/accounts/" + accountNumber + "/transactions" + query)
                 .exchange()
                 .expectStatus()
                 .isEqualTo(status)

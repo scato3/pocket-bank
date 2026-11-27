@@ -22,8 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class TransactionHistoryQuery {
 
-    static final int MAX_PAGE_SIZE = 100;
-
     private static final QJournalLineEntity line = QJournalLineEntity.journalLineEntity;
     private static final QJournalEntryEntity entry = QJournalEntryEntity.journalEntryEntity;
 
@@ -39,8 +37,8 @@ public class TransactionHistoryQuery {
     @Transactional(readOnly = true)
     public TransactionPage findPage(String accountNumber, Long cursor, int size) {
         // 0 이면 빈 쪽에서 마지막 줄을 꺼내다 실패하고, 음수면 QueryDSL 이 limit 에서 예외를 던진다. 고객 입력 검증은 채널계가 먼저 한다
-        if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new IllegalArgumentException("size must be between 1 and " + MAX_PAGE_SIZE);
+        if (size < 1 || size > TransactionPage.MAX_SIZE) {
+            throw new IllegalArgumentException("size must be between 1 and " + TransactionPage.MAX_SIZE);
         }
         // 읽기만 하므로 락 없이 찾는다(잔액을 바꾸는 곳만 락 조회를 쓴다)
         long accountId = accountRepository

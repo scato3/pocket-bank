@@ -1,7 +1,7 @@
 # 07. 거래 내역 조회 — 오프셋과 커서 페이징
 
-- 진행: ①·②(`0627129`) 커밋. ③-a 커서 암호화 완료(커밋 전). ③-b HTTP API가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 183개 통과(③-a 기준)
+- 진행: ①·②(`0627129`), ③-a(`da0903f`) 커밋. ③-b HTTP API 완료(커밋 전). 레슨 7 완료
+- 검증: `./gradlew check` 종료 코드 0, 테스트 197개 통과(③-b 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `07-transaction-history-1.md`부터 있다
 
@@ -14,6 +14,7 @@
 | ① | `TransactionHistoryQuery`(QueryDSL): 계좌의 고객예금 원장 줄을 최근 것부터, 줄 id 커서로 한 쪽씩 | 쪽을 넘기는 사이 새 거래가 들어와도 같은 거래가 두 번 보이거나 빠지지 않는다 |
 | ② | 인덱스 후보 6개를 줄 300만 건에서 측정 → V8 `(account_id, id DESC) WHERE account_id IS NOT NULL`, 기존 `(account_id)` 삭제 | 몰린 계좌의 거래 내역이 일반 계획에서 437 ms(전부 읽고 정렬) → 0.06 ms. 인덱스는 21 MB → 52 MB로 커진다(같은 속도의 후보 중에서는 가장 작다) |
 | ③-a | `CursorCodec`: 원장 줄 id 커서를 AES-256-GCM 불투명 문자열로, 계좌번호를 AAD에. 키는 환경변수로만, 틀리면 앱 시작 실패 | 쪽 사이 간격으로 은행 전체 거래량을 짐작하지 못하고, 다른 계좌 커서·고친 커서는 400 |
+| ③-b | `GET /api/accounts/{accountNumber}/transactions?cursor=&size=`: 커서 없으면 첫 쪽, 응답의 `nextCursor`로 다음 쪽. 쪽 크기 1~100(`TransactionPage.MAX_SIZE`) | 고객이 "더 보기"로 거래를 빠짐없이 한 번씩 본다. 잘못된 쪽 크기가 500 이 아니라 400 |
 
 ---
 
@@ -227,6 +228,36 @@ AAD  = 버전 + 계좌번호
 - 커서 암호화는 인증·인가를 대신하지 않는다. 지금은 계좌번호만 알면 누구나 그 계좌의 첫 쪽을 볼 수 있다. 막는 일은 레슨 22(인증·계좌 소유자 확인)다.
 - 별도 저장소(Redis 등)에 커서를 저장하지 않는다. 커서 자체에 필요한 정보가 다 들어 있다.
 
+### 2-6. 거래 내역 HTTP API (③-b)
+
+```
+GET /api/accounts/100-0000000001/transactions?size=3
+→ 200 {"code":"SUCCESS","data":{"items":[{"type":"TRANSFER_IN","amount":100,"postedAt":"2026-11-27T03:41:07.123456Z"}, …],
+                                 "nextCursor":"AQ3k…(50글자)"}}
+GET /api/accounts/100-0000000001/transactions?size=3&cursor=AQ3k…
+→ 200 {… "items":[{"type":"DEPOSIT","amount":1000,…}], "nextCursor":null}
+```
+
+```java
+@GetMapping("/{accountNumber}/transactions")
+ApiResponse<TransactionsResponse> transactions(
+        @PathVariable String accountNumber,
+        @RequestParam(required = false) String cursor,
+        @RequestParam(defaultValue = "20") @Min(1) @Max(TransactionPage.MAX_SIZE) int size) {
+    Long lineId = cursor == null ? null : cursorCodec.decode(accountNumber, cursor);
+    TransactionPage page = accountApi.transactions(accountNumber, lineId, size);
+    String nextCursor = page.nextCursor() == null ? null : cursorCodec.encode(accountNumber, page.nextCursor());
+    return ApiResponse.success(TransactionsResponse.from(page, nextCursor));
+}
+```
+
+- **흐름:** 채널계 컨트롤러 → (커서 복호화) → 계정계 정문 `AccountApi.transactions` → `TransactionHistoryQuery.findPage`(읽기 전용 트랜잭션) → (다음 커서 암호화) → 응답. 계정계는 커서가 암호화된다는 걸 모른다. 숫자 줄 id만 주고받는다.
+- **"커서 없음"과 "잘못된 커서"는 다르다:** 파라미터가 아예 없으면(`null`) 첫 쪽이다. `?cursor=`처럼 빈 값을 보내면 잘못된 커서로 400이다. 클라이언트는 `nextCursor`가 `null`이면 "더 보기"를 숨기고, 파라미터를 빼고 보낸다.
+- **쪽 크기 검증을 왜 채널계에서 또 하나:** 계정계도 1~100을 검사하지만 그건 "서버 코드가 잘못 불렀다"는 불변식이라 `IllegalArgumentException` → 500 + ERROR 로그다. 고객이 `size=0`을 보낸 건 서버 장애가 아니라 잘못된 요청이니 채널계가 먼저 400으로 거른다(재현: 검증 없이 500이 났다). 상한 값은 `TransactionPage.MAX_SIZE` 하나를 두 곳이 같이 쓴다. 따로 적어 두면 한쪽만 바뀌었을 때 다시 500이 난다.
+- **`@Validated` 없이 검증이 되는 이유:** Spring 6.1부터 컨트롤러 메서드 파라미터에 `@Min` 같은 제약이 있으면 MVC가 스스로 검증하고 `HandlerMethodValidationException`을 던진다. 전역 처리기의 부모(`ResponseEntityExceptionHandler`)가 이걸 400으로 바꾸고, 우리 처리기가 `INVALID_REQUEST`로 감싼다(테스트로 확인). 클래스에 `@Validated`를 붙이면 AOP 방식 검증으로 바뀌어 `ConstraintViolationException`이 처리기 없이 500이 될 수 있다는 지적이 있었다(서브 에이전트, 확인 안 함).
+- **응답 모양:** 계정계 `TransactionPage`를 그대로 내보내지 않고 `TransactionsResponse`로 옮긴다(`AccountResponse`와 같은 이유). 시각은 `Instant`라 `Z`가 붙는다. 이체 상대 계좌는 싣지 않는다.
+- **하지 않은 것:** 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22). 기간·종류 필터는 필요해질 때 QueryDSL 조건으로 더한다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -235,6 +266,9 @@ AAD  = 버전 + 계좌번호
 |---|---|---|
 | 오프셋 페이징: 첫 쪽을 본 뒤 새 입금이 들어오고 둘째 쪽을 읽자 `["300", "200", "200", "100"]` | 줄 id 커서 페이징 | `["300", "200", "100"]` |
 | 기존 `(account_id)` 인덱스: 몰린 계좌(30만 줄) 첫 쪽이 일반 계획에서 437 ms(전부 읽고 정렬) | V8 `(account_id, id DESC) WHERE account_id IS NOT NULL` | 0.06 ms, 정렬 없음 |
+| 커서 변조: 글자 하나 바꾸기 테스트가 약 25% 확률로 통과 못 함(같은 바이트로 풀림) | 바이트 바꾸기 + 다시 인코딩해 같은 문자열만 받기 | 5번 다시 돌려 모두 통과 |
+| 거래 내역 API 없음: 테스트 13개가 404 | `GET /{accountNumber}/transactions` | 통과 |
+| 쪽 크기 검증 없이 `size=0`·`-1`·`101`이 500 + ERROR 로그 | `@Min(1) @Max(TransactionPage.MAX_SIZE)` | 400 `INVALID_REQUEST` |
 
 ---
 
@@ -260,3 +294,6 @@ id 순서가 커밋 순서와 같아야 합니다. 시퀀스 번호는 트랜잭
 
 **Q7. 페이징 커서에 내부 id를 그대로 내보내면 왜 문제인가요? 어떻게 감췄나요?**
 은행 전체에서 늘어나는 id라 두 커서의 차이로 거래량을 짐작할 수 있고, 값을 바꿔 보내 다른 위치를 찔러 볼 수도 있습니다. Base64는 디코딩하면 그대로 보여 소용이 없어서, 줄 id를 AES-256-GCM으로 암호화했습니다. 매번 새 nonce를 써서 같은 위치도 다른 커서가 되고, 계좌번호를 AAD에 넣어 다른 계좌에서 받은 커서는 인증 태그가 맞지 않아 거부됩니다. 키는 환경변수로만 받고 앱 시작 때 형식을 검사합니다. 다만 이건 커서를 읽거나 고치지 못하게 할 뿐, 남의 계좌 내역을 보는 것을 막는 인증·인가는 따로 필요합니다.
+
+**Q8. 같은 검증(쪽 크기 1~100)을 채널계와 계정계에서 두 번 하는 이유는?**
+의미가 다르기 때문입니다. 채널계 검증은 고객이 보낸 값을 거르는 것이라 400으로 "요청을 고쳐 달라"고 답합니다. 계정계 검사는 다른 서버 코드가 잘못 불렀을 때 막는 마지막 방어선이라 예외를 던지고 500으로 장애를 알립니다. 실제로 채널계 검증을 빼 보니 `size=0`이 500과 ERROR 로그로 나가, 고객 실수가 장애 알림처럼 보였습니다. 대신 상한 값은 계정계 공개 상수 하나를 두 곳이 같이 써서, 값이 어긋날 일을 없앴습니다.

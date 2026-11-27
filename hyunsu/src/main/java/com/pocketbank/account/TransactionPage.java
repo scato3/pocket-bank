@@ -8,6 +8,9 @@ import java.util.List;
 // nextCursor 는 원장 줄 id(내부 id)다. 은행 전체 거래량을 짐작할 수 있어 외부에 내보낼 모양은 채널계에서 정한다(레슨 7 ③)
 public record TransactionPage(List<Item> items, Long nextCursor) {
 
+    // 쪽 크기 상한. 채널계 요청 검증(@Max)과 계정계 검사가 같은 값을 쓴다
+    public static final int MAX_SIZE = 100;
+
     public TransactionPage {
         items = List.copyOf(items);
     }

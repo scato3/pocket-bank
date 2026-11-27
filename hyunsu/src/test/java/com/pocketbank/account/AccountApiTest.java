@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.pocketbank.CommittedAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.domain.AccountService;
+import com.pocketbank.account.domain.TransactionHistoryQuery;
 import java.math.BigDecimal;
 import java.time.Clock;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,13 @@ import org.springframework.transaction.annotation.Transactional;
 // 입금은 "cannot execute INSERT in a read-only transaction"으로 실패한다)
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfiguration.class, AccountApi.class, AccountService.class, AccountApiTest.ClockConfig.class})
+@Import({
+    TestcontainersConfiguration.class,
+    AccountApi.class,
+    AccountService.class,
+    TransactionHistoryQuery.class,
+    AccountApiTest.ClockConfig.class
+})
 class AccountApiTest {
 
     @TestConfiguration
@@ -87,6 +94,30 @@ class AccountApiTest {
                             .query(Long.class)
                             .single())
                     .isEqualTo(1L);
+        } finally {
+            deleteCommitted(accountNumber);
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 정문으로_커밋된_거래_내역을_커서로_넘겨_읽는다() {
+        String accountNumber = accountApi.open("홍길동").accountNumber();
+        try {
+            accountApi.deposit(accountNumber, new BigDecimal("1000"));
+            accountApi.withdraw(accountNumber, new BigDecimal("300"));
+
+            TransactionPage first = accountApi.transactions(accountNumber, null, 1);
+            TransactionPage second = accountApi.transactions(accountNumber, first.nextCursor(), 1);
+
+            assertThat(first.items())
+                    .extracting(TransactionPage.Item::type)
+                    .containsExactly(TransactionPage.Type.WITHDRAWAL);
+            assertThat(first.nextCursor()).isNotNull();
+            assertThat(second.items())
+                    .extracting(TransactionPage.Item::type)
+                    .containsExactly(TransactionPage.Type.DEPOSIT);
+            assertThat(second.nextCursor()).isNull();
         } finally {
             deleteCommitted(accountNumber);
         }

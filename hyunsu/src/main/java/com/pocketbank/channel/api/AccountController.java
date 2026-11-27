@@ -3,19 +3,25 @@ package com.pocketbank.channel.api;
 import com.pocketbank.account.AccountApi;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
+import com.pocketbank.account.TransactionPage;
 import com.pocketbank.shared.ApiResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -24,9 +30,11 @@ import org.springframework.web.bind.annotation.RestController;
 class AccountController {
 
     private final AccountApi accountApi;
+    private final CursorCodec cursorCodec;
 
-    AccountController(AccountApi accountApi) {
+    AccountController(AccountApi accountApi, CursorCodec cursorCodec) {
         this.accountApi = accountApi;
+        this.cursorCodec = cursorCodec;
     }
 
     @PostMapping
@@ -58,6 +66,20 @@ class AccountController {
                 AccountResponse.from(accountApi.transfer(accountNumber, request.toAccountNumber(), request.amount())));
     }
 
+    // 커서가 없으면 최근 거래부터. 다음 쪽은 응답의 nextCursor 를 그대로 보낸다
+    // size 를 여기서 거르지 않으면 계정계 검사(IllegalArgumentException)가 500 으로 나간다(재현 기록: 07-transaction-history-3b.md)
+    // 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22)
+    @GetMapping("/{accountNumber}/transactions")
+    ApiResponse<TransactionsResponse> transactions(
+            @PathVariable String accountNumber,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(TransactionPage.MAX_SIZE) int size) {
+        Long lineId = cursor == null ? null : cursorCodec.decode(accountNumber, cursor);
+        TransactionPage page = accountApi.transactions(accountNumber, lineId, size);
+        String nextCursor = page.nextCursor() == null ? null : cursorCodec.encode(accountNumber, page.nextCursor());
+        return ApiResponse.success(TransactionsResponse.from(page, nextCursor));
+    }
+
     record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
 
     // 아래 요청 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
@@ -78,5 +100,18 @@ class AccountController {
             return new AccountResponse(
                     result.accountNumber(), result.ownerName(), result.balance(), result.status(), result.openedAt());
         }
+    }
+
+    record TransactionsResponse(List<Item> items, String nextCursor) {
+
+        static TransactionsResponse from(TransactionPage page, String nextCursor) {
+            return new TransactionsResponse(
+                    page.items().stream()
+                            .map(item -> new Item(item.type(), item.amount(), item.postedAt()))
+                            .toList(),
+                    nextCursor);
+        }
+
+        record Item(TransactionPage.Type type, BigDecimal amount, Instant postedAt) {}
     }
 }

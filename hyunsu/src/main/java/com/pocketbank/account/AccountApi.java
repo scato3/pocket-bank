@@ -1,6 +1,7 @@
 package com.pocketbank.account;
 
 import com.pocketbank.account.domain.AccountService;
+import com.pocketbank.account.domain.TransactionHistoryQuery;
 import java.math.BigDecimal;
 import org.springframework.stereotype.Component;
 
@@ -11,9 +12,11 @@ import org.springframework.stereotype.Component;
 public class AccountApi {
 
     private final AccountService accountService;
+    private final TransactionHistoryQuery transactionHistoryQuery;
 
-    AccountApi(AccountService accountService) {
+    AccountApi(AccountService accountService, TransactionHistoryQuery transactionHistoryQuery) {
         this.accountService = accountService;
+        this.transactionHistoryQuery = transactionHistoryQuery;
     }
 
     public AccountResult open(String ownerName) {
@@ -30,5 +33,9 @@ public class AccountApi {
 
     public AccountResult transfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
         return accountService.transfer(fromAccountNumber, toAccountNumber, amount);
+    }
+
+    public TransactionPage transactions(String accountNumber, Long cursor, int size) {
+        return transactionHistoryQuery.findPage(accountNumber, cursor, size);
     }
 }
