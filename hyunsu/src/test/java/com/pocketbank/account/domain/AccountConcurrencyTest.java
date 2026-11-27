@@ -8,6 +8,7 @@ import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -26,6 +27,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -73,10 +75,16 @@ class AccountConcurrencyTest {
 
     String accountNumber;
 
+    // 이체 상대 계좌도 커밋되므로 따로 지운다
+    String otherAccountNumber;
+
     @AfterEach
     void 커밋된_계좌_지우기() {
         if (accountNumber != null) {
             CommittedAccounts.delete(jdbcClient, transactionManager, accountNumber);
+        }
+        if (otherAccountNumber != null) {
+            CommittedAccounts.delete(jdbcClient, transactionManager, otherAccountNumber);
         }
     }
 
@@ -165,6 +173,56 @@ class AccountConcurrencyTest {
         assertThat(entryCount("WITHDRAWAL")).isZero();
     }
 
+    @Test
+    @Timeout(120)
+    void 양방향_이체_100건을_동시에_보내도_데드락_없이_합계가_그대로다() throws Exception {
+        accountNumber = accountService.open("홍길동").accountNumber();
+        otherAccountNumber = accountService.open("김철수").accountNumber();
+        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        accountService.deposit(otherAccountNumber, new BigDecimal("10000"));
+        int transfers = 100; // 스레드 REQUESTS(8)개가 나눠 처리한다
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(transfers);
+        ExecutorService pool = Executors.newFixedThreadPool(REQUESTS);
+        try {
+            for (int i = 0; i < transfers; i++) {
+                // 절반은 A→B, 절반은 B→A
+                String from = i % 2 == 0 ? accountNumber : otherAccountNumber;
+                String to = i % 2 == 0 ? otherAccountNumber : accountNumber;
+                pool.submit(() -> {
+                    try {
+                        start.await();
+                        accountService.transfer(from, to, new BigDecimal("100"));
+                    } catch (Throwable e) {
+                        errors.add(e);
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            }
+            start.countDown();
+            assertThat(done.await(90, TimeUnit.SECONDS)).as("모든 이체가 끝남").isTrue();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(errors).extracting(AccountConcurrencyTest::describe).isEmpty();
+        // 양방향 50건씩이라 두 계좌 모두 처음 잔액으로 돌아온다
+        assertThat(balance()).isEqualTo("10000");
+        assertThat(balanceOf(otherAccountNumber)).isEqualTo("10000");
+        assertThat(entryCount("TRANSFER")).isEqualTo(transfers);
+        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch())
+                .doesNotContain(accountNumber, otherAccountNumber);
+    }
+
+    // 데드락(40P01)과 락 대기 초과(55P03)가 같은 예외 클래스라 SQLState 를 함께 보여 준다
+    private static String describe(Throwable e) {
+        String sqlState =
+                NestedExceptionUtils.getMostSpecificCause(e) instanceof SQLException sql ? sql.getSQLState() : "-";
+        return e.getClass().getSimpleName() + "(" + sqlState + ")";
+    }
+
     // 모든 요청을 준비시킨 뒤 한 번에 출발시킨다. 요청 안에서 난 예외를 모아 돌려준다
     private List<Throwable> runConcurrently(Runnable request) throws InterruptedException {
         ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
@@ -197,9 +255,13 @@ class AccountConcurrencyTest {
     }
 
     private String balance() {
+        return balanceOf(accountNumber);
+    }
+
+    private String balanceOf(String number) {
         return jdbcClient
                 .sql("SELECT balance::text FROM accounts WHERE account_number = :no")
-                .param("no", accountNumber)
+                .param("no", number)
                 .query(String.class)
                 .single();
     }

@@ -309,6 +309,112 @@ class AccountServiceTest {
         verify(journalEntryRepository, never()).save(any());
     }
 
+    @Test
+    void 이체하면_보내는_계좌는_줄고_받는_계좌는_늘고_전표가_하나_남는다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("1000"));
+
+        AccountResult result = accountService.transfer(from, to, new BigDecimal("300"));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(result.accountNumber()).isEqualTo(from); // 보내는 계좌의 결과를 돌려준다
+        assertThat(result.balance()).isEqualByComparingTo("700");
+        assertThat(balanceOf(accountIdOf(from))).isEqualTo("700");
+        assertThat(balanceOf(accountIdOf(to))).isEqualTo("300");
+        assertThat(journalLinesOf(accountIdOf(to)))
+                .containsExactly("CUSTOMER_DEPOSIT:DEBIT:300", "CUSTOMER_DEPOSIT:CREDIT:300");
+    }
+
+    @Test
+    void 같은_계좌로는_이체할_수_없다() {
+        String account = accountService.open("홍길동").accountNumber();
+        accountService.deposit(account, new BigDecimal("1000"));
+
+        assertThatThrownBy(() -> accountService.transfer(account, account, new BigDecimal("300")))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(ErrorCode.SAME_ACCOUNT_TRANSFER));
+
+        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+    }
+
+    @Test
+    void 잔액보다_큰_이체는_INSUFFICIENT_BALANCE이고_두_계좌_모두_그대로다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        accountService.deposit(from, new BigDecimal("1000"));
+
+        assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("1001")))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
+        entityManager.flush();
+
+        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+        assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
+        assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
+    }
+
+    @Test
+    void 없는_계좌와는_이체할_수_없다() {
+        String account = accountService.open("홍길동").accountNumber();
+        accountService.deposit(account, new BigDecimal("1000"));
+
+        // 100-0000000000 은 발급되지 않는 번호(시퀀스는 1부터)라 먼저 잠그는 쪽이 없는 경우도 탄다
+        for (String[] pair : new String[][] {{account, "100-9999999999"}, {"100-0000000000", account}}) {
+            assertThatThrownBy(() -> accountService.transfer(pair[0], pair[1], new BigDecimal("300")))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                            .isEqualTo(ErrorCode.ACCOUNT_NOT_FOUND));
+        }
+        verify(journalEntryRepository, times(1)).save(any()); // 입금분만
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 받는_계좌가_한도를_넘으면_이미_줄인_보내는_계좌도_롤백된다() {
+        // 보내는 쪽 withdraw 가 끝난 뒤 받는 쪽 deposit 에서 실패하는 유일한 경로. 커밋 경로라야 롤백을 확인할 수 있다
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        try {
+            accountService.deposit(from, new BigDecimal("1000"));
+            accountService.deposit(to, new BigDecimal("9999999999999999999"));
+
+            assertThatThrownBy(() -> accountService.transfer(from, to, BigDecimal.ONE))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                            .isEqualTo(ErrorCode.BALANCE_LIMIT_EXCEEDED));
+
+            assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
+            assertThat(balanceOf(accountIdOf(to))).isEqualTo("9999999999999999999");
+            assertThat(journalLineCountOf(accountIdOf(from))).isEqualTo(1L); // 입금분만
+        } finally {
+            CommittedAccounts.delete(jdbcClient, transactionManager, from);
+            CommittedAccounts.delete(jdbcClient, transactionManager, to);
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 이체_원장_저장이_실패하면_두_계좌_모두_그대로다() {
+        String from = accountService.open("홍길동").accountNumber();
+        String to = accountService.open("김철수").accountNumber();
+        try {
+            accountService.deposit(from, new BigDecimal("1000"));
+            doThrow(new IllegalStateException("원장 저장 실패"))
+                    .when(journalEntryRepository)
+                    .save(any());
+
+            assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("300")))
+                    .isInstanceOf(IllegalStateException.class);
+
+            assertThat(balanceOf(accountIdOf(from))).isEqualTo("1000");
+            assertThat(balanceOf(accountIdOf(to))).isEqualTo("0");
+            assertThat(journalLineCountOf(accountIdOf(to))).isZero();
+        } finally {
+            CommittedAccounts.delete(jdbcClient, transactionManager, from);
+            CommittedAccounts.delete(jdbcClient, transactionManager, to);
+        }
+    }
+
     private List<String> journalLinesOf(long accountId) {
         return jdbcClient
                 .sql("SELECT l.ledger_account || ':' || l.side || ':' || l.amount FROM journal_lines l"

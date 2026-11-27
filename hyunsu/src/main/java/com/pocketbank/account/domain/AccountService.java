@@ -61,6 +61,33 @@ public class AccountService {
         return toResult(account);
     }
 
+    // 두 계좌를 요청 방향이 아니라 계좌번호 순서로 잠근다. 요청 방향대로 잠그면 A→B 와 B→A 가 서로 상대가 쥔 락을
+    // 기다려 데드락이 난다(재현 기록: docs/changes/06-transfer-2.md, 양방향 100건 중 82건 40P01)
+    // 순서는 모든 거래가 같기만 하면 된다. 잠그기 전에는 id 를 모르니 유일한 계좌번호를 쓴다
+    // 함정: 여러 계좌를 잠그는 곳은 모두 계좌번호 순서를 쓴다. id 순서는 계좌번호 순서와 다를 수 있어 섞으면 다시 데드락이 난다
+    @Transactional
+    public AccountResult transfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+        if (fromAccountNumber.equals(toAccountNumber)) {
+            throw new BusinessException(ErrorCode.SAME_ACCOUNT_TRANSFER);
+        }
+        boolean senderFirst = fromAccountNumber.compareTo(toAccountNumber) < 0;
+        AccountEntity first = lockAccount(senderFirst ? fromAccountNumber : toAccountNumber);
+        AccountEntity second = lockAccount(senderFirst ? toAccountNumber : fromAccountNumber);
+        AccountEntity sender = senderFirst ? first : second;
+        AccountEntity receiver = senderFirst ? second : first;
+        BigDecimal won = sender.withdraw(amount);
+        receiver.deposit(won);
+        journalEntryRepository.save(
+                JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, Instant.now(clock)));
+        return toResult(sender);
+    }
+
+    private AccountEntity lockAccount(String accountNumber) {
+        return accountRepository
+                .findForUpdateByAccountNumber(accountNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
+    }
+
     // 엔티티 getter 가 이 패키지 안에서만 보이므로 결과 객체로의 변환은 여기서 한다
     private static AccountResult toResult(AccountEntity account) {
         return new AccountResult(

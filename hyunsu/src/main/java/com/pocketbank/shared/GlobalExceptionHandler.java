@@ -29,7 +29,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     // 락 대기 상한(lock_timeout, 55P03)을 넘기면 CannotAcquireLockException 이 온다(AccountConcurrencyTest 가 확인)
-    // 데드락(40P01)도 소스상 같은 예외로 온다(실행 확인은 레슨 6). 클래스 이름이 같아 SQLState 로 둘을 구분한다
+    // 데드락(40P01)도 같은 예외로 온다(확인: 레슨 6 ② 재현, docs/changes/06-transfer-2.md). 클래스 이름이 같아 SQLState 로 둘을 구분한다
     // 서버 버그가 아니라 혼잡이라 ERROR 대신 WARN 이다. 예외 메시지에는 SQL 이 있어 응답·로그에 싣지 않는다
     @ExceptionHandler(PessimisticLockingFailureException.class)
     ResponseEntity<Object> handleLockConflict(PessimisticLockingFailureException e) {
