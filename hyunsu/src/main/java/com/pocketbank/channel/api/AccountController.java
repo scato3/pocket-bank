@@ -66,6 +66,24 @@ class AccountController {
                 AccountResponse.from(accountApi.transfer(accountNumber, request.toAccountNumber(), request.amount())));
     }
 
+    // 상태 변경은 동작마다 경로를 둔다. 전이마다 규칙이 달라(해지는 잔액 0원) PATCH {status} 로 값만 바꾸는 모양이 맞지 않고,
+    // DELETE /accounts/{no} 는 계좌 행을 지우는 것으로 읽히는데 해지는 원장을 남긴다
+    // 인증이 없어 계좌번호만 알면 누구나 정지·해지한다. 실제로는 정지는 은행 직원·사고 신고, 해지는 본인 인증 뒤에 한다(레슨 22)
+    @PostMapping("/{accountNumber}/suspend")
+    ApiResponse<AccountResponse> suspend(@PathVariable String accountNumber) {
+        return ApiResponse.success(AccountResponse.from(accountApi.suspend(accountNumber)));
+    }
+
+    @PostMapping("/{accountNumber}/reactivate")
+    ApiResponse<AccountResponse> reactivate(@PathVariable String accountNumber) {
+        return ApiResponse.success(AccountResponse.from(accountApi.reactivate(accountNumber)));
+    }
+
+    @PostMapping("/{accountNumber}/close")
+    ApiResponse<AccountResponse> close(@PathVariable String accountNumber) {
+        return ApiResponse.success(AccountResponse.from(accountApi.close(accountNumber)));
+    }
+
     // 커서가 없으면 최근 거래부터. 다음 쪽은 응답의 nextCursor 를 그대로 보낸다
     // size 를 여기서 거르지 않으면 계정계 검사(IllegalArgumentException)가 500 으로 나간다(재현 기록: 07-transaction-history-3b.md)
     // 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22)

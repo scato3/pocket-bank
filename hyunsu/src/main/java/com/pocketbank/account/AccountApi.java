@@ -35,6 +35,18 @@ public class AccountApi {
         return accountService.transfer(fromAccountNumber, toAccountNumber, amount);
     }
 
+    public AccountResult suspend(String accountNumber) {
+        return accountService.suspend(accountNumber);
+    }
+
+    public AccountResult reactivate(String accountNumber) {
+        return accountService.reactivate(accountNumber);
+    }
+
+    public AccountResult close(String accountNumber) {
+        return accountService.close(accountNumber);
+    }
+
     public TransactionPage transactions(String accountNumber, Long cursor, int size) {
         return transactionHistoryQuery.findPage(accountNumber, cursor, size);
     }

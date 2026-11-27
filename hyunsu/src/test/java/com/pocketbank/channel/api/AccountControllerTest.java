@@ -433,6 +433,69 @@ class AccountControllerTest {
         assertThat(body).doesNotContain("100-9999999999");
     }
 
+    @Test
+    void 정지하면_출금은_422_입금은_200이고_정지를_풀면_다시_출금된다() {
+        String account = openAccount();
+        deposit(account, "1000");
+
+        String suspended = expectStatusChange(account, "suspend", 200, "SUCCESS");
+        assertThat(JsonPath.<String>read(suspended, "$.data.status")).isEqualTo("SUSPENDED");
+        expectWithdrawal(account, "{\"amount\": 100}", 422, "ACCOUNT_SUSPENDED");
+        deposit(account, "500");
+
+        String reactivated = expectStatusChange(account, "reactivate", 200, "SUCCESS");
+        assertThat(JsonPath.<String>read(reactivated, "$.data.status")).isEqualTo("ACTIVE");
+        expectWithdrawal(account, "{\"amount\": 100}", 200, "SUCCESS");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1400");
+    }
+
+    @Test
+    void 해지한_계좌는_입금도_이체_받기도_안_되지만_거래_내역은_볼_수_있다() {
+        String account = openAccount();
+        String sender = openAccount("김철수");
+        deposit(account, "1000");
+        expectWithdrawal(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        deposit(sender, "1000");
+
+        String closed = expectStatusChange(account, "close", 200, "SUCCESS");
+
+        assertThat(JsonPath.<String>read(closed, "$.data.status")).isEqualTo("CLOSED");
+        expectDeposit(account, "{\"amount\": 100}", 422, "ACCOUNT_CLOSED");
+        expectTransfer(sender, Map.of("toAccountNumber", account, "amount", 100), 422, "TRANSFER_RECEIVER_CLOSED");
+        String history = expectTransactions(account, "", 200, "SUCCESS");
+        assertThat(JsonPath.<List<String>>read(history, "$.data.items[*].type"))
+                .containsExactly("WITHDRAWAL", "DEPOSIT");
+    }
+
+    @Test
+    void 잔액이_남은_계좌를_해지하면_422_ACCOUNT_BALANCE_REMAINING이고_계좌는_그대로다() {
+        String account = openAccount();
+        deposit(account, "1");
+
+        expectStatusChange(account, "close", 422, "ACCOUNT_BALANCE_REMAINING");
+        expectWithdrawal(account, "{\"amount\": 1}", 200, "SUCCESS");
+    }
+
+    @ParameterizedTest
+    // 정상 계좌를 정지 해제, 정지 계좌를 다시 정지, 정지 계좌를 해지(정지를 먼저 푼다), 해지 계좌를 정지 해제
+    @CsvSource({"reactivate, ''", "suspend, suspend", "close, suspend", "reactivate, close"})
+    void 허용하지_않는_상태_변경은_422_INVALID_STATUS_TRANSITION을_돌려준다(String action, String before) {
+        String account = openAccount();
+        if (!before.isEmpty()) {
+            expectStatusChange(account, before, 200, "SUCCESS");
+        }
+
+        expectStatusChange(account, action, 422, "INVALID_STATUS_TRANSITION");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"suspend", "reactivate", "close"})
+    void 없는_계좌의_상태를_바꾸면_404_ACCOUNT_NOT_FOUND이고_계좌번호가_응답에_없다(String action) {
+        String body = expectStatusChange("100-9999999999", action, 404, "ACCOUNT_NOT_FOUND");
+
+        assertThat(body).doesNotContain("100-9999999999");
+    }
+
     private String openAccount() {
         return openAccount("홍길동");
     }
@@ -469,6 +532,11 @@ class AccountControllerTest {
     private String expectTransactions(String accountNumber, String query, int status, String code) {
         return expectResponse(
                 restTestClient.get().uri("/api/accounts/" + accountNumber + "/transactions" + query), status, code);
+    }
+
+    // action: suspend, reactivate, close. 본문 없는 POST 다
+    private String expectStatusChange(String accountNumber, String action, int status, String code) {
+        return expectResponse(restTestClient.post().uri("/api/accounts/" + accountNumber + "/" + action), status, code);
     }
 
     // body 는 Map 이나 JSON 문자열을 받는다(null 금액은 Map.of 로 만들 수 없다)
