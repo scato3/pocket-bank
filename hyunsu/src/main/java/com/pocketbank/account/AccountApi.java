@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 // 계정계의 정문
 // 트랜잭션 경계는 서비스 메서드가 갖고 여기서는 전달만 한다. 여기에 readOnly 를 걸면 서비스가 읽기 전용
-// 트랜잭션에 합류해 개설·입금·출금의 쓰기가 실패한다 (AccountApiTest 가 개설·입금으로 확인)
+// 트랜잭션에 합류해 개설·입금·출금·이체의 쓰기가 실패한다 (AccountApiTest 가 개설·입금으로 확인)
 @Component
 public class AccountApi {
 
@@ -26,5 +26,9 @@ public class AccountApi {
 
     public AccountResult withdraw(String accountNumber, BigDecimal amount) {
         return accountService.withdraw(accountNumber, amount);
+    }
+
+    public AccountResult transfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+        return accountService.transfer(fromAccountNumber, toAccountNumber, amount);
     }
 }

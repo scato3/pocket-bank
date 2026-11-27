@@ -49,13 +49,26 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.withdraw(accountNumber, request.amount())));
     }
 
+    // 응답은 보내는 계좌의 결과다. 받는 사람의 이름·잔액은 보내는 사람에게 보여 줄 정보가 아니다
+    // 인증이 없어 계좌번호만 알면 남의 돈을 옮길 수 있고(레슨 22), 멱등키가 없어 다시 보내면 두 번 이체된다(레슨 9)
+    @PostMapping("/{accountNumber}/transfers")
+    ApiResponse<AccountResponse> transfer(
+            @PathVariable String accountNumber, @Valid @RequestBody TransferRequest request) {
+        return ApiResponse.success(
+                AccountResponse.from(accountApi.transfer(accountNumber, request.toAccountNumber(), request.amount())));
+    }
+
     record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
 
-    // 아래 둘 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
-    // 모양이 같아도 따로 둔다. 한쪽에 필드를 더할 때 다른 API 계약이 함께 바뀌지 않는다
+    // 아래 요청 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
+    // 입금·출금은 모양이 같아도 따로 둔다. 한쪽에 필드를 더할 때 다른 API 계약이 함께 바뀌지 않는다
     record DepositRequest(@NotNull @Positive BigDecimal amount) {}
 
     record WithdrawalRequest(@NotNull @Positive BigDecimal amount) {}
+
+    record TransferRequest(
+            @NotBlank String toAccountNumber,
+            @NotNull @Positive BigDecimal amount) {}
 
     // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다
     record AccountResponse(

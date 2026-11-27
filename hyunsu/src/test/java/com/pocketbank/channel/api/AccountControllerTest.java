@@ -271,12 +271,120 @@ class AccountControllerTest {
         assertThat(body).doesNotContain("100-9999999999");
     }
 
+    @Test
+    void 이체하면_200과_보내는_계좌의_줄어든_잔액만_돌려준다() {
+        String from = openAccount();
+        String to = openAccount("김철수");
+        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 300), 200, "SUCCESS");
+
+        assertThat(JsonPath.<String>read(body, "$.data.accountNumber")).isEqualTo(from);
+        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isEqualTo(700);
+        assertThat(body).doesNotContain("김철수").doesNotContain(to);
+        assertThat(balanceOf(from)).isEqualTo("700");
+        assertThat(balanceOf(to)).isEqualTo("300");
+    }
+
+    @Test
+    void 잔액보다_큰_이체는_422_INSUFFICIENT_BALANCE이고_두_계좌_모두_그대로다() {
+        String from = openAccount();
+        String to = openAccount("김철수");
+        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 1001), 422, "INSUFFICIENT_BALANCE");
+
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(balanceOf(from)).isEqualTo("1000");
+        assertThat(balanceOf(to)).isEqualTo("0");
+    }
+
+    @Test
+    void 같은_계좌로_이체하면_400_SAME_ACCOUNT_TRANSFER를_돌려준다() {
+        String account = openAccount();
+        expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        String body = expectTransfer(
+                account, Map.of("toAccountNumber", account, "amount", 300), 400, "SAME_ACCOUNT_TRANSFER");
+
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(balanceOf(account)).isEqualTo("1000");
+    }
+
+    @Test
+    void 받는_계좌가_없으면_404_ACCOUNT_NOT_FOUND이고_보내는_계좌는_그대로다() {
+        String from = openAccount();
+        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        String body = expectTransfer(
+                from, Map.of("toAccountNumber", "100-9999999999", "amount", 300), 404, "ACCOUNT_NOT_FOUND");
+
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(body).doesNotContain("100-9999999999").doesNotContain(from);
+        assertThat(balanceOf(from)).isEqualTo("1000");
+    }
+
+    @Test
+    void 보내는_계좌가_없으면_404_ACCOUNT_NOT_FOUND이고_받는_계좌는_그대로다() {
+        String to = openAccount("김철수");
+
+        // 100-0000000000 은 발급되지 않는 번호라 계좌번호 순서상 먼저 잠그는 쪽이 없는 경우다
+        String body = expectTransfer(
+                "100-0000000000", Map.of("toAccountNumber", to, "amount", 300), 404, "ACCOUNT_NOT_FOUND");
+
+        assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
+        assertThat(body).doesNotContain("100-0000000000").doesNotContain(to);
+        assertThat(balanceOf(to)).isEqualTo("0");
+    }
+
+    @ParameterizedTest
+    // 0·음수·빈 값은 요청 검증이, 소수·최댓값은 엔티티 금액 규칙이 거부한다(코드 통일은 레슨 10)
+    @ValueSource(
+            strings = {
+                "null|INVALID_REQUEST",
+                "-1000|INVALID_REQUEST",
+                "100.5|INVALID_AMOUNT",
+                "10000000000000000000|INVALID_AMOUNT",
+                "1E+2147483647|INVALID_AMOUNT"
+            })
+    void 잘못된_이체_금액은_400이고_두_계좌_모두_그대로다(String amountAndCode) {
+        String[] parts = amountAndCode.split("\\|");
+        String from = openAccount();
+        String to = openAccount("김철수");
+        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        String body = "{\"toAccountNumber\": \"" + to + "\", \"amount\": " + parts[0] + "}";
+        expectTransfer(from, body, 400, parts[1]);
+        assertThat(balanceOf(from)).isEqualTo("1000");
+        assertThat(balanceOf(to)).isEqualTo("0");
+    }
+
+    @Test
+    void 받는_계좌나_금액이_없거나_잘못되면_400_INVALID_REQUEST를_돌려준다() {
+        String from = openAccount();
+        String to = openAccount("김철수");
+        expectDeposit(from, "{\"amount\": 1000}", 200, "SUCCESS");
+
+        for (Map<String, Object> request : List.<Map<String, Object>>of(
+                Map.of("amount", 300),
+                Map.of("toAccountNumber", " ", "amount", 300),
+                Map.of("toAccountNumber", to),
+                Map.of("toAccountNumber", to, "amount", 0))) {
+            expectTransfer(from, request, 400, "INVALID_REQUEST");
+        }
+        assertThat(balanceOf(from)).isEqualTo("1000");
+    }
+
     private String openAccount() {
+        return openAccount("홍길동");
+    }
+
+    private String openAccount(String ownerName) {
         restTestClient
                 .post()
                 .uri("/api/accounts")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("ownerName", "홍길동"))
+                .body(Map.of("ownerName", ownerName))
                 .exchange()
                 .expectStatus()
                 .isCreated()
@@ -314,6 +422,23 @@ class AccountControllerTest {
         String response = restTestClient
                 .post()
                 .uri("/api/accounts/{accountNumber}/withdrawals", accountNumber)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(status)
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+        assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo(code);
+        return response;
+    }
+
+    // Map 이나 JSON 문자열을 받는다(null 금액은 Map.of 로 만들 수 없다)
+    private String expectTransfer(String from, Object body, int status, String code) {
+        String response = restTestClient
+                .post()
+                .uri("/api/accounts/{accountNumber}/transfers", from)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
                 .exchange()

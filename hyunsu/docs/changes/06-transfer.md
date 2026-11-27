@@ -1,7 +1,7 @@
 # 06. 이체 — 락 순서와 데드락
 
-- 진행: ①(`798f2e8`) 커밋. ② 이체 서비스 완료(커밋 전). ③ 이체 HTTP API가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 155개 통과(② 기준)
+- 진행: ①(`798f2e8`), ②(`7d317bb`) 커밋. ③ 이체 HTTP API 완료(커밋 전). 레슨 6 완료
+- 검증: `./gradlew check` 종료 코드 0, 테스트 166개 통과(③ 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `06-transfer-1.md`부터 있다
 
@@ -13,6 +13,7 @@
 |---|---|---|
 | ① | 이체 전표(차변 고객예금(보내는 계좌) / 대변 고객예금(받는 계좌)) + V7에서 `entry_type` CHECK에 `TRANSFER` 추가 | 은행 안에서 옮겨 간 돈을 전표 하나로 남겨, 두 계좌의 원장 잔액이 각각 계좌 잔액과 맞는다 |
 | ② | `AccountService.transfer`: 두 계좌를 요청 방향이 아니라 계좌번호 순서로 잠근다. 같은 계좌 이체는 400 `SAME_ACCOUNT_TRANSFER` | A→B와 B→A가 동시에 와도 서로를 기다리는 원이 생기지 않아 데드락이 없다 |
+| ③ | `POST /api/accounts/{accountNumber}/transfers`, 응답은 보내는 계좌의 결과만 | 프론트가 이체 결과(줄어든 잔액)와 실패 이유(`code`)를 받고, 받는 사람의 정보는 나가지 않는다 |
 
 ---
 
@@ -84,6 +85,34 @@ public AccountResult transfer(String fromAccountNumber, String toAccountNumber, 
 - **함정:** 여러 계좌를 잠그는 기능이 늘어도 모두 같은 기준(계좌번호 순서)을 써야 한다. id는 계좌번호와 순서가 다를 수 있어서, 어떤 기능이 id 순서로 잠그면 이체와 섞여 다시 데드락이 난다.
 - **결과:** 보내는 계좌의 결과(잔액)를 돌려준다. 받는 계좌의 잔액은 보내는 사람에게 보여 줄 정보가 아니다.
 
+
+### 2-3. `AccountController` — 이체 API (③)
+
+```java
+@PostMapping("/{accountNumber}/transfers")
+ApiResponse<AccountResponse> transfer(
+        @PathVariable String accountNumber, @Valid @RequestBody TransferRequest request) {
+    return ApiResponse.success(
+            AccountResponse.from(accountApi.transfer(accountNumber, request.toAccountNumber(), request.amount())));
+}
+
+record TransferRequest(@NotBlank String toAccountNumber, @NotNull @Positive BigDecimal amount) {}
+```
+
+| 요청 (보내는 계좌 잔액 1,000원) | HTTP | `code` | 잔액 |
+|---|---|---|---|
+| 받는 계좌로 300원 | 200 | `SUCCESS`, `data`는 보내는 계좌(잔액 700) | 700 / 300 |
+| 1,001원 | 422 | `INSUFFICIENT_BALANCE` | 1,000 / 0 |
+| 받는 계좌 = 보내는 계좌 | 400 | `SAME_ACCOUNT_TRANSFER` | 1,000 |
+| 없는 받는 계좌 | 404 | `ACCOUNT_NOT_FOUND`(응답에 계좌번호 없음) | 1,000 |
+| 받는 계좌 없음·공백, 금액 없음·0 | 400 | `INVALID_REQUEST` | 1,000 |
+| 금액 소수·최댓값 초과 | 400 | `INVALID_AMOUNT` | 1,000 |
+| 없는 보내는 계좌 | 404 | `ACCOUNT_NOT_FOUND` | 받는 계좌 그대로 |
+
+- **응답은 보내는 계좌만:** 받는 사람의 이름과 잔액은 보내는 사람이 볼 정보가 아니다. 테스트에서 응답에 받는 사람 이름과 계좌번호가 없는지 확인한다.
+- **없는 계좌의 `code`:** 보내는 계좌가 없을 때와 받는 계좌가 없을 때 모두 `ACCOUNT_NOT_FOUND`다. 은행 앱은 이체 전에 "받는 분 확인"(수취인 조회)으로 받는 계좌를 먼저 확인하는데, 그 조회와 계좌 열거 대책은 인증(22)·마스킹(23) 레슨에서 함께 다룬다. 지금은 잔액 0원인 계좌에서 1원 이체를 보내 보면(받는 계좌가 있으면 422, 없으면 404) 돈을 움직이지 않고도 계좌가 있는지 알 수 있다. 레슨 4에서 정한 대로 응답을 숨기지 않고 인증·호출 횟수 제한으로 막는다(ROADMAP에 기록).
+- **아직 위험한 것:** 출금과 같다. 인증이 없어 계좌번호만 알면 누구나 남의 계좌에서 이체할 수 있고(레슨 22), 멱등키가 없어 다시 보내면 두 번 이체된다(레슨 9).
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -92,6 +121,7 @@ public AccountResult transfer(String fromAccountNumber, String toAccountNumber, 
 |---|---|---|
 | enum에 `TRANSFER`를 넣고 이체 전표를 저장하자 `ck_journal_entries_entry_type` 위반. enum ↔ DB 테스트도 실패(2개) | V7에서 CHECK를 `TRANSFER` 포함으로 다시 만듦 | 통과 |
 | 요청 방향대로 잠그는 이체: 양방향 100건 동시 → 89건 실패(데드락 40P01 82건, 락 대기 초과 55P03 7건), 34.5초 | 계좌번호 순서로 잠금 | 100건 모두 성공, 두 계좌 잔액 그대로, 이체 전표 100개, 대사 일치, 약 1.5초(세 번 강제 재실행) |
+| 이체 API가 없어 모든 이체 요청이 404 `NOT_FOUND`(5개 실패) | 컨트롤러에 이체 엔드포인트, 정문에 `transfer` | 통과 |
 
 ---
 
@@ -108,3 +138,6 @@ public AccountResult transfer(String fromAccountNumber, String toAccountNumber, 
 
 **Q4. 데드락이 나면 돈이 틀어지나요?**
 아닙니다. 취소된 트랜잭션은 롤백돼 잔액과 원장이 그대로입니다. 문제는 정상 요청이 실패한다는 점입니다. 이 프로젝트에서는 409 "잠시 후 다시 시도"로 응답하고, SQLState(40P01)를 로그에 남겨 락 대기 초과(55P03)와 구분합니다. 락 순서를 고친 뒤에도 데드락이 보이면 어딘가 순서를 지키지 않는 코드가 있다는 신호입니다.
+
+**Q5. 이체 API 응답에 무엇을 담나요?**
+보내는 계좌의 결과(줄어든 잔액)만 담습니다. 받는 사람의 이름이나 잔액은 보내는 사람에게 보여 줄 정보가 아닙니다. 실패하면 `code`로 이유를 나눕니다. 잔액 부족은 422 `INSUFFICIENT_BALANCE`, 같은 계좌는 400 `SAME_ACCOUNT_TRANSFER`, 없는 계좌는 404 `ACCOUNT_NOT_FOUND`, 락 대기 초과나 데드락은 409 `CONCURRENT_TRANSACTION`입니다.
