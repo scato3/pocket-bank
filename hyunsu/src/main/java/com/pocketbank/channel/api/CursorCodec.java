@@ -73,6 +73,7 @@ class CursorCodec {
                 || !ENCODER.encodeToString(raw).equals(cursor)) {
             throw new BusinessException(ErrorCode.INVALID_CURSOR);
         }
+        // 지금은 VERSION 과 같지만 AAD 에는 상수 대신 커서에서 읽은 값을 넣는다. 키를 교체해 두 버전을 받게 되면 이 값으로 키를 고른다
         byte version = raw[0];
         byte[] nonce = Arrays.copyOfRange(raw, 1, 1 + NONCE_BYTES);
         byte[] sealed = Arrays.copyOfRange(raw, 1 + NONCE_BYTES, raw.length);

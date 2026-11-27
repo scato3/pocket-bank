@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "pocketbank.cursor")
 record CursorProperties(String key) {
 
-    static final int KEY_BYTES = 32; // AES-256
+    private static final int KEY_BYTES = 32; // AES-256
 
     CursorProperties {
         if (key == null || key.isBlank()) {
@@ -23,6 +23,8 @@ record CursorProperties(String key) {
             throw new IllegalArgumentException("pocketbank.cursor.key must be Base64");
         }
         int length = decoded.length;
+        // 검사하려고 푼 사본은 바로 지운다. 설정 문자열(이 필드와 Spring Environment)·keyBytes() 결과·SecretKeySpec 등
+        // 다른 사본이 남으므로 키를 메모리에서 없애지는 못하고, 남는 사본을 하나 줄이는 정도다
         Arrays.fill(decoded, (byte) 0);
         if (length != KEY_BYTES) {
             throw new IllegalArgumentException("pocketbank.cursor.key must be " + KEY_BYTES + " bytes, was " + length);

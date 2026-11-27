@@ -25,7 +25,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<Object> handleBusiness(BusinessException e) {
         log.info("business error code={}", e.errorCode());
-        return json(e.errorCode().status(), new HttpHeaders(), ApiResponse.failure(e.errorCode()));
+        return json(e.errorCode().status(), ApiResponse.failure(e.errorCode()));
     }
 
     // 락 대기 상한(lock_timeout, 55P03)을 넘기면 CannotAcquireLockException 이 온다(AccountConcurrencyTest 가 확인)
@@ -36,7 +36,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         String sqlState = e.getMostSpecificCause() instanceof SQLException sql ? sql.getSQLState() : null;
         log.warn("lock conflict: {} sqlState={}", e.getClass().getSimpleName(), sqlState);
         ErrorCode code = ErrorCode.CONCURRENT_TRANSACTION;
-        return json(code.status(), new HttpHeaders(), ApiResponse.failure(code));
+        return json(code.status(), ApiResponse.failure(code));
     }
 
     // 처리기가 없으면 예외가 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다
@@ -77,6 +77,10 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .headers(headers)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body);
+    }
+
+    private static ResponseEntity<Object> json(HttpStatusCode statusCode, Object body) {
+        return json(statusCode, new HttpHeaders(), body);
     }
 
     // 415·406 처럼 따로 코드를 두지 않은 4xx 는 HTTP 상태는 그대로 두고 code 만 묶는다

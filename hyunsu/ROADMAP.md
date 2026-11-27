@@ -222,7 +222,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ⬜ ⑤ 일일 이체 한도 (한국 날짜 하루, 락 안에서 원장으로 집계, 동시 이체로 한도 초과 재현)
 - 전수 검토 개선(레슨 8 ② 뒤, 사용자 요청. 에이전트 5개로 레슨 1~8 코드를 검토하고 사용자가 기준을 정했다. 금융 업무 규칙은 바꾸지 않는다. 보고서 `08-review-fixes-N.md`)
   - ✅ R1 계정계 운영 코드: `requireText` 일반화 제거(이름 검증 정책 유지), 입금·출금도 `lockAccount`, `AccountNumber.format` 서식, 대사 `GROUP BY a.id`
-  - ⬜ R2 채널계·공통 운영 코드: `CursorCodec` 불필요한 지역 변수, `json` 오버로드, `CursorProperties`는 검증·시작 실패 정책 유지
+  - ✅ R2 채널계·공통 운영 코드: `CursorCodec` 불필요한 지역 변수, `json` 오버로드, `CursorProperties`는 검증·시작 실패 정책 유지
   - ⬜ R3 계정계 enum과 채널계 응답 enum 분리(명시적 switch 매핑, JSON 값 유지)
   - ⬜ R4 설정·빌드 정리(미사용 의존성, 기본값과 같은 설정, JaCoCo 중복, 빈 파일), `@AutoConfigureTestDatabase` 제거 후 실제 PostgreSQL 사용 확인
   - ⬜ R5 테스트 공용 컨텍스트 설정(전후 컨텍스트 수·전체 테스트 시간 측정)

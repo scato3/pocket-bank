@@ -260,7 +260,7 @@ diff --git a/hyunsu/src/main/resources/application.yml b/hyunsu/src/main/resourc
 | should | `.env`를 설정으로 읽으면 다른 값도 설정이 되고, 따옴표가 값에 섞인다 | `.env.example`에 따옴표 금지, 레슨 문서에 부수 효과(지금은 노출 경로 없음) |
 | nit | AAD에 상수 버전 대신 커서에서 읽은 버전을 넣어야 키 교체 때 맞다 | 읽은 버전을 넣도록 |
 | nit | "버전을 바꾼 커서는 복호화에서 실패한다"는 실제로는 그 전 검사에서 거부된다 | 주석 고침 |
-| nit | 키 바이트 지우기가 반쪽이다 | 지우는 처리를 뺐다(키 문자열이 설정에 남아 의미가 없다) |
+| nit | 키 바이트 지우기가 반쪽이다 | (기록 정정, 전수 검토 R2) 실제로는 지우는 처리(`Arrays.fill`)를 남겼다. 효과가 제한적이라는 점은 R2에서 주석으로 적었다(`08-review-fixes-2.md`) |
 | nit | nonce 한도(키당 약 2^32번), 커서 만료 없음 | 키 교체 절차에 적음 |
 | nit | `AEADBadTagException` 전체 이름, 별도 예외 클래스 | import하고 `decode`에서 바로 잡도록 정리 |
 | 확인 | nonce·`SecureRandom`·호출마다 `Cipher`·128비트 태그, 400으로 떨어지는 경로, `@Component`의 `@EnableConfigurationProperties` 동작, Gradle `doFirst`, Modulith 영향 없음 | — |
