@@ -481,6 +481,55 @@ class AccountServiceTest {
         assertRejected(() -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
     }
 
+    @Test
+    void 정지하고_풀고_해지하면_결과와_DB의_상태가_바뀐다() {
+        String account = accountService.open("홍길동").accountNumber();
+
+        assertThat(accountService.suspend(account).status()).isEqualTo(AccountStatus.SUSPENDED);
+        assertThat(statusOf(account)).isEqualTo("SUSPENDED");
+        assertThat(accountService.reactivate(account).status()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(statusOf(account)).isEqualTo("ACTIVE");
+        assertThat(accountService.close(account).status()).isEqualTo(AccountStatus.CLOSED);
+        assertThat(statusOf(account)).isEqualTo("CLOSED");
+    }
+
+    @Test
+    void 해지해도_계좌와_원장은_남는다() {
+        String account = accountService.open("홍길동").accountNumber();
+        accountService.deposit(account, new BigDecimal("1000"));
+        accountService.withdraw(account, new BigDecimal("1000"));
+
+        accountService.close(account);
+
+        assertThat(statusOf(account)).isEqualTo("CLOSED");
+        assertThat(ledgerLinesOf(account)).isEqualTo(2L); // 입금·출금 줄이 그대로
+    }
+
+    @Test
+    void 잔액이_남은_계좌는_해지되지_않는다() {
+        String account = accountService.open("홍길동").accountNumber();
+        accountService.deposit(account, new BigDecimal("1"));
+
+        assertRejected(() -> accountService.close(account), ErrorCode.ACCOUNT_BALANCE_REMAINING);
+        assertThat(statusOf(account)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void 없는_계좌의_상태는_바꿀_수_없다() {
+        assertRejected(() -> accountService.suspend("100-9999999999"), ErrorCode.ACCOUNT_NOT_FOUND);
+        assertRejected(() -> accountService.reactivate("100-9999999999"), ErrorCode.ACCOUNT_NOT_FOUND);
+        assertRejected(() -> accountService.close("100-9999999999"), ErrorCode.ACCOUNT_NOT_FOUND);
+    }
+
+    private String statusOf(String accountNumber) {
+        entityManager.flush();
+        return jdbcClient
+                .sql("SELECT status FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(String.class)
+                .single();
+    }
+
     // 상태 변경 서비스는 ③에서 만든다. 그 전까지 SQL 로 바꾼다
     // 영속성 컨텍스트에 남은 계좌(개설·입금 때 읽은 것)는 SQL 변경을 모른다. 비우지 않으면 락 조회가 옛 상태를 돌려준다
     private void changeStatus(String accountNumber, AccountStatus status) {

@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.ledgerLineCount;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -183,6 +184,37 @@ class AccountConcurrencyTest {
                 .doesNotContain(accountNumber, otherAccountNumber);
     }
 
+    @Test
+    void 해지와_입금이_동시에_와도_입금이_사라지거나_해지_계좌에_돈이_남지_않는다() throws Exception {
+        // 잔액 0 계좌에 해지 1건과 입금 1건을 동시에 보낸다. 끼어드는 순간이 짧아 여러 계좌로 되풀이한다
+        for (int round = 0; round < 30; round++) {
+            String number = accountService.open("홍길동").accountNumber();
+            committedAccounts.add(number);
+
+            List<Throwable> errors = runConcurrently(2, Duration.ofSeconds(30), i -> {
+                if (i == 0) {
+                    accountService.close(number);
+                } else {
+                    accountService.deposit(number, new BigDecimal("1000"));
+                }
+            });
+
+            // 정확히 한쪽만 거부된다: 해지가 먼저면 입금이 ACCOUNT_CLOSED, 입금이 먼저면 해지가 ACCOUNT_BALANCE_REMAINING
+            assertThat(errors)
+                    .as("%d번째 계좌 오류", round)
+                    .singleElement()
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                            .isIn(ErrorCode.ACCOUNT_CLOSED, ErrorCode.ACCOUNT_BALANCE_REMAINING));
+            // 입금이 반영됐으면 잔액·원장 줄이 있고 계좌는 열려 있다. 해지됐으면 둘 다 없다. 잔액만 0 이면 입금이 사라진 것이다
+            long lines = ledgerLineCount(jdbcClient, number);
+            assertThat(balanceOf(jdbcClient, number))
+                    .as("%d번째 계좌 잔액(원장 줄 %d개)", round, lines)
+                    .isEqualTo(lines == 0 ? "0" : "1000");
+            assertThat(statusOf(number)).as("%d번째 계좌 상태", round).isEqualTo(lines == 0 ? "CLOSED" : "ACTIVE");
+            assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(number);
+        }
+    }
+
     // 데드락(40P01)과 락 대기 초과(55P03)가 같은 예외 클래스라 SQLState 를 함께 보여 준다
     private static String describe(Throwable e) {
         String sqlState =
@@ -228,6 +260,14 @@ class AccountConcurrencyTest {
             pool.shutdownNow();
         }
         return List.copyOf(errors);
+    }
+
+    private String statusOf(String number) {
+        return jdbcClient
+                .sql("SELECT status FROM accounts WHERE account_number = :no")
+                .param("no", number)
+                .query(String.class)
+                .single();
     }
 
     private String balance() {

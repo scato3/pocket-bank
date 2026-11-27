@@ -217,7 +217,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 사용자 결정: ACTIVE·SUSPENDED·CLOSED, ACTIVE ↔ SUSPENDED와 ACTIVE → CLOSED(잔액 0원)만 허용, CLOSED는 최종 상태, 해지는 상태 변경(원장 보존), 전이·거래 가능 검증은 `AccountEntity` 도메인 규칙, 상태 변경도 비관적 락 조회, 이체는 두 계좌 모두 상태 검증, 해지·입금 동시 요청 테스트. 일일 이체 한도는 이체 보내기만, 계좌당 500만 원, 한국 날짜 기준. 학습용으로 단순화한 규칙이다
   - ✅ ① 상태와 전이 규칙 (`AccountEntity.suspend`·`reactivate`·`close`, 422 `INVALID_STATUS_TRANSITION`·`ACCOUNT_BALANCE_REMAINING`, V9 상태 CHECK 확장 + 해지 계좌 잔액 0원 CHECK)
   - ✅ ② 상태에 따른 거래 차단 (`AccountEntity.requireCanSend`·`canReceive`, 이체는 두 계좌 상태를 금액·잔액보다 먼저, 422 `ACCOUNT_SUSPENDED`·`ACCOUNT_CLOSED`·`TRANSFER_RECEIVER_CLOSED`. 사용자 결정: 정지 계좌는 나가는 돈(출금·이체 보내기)만 차단, 입금·이체 받기는 허용. 해지 계좌는 모두 차단. 거래 내역 조회는 둘 다 허용)
-  - ⬜ ③ 상태 변경 서비스 (비관적 락 조회) + 해지·입금 동시 요청 테스트
+  - ✅ ③ 상태 변경 서비스 (`AccountService.suspend`·`reactivate`·`close`, 비관적 락 조회. 락 없이 읽으면 해지가 동시 입금을 옛 잔액 0으로 덮어써 입금이 사라짐을 재현)
   - ⬜ ④ 정지·정지 해제·해지 HTTP API
   - ⬜ ⑤ 일일 이체 한도 (한국 날짜 하루, 락 안에서 원장으로 집계, 동시 이체로 한도 초과 재현)
 - 전수 검토 개선(레슨 8 ② 뒤, 사용자 요청. 에이전트 5개로 레슨 1~8 코드를 검토하고 사용자가 기준을 정했다. 금융 업무 규칙은 바꾸지 않는다. 보고서 `08-review-fixes-N.md`)

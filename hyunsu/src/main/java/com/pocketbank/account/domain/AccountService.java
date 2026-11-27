@@ -82,6 +82,31 @@ public class AccountService {
         return toResult(sender);
     }
 
+    // 상태 변경도 입금·출금과 같은 계좌 행 락을 잡는다(사용자 결정). 락 없이 읽으면 해지가 잔액 0 을 읽은 뒤 들어온 입금을
+    // 옛 잔액(0)으로 덮어써 입금이 사라진다. Hibernate 는 바뀐 필드만이 아니라 모든 컬럼을 UPDATE 하기 때문이다
+    // 원장 줄만 남고 잔액 0 + CLOSED 라 V9 제약에도 걸리지 않는다
+    // (재현 기록: docs/changes/08-account-status-3.md, AccountConcurrencyTest)
+    @Transactional
+    public AccountResult suspend(String accountNumber) {
+        AccountEntity account = lockAccount(accountNumber);
+        account.suspend();
+        return toResult(account);
+    }
+
+    @Transactional
+    public AccountResult reactivate(String accountNumber) {
+        AccountEntity account = lockAccount(accountNumber);
+        account.reactivate();
+        return toResult(account);
+    }
+
+    @Transactional
+    public AccountResult close(String accountNumber) {
+        AccountEntity account = lockAccount(accountNumber);
+        account.close();
+        return toResult(account);
+    }
+
     private AccountEntity lockAccount(String accountNumber) {
         return accountRepository
                 .findForUpdateByAccountNumber(accountNumber)
