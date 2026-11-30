@@ -18,6 +18,12 @@ interface AccountRepository extends JpaRepository<AccountEntity, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<AccountEntity> findForUpdateByAccountNumber(String accountNumber);
 
+    // 계좌번호만 읽는다. 엔티티로 읽으면 잠그기 전 값이 영속성 컨텍스트에 남아 뒤의 잠금 조회가 그 오래된 엔티티를 돌려준다
+    // (위 findForUpdateByAccountNumber 의 함정). 취소가 원장 줄의 계좌 id 로 잠글 순서(계좌번호)를 정할 때 쓴다
+    // 함정: @Query 없이 이름만 두면 find 와 By 사이(AccountNumber)는 무시되고 엔티티 전체를 읽는다(확인: ClassCastException)
+    @Query("SELECT a.accountNumber FROM AccountEntity a WHERE a.id = :id")
+    Optional<String> findAccountNumberById(long id);
+
     // nextval 은 PostgreSQL 함수라 JPQL 로 쓸 수 없어 native 쿼리로 실행한다
     @Query(value = "SELECT nextval('account_number_seq')", nativeQuery = true)
     long nextAccountSequence();

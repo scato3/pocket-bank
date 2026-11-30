@@ -1,11 +1,19 @@
 package com.pocketbank.account.domain;
 
 import com.pocketbank.account.AccountResult;
+import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
+import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
+import com.pocketbank.account.domain.JournalLineEntity.Side;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -90,6 +98,85 @@ public class AccountService {
         receiver.deposit(won);
         journalEntryRepository.save(JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, postedAt));
         return toResult(sender);
+    }
+
+    // 거래 취소(사용자 결정): 한국 날짜로 당일만, 전액. 이체는 보낸 계좌만 취소한다(받은 쪽이 되돌리면 남이 보낸 돈을 돌려보내는 일이 된다)
+    // 잠금 순서: 원전표 → 관련 계좌(계좌번호 순서, transfer 와 같다). 이체 취소는 상대 계좌를 원전표에서 알아야 해 전표를 먼저 잠근다
+    // 동시 취소는 원전표 잠금에서 줄을 서고, 뒤 요청은 REVERSED 를 읽어 거부된다. 전표를 잠그는 건 취소뿐이라 다른 거래와
+    // 잠금 순서가 엇갈리지 않는다
+    @Transactional
+    public AccountResult cancel(String accountNumber, long transactionId) {
+        JournalEntryEntity original = journalEntryRepository
+                .findForUpdateById(transactionId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND));
+        SortedMap<String, JournalLineEntity> customerLines = customerLinesByAccountNumber(original);
+        JournalLineEntity requesterLine = customerLines.get(accountNumber);
+        if (requesterLine == null) {
+            throw new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND);
+        }
+        if (original.getEntryType() == EntryType.TRANSFER && requesterLine.getSide() == Side.CREDIT) {
+            throw new BusinessException(ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        }
+        // 원전표만 보면 되는 검사는 계좌를 잠그기 전에 한다. 거부될 요청이 계좌 락을 잡고 다른 거래를 기다리게 하지 않는다
+        // 원전표 상태는 맨 끝 reverse() 에서 바꾼다(이유: JournalEntryEntity.requireReversible)
+        original.requireReversible();
+        Map<String, AccountEntity> accounts = new HashMap<>();
+        for (String number : customerLines.keySet()) { // 계좌번호 순서(transfer 와 같다)
+            accounts.put(number, lockAccount(number));
+        }
+        // 계좌를 잠근 뒤 읽은 시각으로 기간을 보고 역분개 전표에도 쓴다. 락을 기다리는 사이 한국 자정을 넘기면 거부된다
+        Instant postedAt = Instant.now(clock);
+        requireSameBankDay(original.getPostedAt(), postedAt);
+        // 원거래에서 돈이 들어온 계좌(대변 줄)는 그만큼 내보내고, 나간 계좌(차변 줄)는 돌려받는다. 보통 출금·입금과 같은 상태·잔액 규칙이다
+        // 내보내는 쪽을 먼저 한다. 어느 쪽이 실패해도 트랜잭션이 롤백된다. 순서는 어떤 오류를 먼저 알리는지만 정한다
+        for (Map.Entry<String, JournalLineEntity> entry : customerLines.entrySet()) {
+            if (entry.getValue().getSide() == Side.CREDIT) {
+                boolean counterparty = !entry.getKey().equals(accountNumber);
+                takeBack(accounts.get(entry.getKey()), entry.getValue().getAmount(), counterparty);
+            }
+        }
+        for (Map.Entry<String, JournalLineEntity> entry : customerLines.entrySet()) {
+            if (entry.getValue().getSide() == Side.DEBIT) {
+                accounts.get(entry.getKey()).deposit(entry.getValue().getAmount());
+            }
+        }
+        journalEntryRepository.save(original.reverse(postedAt));
+        return toResult(accounts.get(accountNumber));
+    }
+
+    // 원장 줄에는 계좌 id 만 있어(JournalLineEntity) 잠글 순서를 정하려고 계좌번호만 따로 읽는다
+    private SortedMap<String, JournalLineEntity> customerLinesByAccountNumber(JournalEntryEntity entry) {
+        SortedMap<String, JournalLineEntity> lines = new TreeMap<>();
+        for (JournalLineEntity line : entry.getLines()) {
+            if (line.getLedgerAccount() != LedgerAccount.CUSTOMER_DEPOSIT) {
+                continue;
+            }
+            String number = accountRepository
+                    .findAccountNumberById(line.getAccountId())
+                    .orElseThrow(() -> new IllegalStateException("ledger line points to a missing account"));
+            lines.put(number, line);
+        }
+        return lines;
+    }
+
+    // 상대 계좌(이체 취소의 받은 계좌)가 거부하면 코드 하나로 바꾼다(사용자 결정). 원래 오류(잔액 부족, 정지)를 그대로 내보내면
+    // 보낸 사람이 자기 계좌 문제로 읽고, 상대 계좌의 잔액·상태가 새어 나간다
+    private static void takeBack(AccountEntity account, BigDecimal amount, boolean counterparty) {
+        try {
+            account.withdraw(amount);
+        } catch (BusinessException rejected) {
+            if (!counterparty) {
+                throw rejected;
+            }
+            throw new BusinessException(ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
+        }
+    }
+
+    private static void requireSameBankDay(Instant originalPostedAt, Instant now) {
+        if (!LocalDate.ofInstant(originalPostedAt, DailyTransferLimit.BANK_ZONE)
+                .equals(LocalDate.ofInstant(now, DailyTransferLimit.BANK_ZONE))) {
+            throw new BusinessException(ErrorCode.CANCEL_PERIOD_EXPIRED);
+        }
     }
 
     // 상태 변경도 입금·출금과 같은 계좌 행 락을 잡는다(사용자 결정). 락 없이 읽으면 해지가 잔액 0 을 읽은 뒤 들어온 입금을

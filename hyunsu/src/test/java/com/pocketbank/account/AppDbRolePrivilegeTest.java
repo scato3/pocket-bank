@@ -66,6 +66,10 @@ class AppDbRolePrivilegeTest {
             }
             statement.executeUpdate("INSERT INTO journal_lines (journal_entry_id, ledger_account, side, amount)"
                     + " VALUES (" + entryId + ", 'CASH', 'DEBIT', 1000)");
+            // 취소 서비스의 원전표 잠금(status 컬럼 UPDATE 권한만으로 된다)
+            statement
+                    .executeQuery("SELECT * FROM journal_entries WHERE id = " + entryId + " FOR NO KEY UPDATE")
+                    .close();
             int reversed =
                     statement.executeUpdate("UPDATE journal_entries SET status = 'REVERSED' WHERE id = " + entryId);
 

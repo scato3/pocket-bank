@@ -144,15 +144,7 @@ class JournalEntryEntity {
     // 동시 취소는 호출하는 쪽이 원전표를 잠그고 부른다. 놓쳐도 reversal_of UNIQUE(V10)가 두 번째 역분개를 막는다
     // 취소 가능 기간(당일)과 잔액 확인은 계좌·시계를 아는 서비스가 한다
     JournalEntryEntity reverse(Instant postedAt) {
-        if (id == null) {
-            throw new IllegalStateException("entry must be saved before reversal");
-        }
-        if (entryType == EntryType.REVERSAL) {
-            throw new BusinessException(ErrorCode.TRANSACTION_NOT_CANCELABLE);
-        }
-        if (status == Status.REVERSED) {
-            throw new BusinessException(ErrorCode.TRANSACTION_ALREADY_CANCELED);
-        }
+        requireReversible();
         List<Line> reversed = lines.stream()
                 .map(line -> new Line(
                         line.getLedgerAccount(),
@@ -164,6 +156,19 @@ class JournalEntryEntity {
         reversal.reversalOf = id;
         status = Status.REVERSED;
         return reversal;
+    }
+
+    // 취소 서비스가 잔액을 바꾸기 전에 먼저 부른다. reverse() 는 상태를 바꾸므로 다른 검사가 모두 끝난 뒤에 부른다
+    void requireReversible() {
+        if (id == null) {
+            throw new IllegalStateException("entry must be saved before reversal");
+        }
+        if (entryType == EntryType.REVERSAL) {
+            throw new BusinessException(ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        }
+        if (status == Status.REVERSED) {
+            throw new BusinessException(ErrorCode.TRANSACTION_ALREADY_CANCELED);
+        }
     }
 
     Long getId() {
