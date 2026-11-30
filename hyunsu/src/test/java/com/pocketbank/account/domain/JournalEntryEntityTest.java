@@ -6,13 +6,17 @@ import static org.assertj.core.groups.Tuple.tuple;
 
 import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
 import com.pocketbank.account.domain.JournalEntryEntity.Line;
+import com.pocketbank.account.domain.JournalEntryEntity.Status;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
+import com.pocketbank.shared.BusinessErrorAssertions;
+import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class JournalEntryEntityTest {
 
@@ -213,5 +217,100 @@ class JournalEntryEntityTest {
     private static Line line(LedgerAccount ledgerAccount, Side side, String amount) {
         Long accountId = ledgerAccount == LedgerAccount.CUSTOMER_DEPOSIT ? 7L : null;
         return new Line(ledgerAccount, accountId, side, new BigDecimal(amount));
+    }
+
+    private static final Instant LATER = NOW.plusSeconds(3600);
+
+    @Test
+    void 새_전표는_기록됨_상태이고_원전표가_없다() {
+        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+
+        assertThat(entry.getStatus()).isEqualTo(Status.POSTED);
+        assertThat(entry.getReversalOf()).isNull();
+    }
+
+    @Test
+    void 입금을_역분개하면_차대를_뒤집은_새_전표가_원전표를_가리키고_원전표는_취소됨이_된다() {
+        JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
+
+        JournalEntryEntity reversal = original.reverse(LATER);
+
+        assertThat(original.getStatus()).isEqualTo(Status.REVERSED);
+        assertThat(original.getLines())
+                .extracting(JournalLineEntity::getSide)
+                .as("원전표의 줄은 그대로")
+                .containsExactly(Side.DEBIT, Side.CREDIT);
+        assertThat(reversal.getEntryType()).isEqualTo(EntryType.REVERSAL);
+        assertThat(reversal.getStatus()).isEqualTo(Status.POSTED);
+        assertThat(reversal.getReversalOf()).isEqualTo(10L);
+        assertThat(reversal.getPostedAt()).isEqualTo(LATER);
+        assertThat(reversal.getLines())
+                .extracting(
+                        JournalLineEntity::getLedgerAccount,
+                        JournalLineEntity::getSide,
+                        JournalLineEntity::getAccountId,
+                        line -> line.getAmount().toPlainString())
+                .containsExactly(
+                        tuple(LedgerAccount.CASH, Side.CREDIT, null, "1000"),
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, 7L, "1000"));
+    }
+
+    @Test
+    void 이체를_역분개하면_보낸_계좌로_돌아오는_전표가_된다() {
+        JournalEntryEntity original = saved(JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW), 10L);
+
+        assertThat(original.reverse(LATER).getLines())
+                .extracting(JournalLineEntity::getSide, JournalLineEntity::getAccountId)
+                .containsExactly(tuple(Side.CREDIT, 7L), tuple(Side.DEBIT, 8L));
+    }
+
+    @Test
+    void 이미_취소된_전표는_다시_취소할_수_없다() {
+        JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
+        original.reverse(LATER);
+
+        BusinessErrorAssertions.assertRejected(() -> original.reverse(LATER), ErrorCode.TRANSACTION_ALREADY_CANCELED);
+    }
+
+    @Test
+    void 역분개_전표는_취소할_수_없고_상태도_그대로다() {
+        JournalEntryEntity reversal = saved(
+                saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L)
+                        .reverse(LATER),
+                11L);
+
+        BusinessErrorAssertions.assertRejected(() -> reversal.reverse(LATER), ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        assertThat(reversal.getStatus()).isEqualTo(Status.POSTED);
+    }
+
+    @Test
+    void 저장하지_않은_전표는_역분개할_수_없다() {
+        // 원전표 번호(reversal_of)가 없어 DB 제약에 걸린다. 서버 순서 오류라 업무 오류가 아니다
+        JournalEntryEntity unsaved = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+
+        assertThatThrownBy(() -> unsaved.reverse(LATER)).isInstanceOf(IllegalStateException.class);
+        assertThat(unsaved.getStatus()).isEqualTo(Status.POSTED);
+    }
+
+    @Test
+    void 역분개_전표는_원전표_없이_만들_수_없다() {
+        List<Line> lines = List.of(
+                new Line(LedgerAccount.CASH, null, Side.CREDIT, new BigDecimal("1000")),
+                new Line(LedgerAccount.CUSTOMER_DEPOSIT, 7L, Side.DEBIT, new BigDecimal("1000")));
+
+        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.REVERSAL, NOW, lines))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // id 는 DB(IDENTITY)가 정해 저장 전에는 비어 있다. 단위 테스트는 저장된 것처럼 넣는다
+    private static JournalEntryEntity saved(JournalEntryEntity entry, long id) {
+        ReflectionTestUtils.setField(entry, "id", id);
+        return entry;
+    }
+
+    @Test
+    void 차변과_대변은_서로_반대다() {
+        assertThat(Side.DEBIT.opposite()).isEqualTo(Side.CREDIT);
+        assertThat(Side.CREDIT.opposite()).isEqualTo(Side.DEBIT);
     }
 }

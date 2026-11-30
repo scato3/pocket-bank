@@ -84,6 +84,13 @@ class JournalLineEntity {
 
     enum Side {
         DEBIT,
-        CREDIT
+        CREDIT;
+
+        Side opposite() {
+            return switch (this) {
+                case DEBIT -> CREDIT;
+                case CREDIT -> DEBIT;
+            };
+        }
     }
 }

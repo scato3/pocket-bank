@@ -110,12 +110,36 @@ class JournalEntryRepositoryTest {
     void 코드의_전표_종류는_모두_DB가_허용한다(JournalEntryEntity.EntryType type) {
         // enum 에 값을 넣고 ck_journal_entries_entry_type 마이그레이션을 빠뜨리면 여기서 잡힌다
         // 줄 없는 전표라 커밋하면 V4 트리거가 거부하지만, 이 테스트는 롤백해 트리거가 돌지 않는다
+        // 역분개는 원전표를 가리켜야 해서(V10) 원전표를 하나 만들어 가리킨다
+        Long reversalOf = type == JournalEntryEntity.EntryType.REVERSAL ? insertDepositEntry() : null;
         int inserted = entityManager
-                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at) VALUES (:type, now())")
+                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, reversal_of)"
+                        + " VALUES (:type, now(), :reversalOf)")
                 .setParameter("type", type.name())
+                .setParameter("reversalOf", reversalOf)
                 .executeUpdate();
 
         assertThat(inserted).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(JournalEntryEntity.Status.class)
+    void 코드의_전표_상태는_모두_DB가_허용한다(JournalEntryEntity.Status status) {
+        int inserted = entityManager
+                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, status)"
+                        + " VALUES ('DEPOSIT', now(), :status)")
+                .setParameter("status", status.name())
+                .executeUpdate();
+
+        assertThat(inserted).isEqualTo(1);
+    }
+
+    private long insertDepositEntry() {
+        return ((Number) entityManager
+                        .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at)"
+                                + " VALUES ('DEPOSIT', now()) RETURNING id")
+                        .getSingleResult())
+                .longValue();
     }
 
     @Test
@@ -154,6 +178,32 @@ class JournalEntryRepositoryTest {
         // 금지 이름을 고르는 대신 허용 목록으로 본다. remove… 나 @Modifying 쿼리처럼 다른 이름으로 생긴 길도 잡는다
         assertThat(Arrays.stream(JournalEntryRepository.class.getMethods()).map(Method::getName))
                 .containsExactlyInAnyOrder("save", "findById");
+    }
+
+    @Test
+    void 원전표_취소_상태와_역분개_전표를_앱_계정_권한으로_저장한다() {
+        // 앱 계정은 전표의 status 컬럼만 UPDATE 할 수 있다(V11). Hibernate UPDATE 에 다른 컬럼이 섞이면 flush 가 권한에서 실패한다
+        JournalEntryEntity original =
+                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
+        entityManager.flush();
+
+        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(NOW.plusSeconds(60)));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(journalEntryRepository
+                        .findById(original.getId())
+                        .orElseThrow()
+                        .getStatus())
+                .isEqualTo(JournalEntryEntity.Status.REVERSED);
+        JournalEntryEntity found =
+                journalEntryRepository.findById(reversal.getId()).orElseThrow();
+        assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.REVERSAL);
+        assertThat(found.getReversalOf()).isEqualTo(original.getId());
+        assertThat(lines(found))
+                .containsExactly(
+                        tuple(LedgerAccount.CASH, Side.CREDIT, null, "1000"),
+                        tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, accountId, "1000"));
     }
 
     // 줄 하나를 (계정과목, 차대, 계좌 id, 금액) 으로 펼친다. 금액은 문자열로 scale 까지 본다

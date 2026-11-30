@@ -24,6 +24,9 @@ public enum ErrorCode {
     TRANSFER_RECEIVER_CLOSED(HttpStatus.UNPROCESSABLE_CONTENT, "받는 계좌가 해지되어 이체할 수 없습니다"),
     // 한도 금액은 설정값이라 문구에 숫자를 넣지 않는다
     DAILY_TRANSFER_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_CONTENT, "하루 이체 한도를 넘어 이체할 수 없습니다"),
+    // 거래 취소. 422 인 이유는 INVALID_STATUS_TRANSITION 과 같다
+    TRANSACTION_ALREADY_CANCELED(HttpStatus.UNPROCESSABLE_CONTENT, "이미 취소된 거래입니다"),
+    TRANSACTION_NOT_CANCELABLE(HttpStatus.UNPROCESSABLE_CONTENT, "취소할 수 없는 거래입니다"),
     // 같은 계좌의 다른 거래와 겹쳐 처리하지 못했다. 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다
     // 여러 트랜잭션으로 나뉘는 흐름(지급 보류 → 송금 등)에서는 앞 단계가 커밋됐을 수 있어 이 코드로 재시도를 안내하지 않는다
     CONCURRENT_TRANSACTION(HttpStatus.CONFLICT, "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"),

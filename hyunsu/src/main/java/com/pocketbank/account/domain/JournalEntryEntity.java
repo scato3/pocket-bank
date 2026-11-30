@@ -2,6 +2,8 @@ package com.pocketbank.account.domain;
 
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
+import com.pocketbank.shared.BusinessException;
+import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -19,7 +21,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
-// 원장은 추가만 한다: 만든 뒤 바꾸는 메서드를 두지 않는다. 취소도 반대 방향의 새 전표로 남긴다
+// 원장은 추가만 한다. 만든 뒤 바꾸는 것은 취소 표시(status) 하나뿐이고, 취소는 차대를 뒤집은 새 전표(역분개)로 남긴다
 @Entity
 @Table(name = "journal_entries")
 class JournalEntryEntity {
@@ -34,6 +36,16 @@ class JournalEntryEntity {
 
     @Column(name = "posted_at", nullable = false, updatable = false)
     private Instant postedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    private Status status;
+
+    // 역분개 전표가 뒤집은 원전표 번호. 연관관계 없이 ID 만 둔다(줄의 accountId 와 같은 이유)
+    // updatable = false 를 빼면 원전표를 취소할 때 Hibernate UPDATE 에 이 컬럼이 섞여, status 만 UPDATE 할 수 있는
+    // 앱 계정(V11)으로는 권한 오류가 난다(확인: JournalEntryRepositoryTest)
+    @Column(name = "reversal_of", updatable = false)
+    private Long reversalOf;
 
     // PERSIST 만 건다. ALL 에 들어 있는 REMOVE 는 전표를 지울 때 줄까지 지운다(원장은 지우지 않는다)
     // 순서를 정하지 않으면 DB 는 디스크에 놓인 순서로 돌려준다(id 와 다를 수 있다. JournalEntryRepositoryTest 가 확인)
@@ -78,7 +90,15 @@ class JournalEntryEntity {
     }
 
     // 전표 종류마다 이름 있는 팩토리(deposit 등)가 이 메서드로 줄을 조합한다
+    // 역분개는 reverse() 로만 만든다. 여기서 만들면 원전표 번호가 없어 V10 제약(ck_journal_entries_reversal_of)에 걸린다
     static JournalEntryEntity of(EntryType entryType, Instant postedAt, List<Line> lines) {
+        if (entryType == EntryType.REVERSAL) {
+            throw new IllegalArgumentException("reversal entries are created by reverse()");
+        }
+        return create(entryType, postedAt, lines);
+    }
+
+    private static JournalEntryEntity create(EntryType entryType, Instant postedAt, List<Line> lines) {
         if (entryType == null) {
             throw new IllegalArgumentException("entryType must not be null");
         }
@@ -89,6 +109,7 @@ class JournalEntryEntity {
         JournalEntryEntity entry = new JournalEntryEntity();
         entry.entryType = entryType;
         entry.postedAt = postedAt.truncatedTo(ChronoUnit.MICROS); // 이유는 AccountEntity.open 과 같다
+        entry.status = Status.POSTED;
         for (Line line : lines) {
             entry.lines.add(
                     new JournalLineEntity(entry, line.ledgerAccount(), line.accountId(), line.side(), line.amount()));
@@ -119,6 +140,32 @@ class JournalEntryEntity {
         }
     }
 
+    // 이 전표를 취소됨으로 바꾸고 차대를 뒤집은 역분개 전표를 돌려준다. 금액·계좌는 원전표 그대로다(전액 취소만, 사용자 결정)
+    // 동시 취소는 호출하는 쪽이 원전표를 잠그고 부른다. 놓쳐도 reversal_of UNIQUE(V10)가 두 번째 역분개를 막는다
+    // 취소 가능 기간(당일)과 잔액 확인은 계좌·시계를 아는 서비스가 한다
+    JournalEntryEntity reverse(Instant postedAt) {
+        if (id == null) {
+            throw new IllegalStateException("entry must be saved before reversal");
+        }
+        if (entryType == EntryType.REVERSAL) {
+            throw new BusinessException(ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        }
+        if (status == Status.REVERSED) {
+            throw new BusinessException(ErrorCode.TRANSACTION_ALREADY_CANCELED);
+        }
+        List<Line> reversed = lines.stream()
+                .map(line -> new Line(
+                        line.getLedgerAccount(),
+                        line.getAccountId(),
+                        line.getSide().opposite(),
+                        line.getAmount()))
+                .toList();
+        JournalEntryEntity reversal = create(EntryType.REVERSAL, postedAt, reversed);
+        reversal.reversalOf = id;
+        status = Status.REVERSED;
+        return reversal;
+    }
+
     Long getId() {
         return id;
     }
@@ -131,15 +178,30 @@ class JournalEntryEntity {
         return postedAt;
     }
 
+    Status getStatus() {
+        return status;
+    }
+
+    Long getReversalOf() {
+        return reversalOf;
+    }
+
     List<JournalLineEntity> getLines() {
         return List.copyOf(lines);
     }
 
-    // 값을 추가하면 ck_journal_entries_entry_type(마지막 정의는 V7)도 새 마이그레이션으로 함께 바꾼다. 안 바꾸면 저장할 때 DB 가 거부한다
+    // 값을 추가하면 ck_journal_entries_entry_type(마지막 정의는 V10)도 새 마이그레이션으로 함께 바꾼다. 안 바꾸면 저장할 때 DB 가 거부한다
     enum EntryType {
         DEPOSIT,
         WITHDRAWAL,
-        TRANSFER
+        TRANSFER,
+        REVERSAL
+    }
+
+    // ck_journal_entries_status(V10)와 같은 값. 원장에서 허용하는 UPDATE 는 POSTED → REVERSED 하나다(V10 트리거)
+    enum Status {
+        POSTED,
+        REVERSED
     }
 
     // 저장 전의 분개 줄 한 칸. V3 의 줄 단위 CHECK 와 같은 규칙을 만들 때 확인해 flush 때 DB 예외가 되기 전에 막는다

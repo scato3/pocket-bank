@@ -78,6 +78,8 @@ public class TransactionHistoryQuery {
                 side == JournalLineEntity.Side.DEBIT
                         ? TransactionPage.Type.TRANSFER_OUT
                         : TransactionPage.Type.TRANSFER_IN;
+            // 임시: 취소 전표를 만드는 경로가 아직 없어 닿지 않는다. 취소 서비스보다 먼저 표시를 넣는다(ROADMAP 8a ③-b)
+            case REVERSAL -> throw new IllegalStateException("reversal entries are not shown yet");
         };
     }
 }
