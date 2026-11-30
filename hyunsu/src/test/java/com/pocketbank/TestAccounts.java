@@ -9,7 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 // 테스트에서 계좌·원장을 SQL 로 확인하고 지운다. 저장소·엔티티는 계정계 domain 안이라 다른 패키지 테스트도 쓰게 SQL 로 둔다
 // delete: 테스트 트랜잭션 밖에서 커밋된 계좌를 원장과 함께 지운다(공유 컨테이너 규칙)
-// 외래 키 때문에 줄 → 전표 → 계좌 순서여야 한다. application.yml 의 auto-commit: false 때문에 트랜잭션 밖의 DELETE 는
+// 줄 → 전표 → 계좌 순서로 지운다(계좌를 지울 때는 외래 키가 다시 켜져 남은 줄을 잡는다). application.yml 의 auto-commit: false 때문에 트랜잭션 밖의 DELETE 는
 // 커밋되지 않고 커넥션 반납 때 사라진다(확인: 줄 DELETE 가 2행을 지웠다고 나온 뒤 다음 테스트에서 줄이 그대로 있었다)
 // 한계: 전표 단위로 지우므로 이체처럼 한 전표에 여러 계좌가 있으면 상대 계좌의 줄도 함께 지운다
 public final class TestAccounts {
@@ -19,6 +19,9 @@ public final class TestAccounts {
     public static void delete(
             JdbcClient jdbcClient, PlatformTransactionManager transactionManager, String accountNumber) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            // 원장은 추가만 할 수 있어(V10 트리거) 테스트 정리만 이 트랜잭션 안에서 트리거를 끄고 지운다
+            // superuser 만 할 수 있다(Testcontainers 계정). 운영 앱 계정은 superuser 가 아니어야 한다(레슨 8a ② 계정 분리)
+            jdbcClient.sql("SET LOCAL session_replication_role = replica").update();
             List<Long> entryIds = jdbcClient
                     .sql("SELECT DISTINCT journal_entry_id FROM journal_lines WHERE account_id ="
                             + " (SELECT id FROM accounts WHERE account_number = :no)")
@@ -35,6 +38,8 @@ public final class TestAccounts {
                         .param("ids", entryIds)
                         .update();
             }
+            // 트리거를 다시 켜고 계좌를 지운다. replica 에서는 외래 키도 꺼져, 남은 원장 줄이 있어도 계좌가 지워지고 고아 줄이 남는다
+            jdbcClient.sql("SET LOCAL session_replication_role = origin").update();
             jdbcClient
                     .sql("DELETE FROM accounts WHERE account_number = :no")
                     .param("no", accountNumber)

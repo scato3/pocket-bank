@@ -82,7 +82,8 @@ class JournalCommitTest {
 
     @Test
     void JPA_트랜잭션에서_DB_차대_검사에_걸리면_커밋할_때_예외가_난다() {
-        // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 금액을 바꿔 DB 트리거만 걸리게 한다
+        // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 줄을 하나 더 넣어 DB 차대 트리거만 걸리게 한다
+        // (원장은 추가만 할 수 있어 금액을 고치는 방법은 쓸 수 없다)
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         String accountNumber = "T-0000000202";
         // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
@@ -99,8 +100,9 @@ class JournalCommitTest {
                             JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW));
                     entityManager.flush();
                     entityManager
-                            .createNativeQuery("UPDATE journal_lines SET amount = 900"
-                                    + " WHERE journal_entry_id = :id AND side = 'CREDIT'")
+                            .createNativeQuery(
+                                    "INSERT INTO journal_lines (journal_entry_id, ledger_account, side, amount)"
+                                            + " VALUES (:id, 'CASH', 'DEBIT', 100)")
                             .setParameter("id", saved.getId())
                             .executeUpdate();
                 }))
@@ -113,6 +115,20 @@ class JournalCommitTest {
 
         // 계좌·전표·줄이 모두 롤백됐다
         assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
+    }
+
+    @Test
+    void 전표는_통째로_비울_수_없다() {
+        // 줄이 외래 키로 가리켜 CASCADE 없이는 외래 키 때문에도 실패한다. 트리거가 막는지 보려고 CASCADE 를 붙인다
+        // 트리거가 망가져 있으면 공유 컨테이너의 원장이 통째로 지워지므로, 결과와 상관없이 롤백한다
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    jdbcClient.sql("TRUNCATE journal_entries CASCADE").update();
+                }))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("journal_append_only");
     }
 
     private void insertCashLine(long journalEntryId, String side, String amount) {
