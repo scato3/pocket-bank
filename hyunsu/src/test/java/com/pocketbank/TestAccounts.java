@@ -3,24 +3,25 @@ package com.pocketbank;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 테스트에서 계좌·원장을 SQL 로 확인하고 지운다. 저장소·엔티티는 계정계 domain 안이라 다른 패키지 테스트도 쓰게 SQL 로 둔다
 // delete: 테스트 트랜잭션 밖에서 커밋된 계좌를 원장과 함께 지운다(공유 컨테이너 규칙)
-// 줄 → 전표 → 계좌 순서로 지운다(계좌를 지울 때는 외래 키가 다시 켜져 남은 줄을 잡는다). application.yml 의 auto-commit: false 때문에 트랜잭션 밖의 DELETE 는
-// 커밋되지 않고 커넥션 반납 때 사라진다(확인: 줄 DELETE 가 2행을 지웠다고 나온 뒤 다음 테스트에서 줄이 그대로 있었다)
+// 앱 계정은 원장·계좌를 지울 권한이 없어(V11) 정리는 소유자 접속으로 한다. 조회(count 등)는 앱 계정 권한으로 된다
+// 줄 → 전표 → 계좌 순서로 지운다(계좌를 지울 때는 외래 키가 다시 켜져 남은 줄을 잡는다)
 // 한계: 전표 단위로 지우므로 이체처럼 한 전표에 여러 계좌가 있으면 상대 계좌의 줄도 함께 지운다
 public final class TestAccounts {
 
     private TestAccounts() {}
 
-    public static void delete(
-            JdbcClient jdbcClient, PlatformTransactionManager transactionManager, String accountNumber) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            // 원장은 추가만 할 수 있어(V10 트리거) 테스트 정리만 이 트랜잭션 안에서 트리거를 끄고 지운다
-            // superuser 만 할 수 있다(Testcontainers 계정). 운영 앱 계정은 superuser 가 아니어야 한다(레슨 8a ② 계정 분리)
+    public static void delete(String accountNumber) {
+        DataSource owner = TestcontainersConfiguration.ownerDataSource();
+        JdbcClient jdbcClient = JdbcClient.create(owner);
+        new TransactionTemplate(new DataSourceTransactionManager(owner)).executeWithoutResult(status -> {
+            // 원장은 추가만 할 수 있어(V10 트리거) 테스트 정리만 이 트랜잭션 안에서 트리거를 끄고 지운다. superuser 만 할 수 있다
             jdbcClient.sql("SET LOCAL session_replication_role = replica").update();
             List<Long> entryIds = jdbcClient
                     .sql("SELECT DISTINCT journal_entry_id FROM journal_lines WHERE account_id ="
@@ -49,12 +50,12 @@ public final class TestAccounts {
 
     // 테스트가 커밋한 계좌를 @AfterEach 에서 지운다. 지운 뒤 남았는지 확인해, 정리가 조용히 실패해 다음 테스트로 새는 일을 막는다
     // 모두 지운 다음에 확인한다. 계좌마다 바로 확인하면 앞 계좌에서 실패할 때 뒤 계좌가 남는다
-    public static void deleteAll(
-            JdbcClient jdbcClient, PlatformTransactionManager transactionManager, List<String> accountNumbers) {
-        accountNumbers.forEach(accountNumber -> delete(jdbcClient, transactionManager, accountNumber));
+    public static void deleteAll(List<String> accountNumbers) {
+        accountNumbers.forEach(TestAccounts::delete);
+        JdbcClient owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
         assertThat(accountNumbers)
                 .as("지운 뒤에도 남은 계좌")
-                .filteredOn(accountNumber -> count(jdbcClient, accountNumber) > 0)
+                .filteredOn(accountNumber -> count(owner, accountNumber) > 0)
                 .isEmpty();
     }
 

@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestAccounts;
+import com.pocketbank.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +20,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,7 +53,7 @@ class JournalCommitTest {
 
     @AfterEach
     void 커밋된_계좌_지우기() {
-        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
+        TestAccounts.deleteAll(committedAccounts);
     }
 
     @Test
@@ -121,11 +124,15 @@ class JournalCommitTest {
     void 전표는_통째로_비울_수_없다() {
         // 줄이 외래 키로 가리켜 CASCADE 없이는 외래 키 때문에도 실패한다. 트리거가 막는지 보려고 CASCADE 를 붙인다
         // 트리거가 망가져 있으면 공유 컨테이너의 원장이 통째로 지워지므로, 결과와 상관없이 롤백한다
-        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        // 소유자로 접속한다(이유: TestcontainersConfiguration.CONNECT_AS_OWNER)
+        DataSource owner = TestcontainersConfiguration.ownerDataSource();
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(owner));
 
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
                     status.setRollbackOnly();
-                    jdbcClient.sql("TRUNCATE journal_entries CASCADE").update();
+                    JdbcClient.create(owner)
+                            .sql("TRUNCATE journal_entries CASCADE")
+                            .update();
                 }))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("journal_append_only");

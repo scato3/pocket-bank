@@ -15,7 +15,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,15 +31,12 @@ class AccountApiTest {
     @Autowired
     JdbcClient jdbcClient;
 
-    @Autowired
-    PlatformTransactionManager transactionManager;
-
     // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
     final List<String> committedAccounts = new ArrayList<>();
 
     @AfterEach
     void 커밋된_계좌_지우기() {
-        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
+        TestAccounts.deleteAll(committedAccounts);
     }
 
     @Test

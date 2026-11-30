@@ -28,8 +28,7 @@ class AccountRepositoryTest {
     @Autowired
     EntityManager entityManager;
 
-    // DB 슬라이스 테스트(@DataJpaTest·@JdbcTest)에 @AutoConfigureTestDatabase 를 두지 않는다. 기본값(NON_TEST)은
-    // @ServiceConnection 컨테이너를 테스트 DB 로 보고 바꾸지 않는다(확인: Boot 4.1.2 소스의 Replace.NON_TEST 설명)
+    // DB 슬라이스 테스트(@DataJpaTest·@JdbcTest)가 DataSource 를 바꾸지 않는 설정은 src/test/resources/application.properties 에 있다
     // 두 슬라이스는 같은 경로로 DB 를 고르므로 여기 한 곳에서 확인한다. 지금은 임베디드 DB 가 클래스패스에 없어 교체가
     // 시도되면 컨텍스트가 먼저 실패한다. 이 테스트는 나중에 H2 같은 임베디드 DB 가 의존성으로 들어와 조용히 바뀌는 경우를 잡는다
     @Test

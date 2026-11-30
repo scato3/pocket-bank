@@ -24,7 +24,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient;
-import org.springframework.transaction.PlatformTransactionManager;
 
 // HealthControllerTest 와 같은 설정이라 스프링 컨텍스트를 함께 쓴다
 @SpringBootTest(webEnvironment = RANDOM_PORT)
@@ -38,16 +37,13 @@ class AccountControllerTest {
     @Autowired
     JdbcClient jdbcClient;
 
-    @Autowired
-    PlatformTransactionManager transactionManager;
-
     // 실제 HTTP 요청이라 계좌가 커밋된다. 이 테스트가 만든 계좌만 원장과 함께 지운다
     // (전부 지우면 다른 테스트 클래스의 데이터도 건드리고, 원장이 남은 계좌에서 외래 키 위반이 난다)
     final List<String> createdAccountNumbers = new ArrayList<>();
 
     @AfterEach
     void 커밋된_계좌_지우기() {
-        TestAccounts.deleteAll(jdbcClient, transactionManager, createdAccountNumbers);
+        TestAccounts.deleteAll(createdAccountNumbers);
     }
 
     @Test

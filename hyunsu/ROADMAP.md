@@ -245,7 +245,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 사용자 결정: 입금·출금·이체를 당일(한국 날짜)만 전액 취소, 역분개 전표 + 원전표 상태 컬럼(원장의 유일한 UPDATE는 POSTED → REVERSED), append-only는 트리거와 계정 권한 분리 둘 다, 이체 취소는 그날 한도를 돌려준다
   - ✅ ① 역분개 스키마와 append-only 트리거 (V10: `status`, `reversal_of` UNIQUE, `REVERSAL`, 원장 UPDATE·DELETE·TRUNCATE 거부. 테스트 정리는 `session_replication_role = replica`로만 우회)
   - ✅ ②-a 앱 전용 DB 계정과 권한 (`pocketbank_app` superuser 아님, 초기화 스크립트로 생성, V11: 원장 SELECT·INSERT, 전표 status만 UPDATE, 계좌 UPDATE는 owner_name·balance·status만)
-  - ⬜ ②-b 앱 접속을 앱 계정으로 (Flyway는 소유자, 앱은 pocketbank_app. compose·.env·Testcontainers 설정, 테스트 정리는 소유자 커넥션)
+  - ✅ ②-b 앱 접속을 앱 계정으로 (Flyway는 소유자, 앱은 pocketbank_app. 자동 접속 정보 끄고 설정값으로, 호스트 포트 55432 고정, 테스트는 DynamicPropertyRegistrar, 트리거 확인·정리만 소유자)
   - ⬜ ③ 역분개 도메인 (`JournalEntryEntity` 역분개 생성, 상태 매핑)
   - ⬜ ④ 취소 서비스 (원거래 락, 당일 검사, 잔액 확인, 동시 취소 2건 중 1건, 이체 취소 시 한도 복원)
   - ⬜ ⑤ 취소 HTTP API (원거래번호를 밖에 어떻게 보일지 포함)

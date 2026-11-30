@@ -66,7 +66,7 @@ class AccountConcurrencyTest {
 
     @AfterEach
     void 커밋된_계좌_지우기() {
-        TestAccounts.deleteAll(jdbcClient, transactionManager, committedAccounts);
+        TestAccounts.deleteAll(committedAccounts);
     }
 
     @Test

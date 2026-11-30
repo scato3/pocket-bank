@@ -1,4 +1,4 @@
-# ./gradlew bootRun 하면 spring-boot-docker-compose 가 띄우고 접속 정보를 컨테이너에서 읽는다 (application.yml 에 비밀번호가 없는 이유)
+# ./gradlew bootRun 하면 spring-boot-docker-compose 가 띄운다. 접속 정보는 application.yml 이 .env 에서 읽는다
 services:
   postgres:
     # 테스트(TestcontainersConfiguration)와 같은 이미지. latest 는 메이저 버전이 바뀌어 데이터 폴더가 안 맞을 수 있다
@@ -16,6 +16,15 @@ services:
     volumes:
       # 처음 만들 때(빈 볼륨)만 실행된다. 이미 있는 로컬 볼륨에는 계정이 생기지 않는다(docs/changes/08a-reversal-2.md 의 안내 참고)
       - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    labels:
+      # 자동 접속 정보를 끈다(이유: application.yml). 이 라벨이 붙으면 Boot 가 준비될 때까지 기다리지도 않는다. 그래서 아래 healthcheck 로 docker compose up --wait 이 기다린다
+      org.springframework.boot.ignore: true
+    healthcheck:
+      # -h 로 TCP 를 본다. 초기화 스크립트가 도는 동안 임시 서버는 소켓으로만 받아, -h 없이 보면 초기화 전에 준비됐다고 나온다
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
     ports:
-      # 호스트 포트를 고정하지 않아 다른 프로젝트의 5432 와 충돌하지 않는다
-      - '5432'
+      # application.yml 이 이 포트로 접속해 고정한다. 5432 를 피해 다른 프로젝트 DB 와 덜 부딪히게 하고, 이 컴퓨터에서만 열어 둔다
+      - '127.0.0.1:${POSTGRES_PORT:-55432}:5432'

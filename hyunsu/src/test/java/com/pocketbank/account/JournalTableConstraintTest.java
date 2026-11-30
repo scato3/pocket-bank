@@ -16,7 +16,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-@JdbcTest
+@JdbcTest(properties = TestcontainersConfiguration.CONNECT_AS_OWNER)
 @Import(TestcontainersConfiguration.class)
 class JournalTableConstraintTest {
 

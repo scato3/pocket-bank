@@ -7,7 +7,8 @@ Java + Spring Boot로 은행 서비스를 처음부터 만드는 학습 프로�
 
 - Java 25 (LTS), Spring Boot는 start.spring.io 기본 안정판 (SNAPSHOT · M 버전 금지)
 - 빌드: **Gradle Kotlin DSL** (`./gradlew`, `build.gradle.kts`). `pom.xml`을 만들지 않는다
-- DB: **PostgreSQL**, 로컬은 docker compose + `spring-boot-docker-compose`, 테스트는 Testcontainers + `@ServiceConnection`
+- DB: **PostgreSQL**, 로컬은 docker compose + `spring-boot-docker-compose`(자동 접속 정보는 끄고 `application.yml`에 접속 정보), 테스트는 Testcontainers + `DynamicPropertyRegistrar`
+  - 앱은 권한이 좁은 `pocketbank_app`, Flyway는 테이블 소유자 계정으로 접속한다(레슨 8a ②-b 사용자 결정). 새 테이블·시퀀스를 만드는 마이그레이션은 앱 계정 권한도 함께 준다
 - H2 사용 금지 (락 동작이 다르다)
 - 스키마는 Flyway로만 바꾼다. `ddl-auto`는 `validate`
 - 조회: 단순 조회는 Spring Data 저장소(쿼리 메서드), 조인·동적 조건이 있는 복잡한 조회는 **QueryDSL**(OpenFeign 포크 `io.github.openfeign.querydsl`)로 쓴다. JdbcClient 순수 SQL은 QueryDSL로 표현하기 어려운 경우(엔티티가 없는 테이블, 복잡한 집계)에만 이유를 적고 쓴다. 잠금 조회(`@Lock`)와 DB 함수 호출(`nextval` native `@Query`)은 Spring Data 저장소에 둔다 (레슨 7에서 사용자 결정)

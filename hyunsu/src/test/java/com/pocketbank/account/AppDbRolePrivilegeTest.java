@@ -12,8 +12,10 @@ import java.sql.Statement;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 // 앱 전용 DB 계정(pocketbank_app)으로 직접 로그인해 권한을 확인한다. 원장 append-only 의 두 번째 방어선이다(첫째는 V10 트리거)
 // 트리거는 superuser 가 끌 수 있어서, 앱 계정은 superuser 가 아니고 원장을 고치거나 지울 권한 자체가 없어야 한다
@@ -21,6 +23,15 @@ import org.springframework.context.annotation.Import;
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
 class AppDbRolePrivilegeTest {
+
+    @Autowired
+    JdbcClient jdbcClient;
+
+    @Test
+    void 앱_커넥션_풀은_앱_계정으로_접속한다() {
+        assertThat(jdbcClient.sql("SELECT current_user").query(String.class).single())
+                .isEqualTo(TestcontainersConfiguration.APP_USER);
+    }
 
     @Test
     void 앱_계정은_superuser가_아니다() throws SQLException {

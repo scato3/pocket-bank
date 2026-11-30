@@ -2,7 +2,12 @@ spring:
   application:
     name: pocket-bank
 
+  # 앱은 권한이 좁은 앱 계정, Flyway 는 테이블 소유자 계정으로 접속한다(레슨 8a ②). 원장을 고치거나 지울 권한이 앱에 없다
+  # docker compose 자동 접속 정보는 계정을 하나만 줘서 끄고(compose.yaml 의 ignore 라벨) 여기 적는다. 운영도 같은 키를 환경변수로 준다
   datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:55432}/${POSTGRES_DB}
+    username: pocketbank_app
+    password: ${POSTGRES_APP_PASSWORD}
     hikari:
       # 아래 provider_disables_autocommit 과 짝: 트랜잭션마다 setAutoCommit(false) 호출을 건너뛰고 커넥션을 늦게 잡는다
       auto-commit: false
@@ -13,6 +18,11 @@ spring:
       # SET 이 되돌아간다(확인: SHOW lock_timeout 이 0)
       data-source-properties:
         options: "-c lock_timeout=3s"
+
+  flyway:
+    # url 을 비우면 위 datasource url 에 이 계정으로 따로 접속한다. 앱 커넥션 풀은 쓰지 않는다
+    user: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
 
   jpa:
     # 켜 두면 HTTP 요청이 끝날 때까지 DB 커넥션을 붙잡아, 트래픽이 몰리면 커넥션 풀이 바닥난다
