@@ -156,7 +156,11 @@ class AccountController {
             DEPOSIT,
             WITHDRAWAL,
             TRANSFER_IN,
-            TRANSFER_OUT;
+            TRANSFER_OUT,
+            DEPOSIT_CANCELED,
+            WITHDRAWAL_CANCELED,
+            TRANSFER_IN_CANCELED,
+            TRANSFER_OUT_CANCELED;
 
             static Type from(TransactionPage.Type type) {
                 return switch (type) {
@@ -164,6 +168,10 @@ class AccountController {
                     case WITHDRAWAL -> WITHDRAWAL;
                     case TRANSFER_IN -> TRANSFER_IN;
                     case TRANSFER_OUT -> TRANSFER_OUT;
+                    case DEPOSIT_CANCELED -> DEPOSIT_CANCELED;
+                    case WITHDRAWAL_CANCELED -> WITHDRAWAL_CANCELED;
+                    case TRANSFER_IN_CANCELED -> TRANSFER_IN_CANCELED;
+                    case TRANSFER_OUT_CANCELED -> TRANSFER_OUT_CANCELED;
                 };
             }
         }

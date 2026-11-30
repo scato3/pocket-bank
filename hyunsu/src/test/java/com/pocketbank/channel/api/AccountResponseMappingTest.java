@@ -25,7 +25,16 @@ class AccountResponseMappingTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"DEPOSIT, DEPOSIT", "WITHDRAWAL, WITHDRAWAL", "TRANSFER_IN, TRANSFER_IN", "TRANSFER_OUT, TRANSFER_OUT"})
+    @CsvSource({
+        "DEPOSIT, DEPOSIT",
+        "WITHDRAWAL, WITHDRAWAL",
+        "TRANSFER_IN, TRANSFER_IN",
+        "TRANSFER_OUT, TRANSFER_OUT",
+        "DEPOSIT_CANCELED, DEPOSIT_CANCELED",
+        "WITHDRAWAL_CANCELED, WITHDRAWAL_CANCELED",
+        "TRANSFER_IN_CANCELED, TRANSFER_IN_CANCELED",
+        "TRANSFER_OUT_CANCELED, TRANSFER_OUT_CANCELED"
+    })
     void 거래_종류를_API_값으로_옮긴다(TransactionPage.Type type, String expected) {
         assertThat(json.writeValueAsString(TransactionsResponse.Type.from(type)))
                 .isEqualTo('"' + expected + '"');
@@ -37,6 +46,14 @@ class AccountResponseMappingTest {
         assertThat(Arrays.stream(AccountResponse.Status.values()).map(Enum::name))
                 .containsExactly("ACTIVE", "SUSPENDED", "CLOSED");
         assertThat(Arrays.stream(TransactionsResponse.Type.values()).map(Enum::name))
-                .containsExactly("DEPOSIT", "WITHDRAWAL", "TRANSFER_IN", "TRANSFER_OUT");
+                .containsExactly(
+                        "DEPOSIT",
+                        "WITHDRAWAL",
+                        "TRANSFER_IN",
+                        "TRANSFER_OUT",
+                        "DEPOSIT_CANCELED",
+                        "WITHDRAWAL_CANCELED",
+                        "TRANSFER_IN_CANCELED",
+                        "TRANSFER_OUT_CANCELED");
     }
 }

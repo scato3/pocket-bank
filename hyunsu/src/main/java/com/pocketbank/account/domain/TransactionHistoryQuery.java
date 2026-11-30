@@ -24,6 +24,8 @@ public class TransactionHistoryQuery {
 
     private static final QJournalLineEntity line = QJournalLineEntity.journalLineEntity;
     private static final QJournalEntryEntity entry = QJournalEntryEntity.journalEntryEntity;
+    // 취소 줄의 원거래. 원전표를 ID(reversalOf)로만 가리켜 연관관계 대신 ON 조건으로 잇는다
+    private static final QJournalEntryEntity original = new QJournalEntryEntity("original");
 
     private final AccountRepository accountRepository;
     private final JPAQueryFactory queryFactory;
@@ -46,9 +48,12 @@ public class TransactionHistoryQuery {
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND))
                 .getId();
         List<Tuple> rows = queryFactory
-                .select(line.id, entry.entryType, line.side, line.amount, entry.postedAt)
+                .select(line.id, entry.entryType, original.entryType, line.side, line.amount, entry.postedAt)
                 .from(line)
                 .join(line.journalEntry, entry)
+                // 취소 줄만 원거래가 있다. 내부 조인이면 원거래·입출금 줄이 모두 빠진다
+                .leftJoin(original)
+                .on(original.id.eq(entry.reversalOf))
                 // where 의 null 조건은 빠진다. 첫 쪽은 커서 조건 없이 나간다
                 .where(
                         line.accountId.eq(accountId),
@@ -62,7 +67,7 @@ public class TransactionHistoryQuery {
         Long nextCursor = hasNext ? page.getLast().get(line.id) : null;
         List<TransactionPage.Item> items = page.stream()
                 .map(row -> new TransactionPage.Item(
-                        typeOf(row.get(entry.entryType), row.get(line.side)),
+                        typeOf(row.get(entry.entryType), row.get(original.entryType), row.get(line.side)),
                         row.get(line.amount),
                         row.get(entry.postedAt)))
                 .toList();
@@ -70,7 +75,10 @@ public class TransactionHistoryQuery {
     }
 
     // default 를 두지 않는다. 전표 종류가 늘면 여기서 컴파일 오류가 나서 내역 조회만 500 이 되는 일을 막는다
-    private static TransactionPage.Type typeOf(JournalEntryEntity.EntryType entryType, JournalLineEntity.Side side) {
+    private static TransactionPage.Type typeOf(
+            JournalEntryEntity.EntryType entryType,
+            JournalEntryEntity.EntryType originalType,
+            JournalLineEntity.Side side) {
         return switch (entryType) {
             case DEPOSIT -> TransactionPage.Type.DEPOSIT;
             case WITHDRAWAL -> TransactionPage.Type.WITHDRAWAL;
@@ -78,8 +86,24 @@ public class TransactionHistoryQuery {
                 side == JournalLineEntity.Side.DEBIT
                         ? TransactionPage.Type.TRANSFER_OUT
                         : TransactionPage.Type.TRANSFER_IN;
-            // 임시: 취소 전표를 만드는 경로가 아직 없어 닿지 않는다. 취소 서비스보다 먼저 표시를 넣는다(ROADMAP 8a ③-b)
-            case REVERSAL -> throw new IllegalStateException("reversal entries are not shown yet");
+            case REVERSAL -> canceledTypeOf(originalType, side);
+        };
+    }
+
+    // 취소 줄은 원거래와 차대가 반대다. 보낸 계좌는 원래 차변이라 이체 취소 줄은 대변이다
+    private static TransactionPage.Type canceledTypeOf(
+            JournalEntryEntity.EntryType originalType, JournalLineEntity.Side side) {
+        return switch (originalType) {
+            case DEPOSIT -> TransactionPage.Type.DEPOSIT_CANCELED;
+            case WITHDRAWAL -> TransactionPage.Type.WITHDRAWAL_CANCELED;
+            case TRANSFER ->
+                side == JournalLineEntity.Side.CREDIT
+                        ? TransactionPage.Type.TRANSFER_OUT_CANCELED
+                        : TransactionPage.Type.TRANSFER_IN_CANCELED;
+            // 역분개는 다시 취소하지 않는다(JournalEntryEntity.reverse)
+            case REVERSAL -> throw new IllegalStateException("reversal must not point to a reversal");
+            // 원거래가 없으면 V10 제약(ck·fk_journal_entries_reversal_of)을 어긴 데이터다. REVERSAL 과 한 줄로 못 묶는다(javac 오류)
+            case null -> throw new IllegalStateException("reversal must point to its original entry");
         };
     }
 }

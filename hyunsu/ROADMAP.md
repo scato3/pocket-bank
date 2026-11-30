@@ -247,7 +247,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-a 앱 전용 DB 계정과 권한 (`pocketbank_app` superuser 아님, 초기화 스크립트로 생성, V11: 원장 SELECT·INSERT, 전표 status만 UPDATE, 계좌 UPDATE는 owner_name·balance·status만)
   - ✅ ②-b 앱 접속을 앱 계정으로 (Flyway는 소유자, 앱은 pocketbank_app. 자동 접속 정보 끄고 설정값으로, 호스트 포트 55432 고정, 테스트는 DynamicPropertyRegistrar, 트리거 확인·정리만 소유자)
   - ✅ ③-a 역분개 도메인 (`status`·`reversalOf` ID 매핑, `reverse()`: 이미 취소·역분개 재취소 거부, 검증 뒤 원전표 REVERSED)
-  - ⬜ ③-b 거래 내역의 취소 줄 표시 (원거래 그대로 + `DEPOSIT_CANCELED`·`WITHDRAWAL_CANCELED`·`TRANSFER_OUT_CANCELED`·`TRANSFER_IN_CANCELED`). **④보다 먼저**: 그 전까지 내역 조회는 역분개 전표에서 예외를 던진다
+  - ✅ ③-b 거래 내역의 취소 줄 표시 (원거래 그대로 + `DEPOSIT_CANCELED`·`WITHDRAWAL_CANCELED`·`TRANSFER_OUT_CANCELED`·`TRANSFER_IN_CANCELED`, 원전표 LEFT JOIN)
   - ⬜ ④ 취소 서비스 (원거래 락, 당일 검사, 잔액 확인, 동시 취소 2건 중 1건, 이체 취소 시 한도 복원: 한도 집계에 `status = POSTED` 조건)
   - ⬜ ⑤ 취소 HTTP API (원거래번호를 밖에 어떻게 보일지 포함)
 - 레슨 8 전수 검토에서 넘어온 것(사용자 결정): **원장 추가 전용(append-only)을 DB가 강제한다.** 지금 V4 트리거는 차대 균형만 다시 볼 뿐이라 차대가 맞는 UPDATE·DELETE는 통과하고, 앱 계정이 테이블 소유자(Flyway와 같은 계정)라 권한으로도 막히지 않는다. 역분개로 "고치지 않고 새 전표로 뒤집는" 방식을 만들 때 함께 넣는다. 두 방식을 비교해 고른다

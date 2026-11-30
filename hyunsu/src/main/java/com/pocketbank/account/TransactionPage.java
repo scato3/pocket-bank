@@ -18,10 +18,15 @@ public record TransactionPage(List<Item> items, Long nextCursor) {
     // 금액은 항상 양수이고 방향은 종류로 나타낸다(원장과 같은 규칙)
     public record Item(Type type, BigDecimal amount, Instant postedAt) {}
 
+    // 취소된 거래는 원래 줄을 그대로 두고 취소 줄(*_CANCELED)이 따로 나온다(레슨 8a 사용자 결정)
     public enum Type {
         DEPOSIT,
         WITHDRAWAL,
         TRANSFER_IN,
-        TRANSFER_OUT
+        TRANSFER_OUT,
+        DEPOSIT_CANCELED,
+        WITHDRAWAL_CANCELED,
+        TRANSFER_IN_CANCELED,
+        TRANSFER_OUT_CANCELED
     }
 }

@@ -9,7 +9,9 @@ import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionPage.Item;
 import com.pocketbank.account.TransactionPage.Type;
 import com.pocketbank.shared.ErrorCode;
+import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,12 @@ class TransactionHistoryQueryTest {
 
     @Autowired
     TransactionHistoryQuery transactionHistoryQuery;
+
+    @Autowired
+    JournalEntryRepository journalEntryRepository;
+
+    @Autowired
+    EntityManager entityManager;
 
     @Test
     void 최근_거래부터_종류와_금액을_돌려준다() {
@@ -50,6 +58,38 @@ class TransactionHistoryQueryTest {
         assertThat(firstPage(other, 10).items())
                 .extracting(Item::type, item -> item.amount().toPlainString())
                 .containsExactly(tuple(Type.TRANSFER_OUT, "50"), tuple(Type.TRANSFER_IN, "200"));
+    }
+
+    @Test
+    void 취소된_거래는_그대로_보이고_취소_줄이_원거래_종류별로_따로_보인다() {
+        // 사용자 결정: 원거래는 그대로 두고 취소 줄을 따로 보인다(은행 앱의 "입금취소"). 잔액은 이 테스트가 보지 않는다
+        String mine = accountService.open("홍길동").accountNumber();
+        String other = accountService.open("김철수").accountNumber();
+        accountService.deposit(mine, new BigDecimal("1000"));
+        reverseLatestEntry();
+        accountService.withdraw(mine, new BigDecimal("100"));
+        reverseLatestEntry();
+        accountService.transfer(mine, other, new BigDecimal("200"));
+        reverseLatestEntry();
+        accountService.transfer(other, mine, new BigDecimal("50"));
+        reverseLatestEntry();
+
+        assertThat(firstPage(mine, 10).items())
+                .extracting(Item::type, item -> item.amount().toPlainString())
+                .containsExactly(
+                        tuple(Type.TRANSFER_IN_CANCELED, "50"),
+                        tuple(Type.TRANSFER_IN, "50"),
+                        tuple(Type.TRANSFER_OUT_CANCELED, "200"),
+                        tuple(Type.TRANSFER_OUT, "200"),
+                        tuple(Type.WITHDRAWAL_CANCELED, "100"),
+                        tuple(Type.WITHDRAWAL, "100"),
+                        tuple(Type.DEPOSIT_CANCELED, "1000"),
+                        tuple(Type.DEPOSIT, "1000"));
+        // 이체 취소도 상대 계좌에는 반대 방향으로 보인다
+        assertThat(firstPage(other, 10).items())
+                .extracting(Item::type)
+                .containsExactly(
+                        Type.TRANSFER_OUT_CANCELED, Type.TRANSFER_OUT, Type.TRANSFER_IN_CANCELED, Type.TRANSFER_IN);
     }
 
     @Test
@@ -112,6 +152,16 @@ class TransactionHistoryQueryTest {
 
         assertThat(page.items()).isEmpty();
         assertThat(page.nextCursor()).isNull();
+    }
+
+    // 취소 서비스가 아직 없어(레슨 8a ④) 가장 최근 전표를 엔티티로 직접 역분개한다
+    private void reverseLatestEntry() {
+        JournalEntryEntity latest = entityManager
+                .createQuery("SELECT e FROM JournalEntryEntity e ORDER BY e.id DESC", JournalEntryEntity.class)
+                .setMaxResults(1)
+                .getSingleResult();
+        journalEntryRepository.save(latest.reverse(Instant.now()));
+        entityManager.flush();
     }
 
     private TransactionPage firstPage(String accountNumber, int size) {
