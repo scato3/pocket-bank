@@ -98,6 +98,21 @@ class AccountCancelTest {
     }
 
     @Test
+    void 취소한_이체는_그날_한도에서_빠진다() {
+        // 사용자 결정: 이체를 취소하면 그날 한도를 돌려준다. 한도는 500만 원(application.yml)
+        String sender = openWith("10000000");
+        String receiver = openWith("0");
+        accountService.transfer(sender, receiver, new BigDecimal("5000000"));
+        accountService.cancel(sender, lastEntryIdOf(sender));
+
+        accountService.transfer(sender, receiver, new BigDecimal("5000000"));
+        entityManager.flush();
+
+        assertThat(balanceOf(jdbcClient, sender)).isEqualTo("5000000");
+        assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("5000000");
+    }
+
+    @Test
     void 받은_계좌는_이체를_취소할_수_없다() {
         // 받은 쪽이 되돌리면 남이 보낸 돈을 돌려보내는 일이 된다(사용자 결정: 보낸 계좌만)
         String sender = openWith("1000");

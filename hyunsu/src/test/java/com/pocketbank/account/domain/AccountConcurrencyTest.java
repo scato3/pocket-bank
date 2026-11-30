@@ -234,6 +234,78 @@ class AccountConcurrencyTest {
         assertThat(balanceOf(jdbcClient, otherAccountNumber)).isEqualTo("5000000");
     }
 
+    @Test
+    void 같은_거래를_동시에_여러_번_취소해도_한_번만_취소된다() throws Exception {
+        // 원전표를 잠가 줄을 세운다. 뒤 요청은 커밋된 REVERSED 를 읽고 TRANSACTION_ALREADY_CANCELED 가 된다
+        // 잠그지 않으면 뒤 요청이 옛 POSTED 를 읽고 진행해, 이미 0 이 된 잔액에서 INSUFFICIENT_BALANCE 로 끝난다
+        accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        long depositId = lastEntryIdOf(accountNumber);
+        AtomicInteger success = new AtomicInteger();
+
+        List<Throwable> errors = runConcurrently(() -> {
+            accountService.cancel(accountNumber, depositId);
+            success.incrementAndGet();
+        });
+
+        assertThat(errors).as("거절 사유").hasSize(REQUESTS - 1).allSatisfy(e -> assertThat(e)
+                .as(describe(e))
+                .isInstanceOfSatisfying(BusinessException.class, b -> assertThat(b.errorCode())
+                        .isEqualTo(ErrorCode.TRANSACTION_ALREADY_CANCELED)));
+        assertThat(success.get()).isEqualTo(1);
+        assertThat(balance()).isEqualTo("0");
+        assertThat(entryCount("REVERSAL")).isEqualTo(1L);
+        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+    }
+
+    @Test
+    void 출금을_동시에_여러_번_취소해도_한_번만_돌려받는다() throws Exception {
+        // 돈이 들어오는 취소라 잔액 검사가 막아 주지 않는다. 원전표 잠금이 1차, reversal_of UNIQUE(V10)가 2차 방어선이다
+        accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        accountService.withdraw(accountNumber, new BigDecimal("3000"));
+        long withdrawalId = lastEntryIdOf(accountNumber);
+
+        List<Throwable> errors = runConcurrently(() -> accountService.cancel(accountNumber, withdrawalId));
+
+        assertThat(errors).as("거절 사유").hasSize(REQUESTS - 1).allSatisfy(e -> assertThat(e)
+                .as(describe(e))
+                .isInstanceOfSatisfying(BusinessException.class, b -> assertThat(b.errorCode())
+                        .isEqualTo(ErrorCode.TRANSACTION_ALREADY_CANCELED)));
+        assertThat(balance()).isEqualTo("10000");
+        assertThat(entryCount("REVERSAL")).isEqualTo(1L);
+    }
+
+    @Test
+    void 이체_취소와_받은_계좌_입금이_동시에_와도_입금이_사라지지_않는다() throws Exception {
+        // 취소는 원장 줄의 계좌 id 로 잠글 순서(계좌번호)를 정한다. 이때 계좌 엔티티를 락 없이 읽으면, 잠근 뒤에도 그 오래된
+        // 엔티티(입금 전 잔액)로 계산해 덮어써 입금이 사라진다(lock-first-query). 끼어드는 순간이 짧아 여러 쌍으로 되풀이한다
+        for (int round = 0; round < 20; round++) {
+            String sender = accountService.open("홍길동").accountNumber();
+            committedAccounts.add(sender);
+            String receiver = accountService.open("김철수").accountNumber();
+            committedAccounts.add(receiver);
+            accountService.deposit(sender, new BigDecimal("1000"));
+            accountService.transfer(sender, receiver, new BigDecimal("200"));
+            long transferId = lastEntryIdOf(sender);
+
+            List<Throwable> errors = runConcurrently(2, Duration.ofSeconds(30), i -> {
+                if (i == 0) {
+                    accountService.cancel(sender, transferId);
+                } else {
+                    accountService.deposit(receiver, new BigDecimal("1000"));
+                }
+            });
+
+            assertThat(errors).as("%d번째 오류", round).isEmpty();
+            assertThat(balanceOf(jdbcClient, sender)).as("%d번째 보낸 계좌", round).isEqualTo("1000");
+            assertThat(balanceOf(jdbcClient, receiver)).as("%d번째 받은 계좌", round).isEqualTo("1000");
+            assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(sender, receiver);
+        }
+    }
+
     // 데드락(40P01)과 락 대기 초과(55P03)가 같은 예외 클래스라 SQLState 를 함께 보여 준다
     private static String describe(Throwable e) {
         String sqlState =
@@ -279,6 +351,15 @@ class AccountConcurrencyTest {
             pool.shutdownNow();
         }
         return List.copyOf(errors);
+    }
+
+    private long lastEntryIdOf(String number) {
+        return jdbcClient
+                .sql("SELECT MAX(journal_entry_id) FROM journal_lines"
+                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no)")
+                .param("no", number)
+                .query(Long.class)
+                .single();
     }
 
     private String statusOf(String number) {

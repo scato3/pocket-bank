@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
+import com.pocketbank.account.domain.JournalEntryEntity.Status;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
 import com.pocketbank.shared.BusinessException;
@@ -49,6 +50,9 @@ class DailyTransferLimit {
                         line.ledgerAccount.eq(LedgerAccount.CUSTOMER_DEPOSIT),
                         line.side.eq(Side.DEBIT),
                         entry.entryType.eq(EntryType.TRANSFER),
+                        // 취소한 이체는 빼서 그날 한도를 돌려준다(레슨 8a 사용자 결정). 취소는 보낸 계좌를 잠그고 상태를 바꿔
+                        // 이 집계(같은 계좌 락 안)와 엇갈리지 않는다
+                        entry.status.eq(Status.POSTED),
                         entry.postedAt.goe(todayStart.toInstant()),
                         entry.postedAt.lt(todayStart.plusDays(1).toInstant()))
                 .fetchOne();

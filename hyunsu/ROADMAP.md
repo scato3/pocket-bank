@@ -249,7 +249,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ③-a 역분개 도메인 (`status`·`reversalOf` ID 매핑, `reverse()`: 이미 취소·역분개 재취소 거부, 검증 뒤 원전표 REVERSED)
   - ✅ ③-b 거래 내역의 취소 줄 표시 (원거래 그대로 + `DEPOSIT_CANCELED`·`WITHDRAWAL_CANCELED`·`TRANSFER_OUT_CANCELED`·`TRANSFER_IN_CANCELED`, 원전표 LEFT JOIN)
   - ✅ ④-a 취소 서비스 (원전표 잠금 → 계좌번호 순 계좌 잠금, 당일(한국), 보통 거래의 상태·잔액 규칙, 이체는 보낸 계좌만, 받은 계좌 사정은 `TRANSFER_CANCEL_REJECTED_BY_RECEIVER`)
-  - ⬜ ④-b 같은 거래 동시 취소 2건 중 1건, 이체 취소 시 한도 복원(한도 집계에 `status = POSTED`)
+  - ✅ ④-b 같은 거래 동시 취소(입금·출금 각 8건 중 1건), 이체 취소와 받은 계좌 입금 동시, 이체 취소 시 한도 복원(한도 집계에 `status = POSTED`)
   - ⬜ ⑤ 취소 HTTP API (원거래번호를 밖에 어떻게 보일지 포함)
 - 레슨 8 전수 검토에서 넘어온 것(사용자 결정): **원장 추가 전용(append-only)을 DB가 강제한다.** 지금 V4 트리거는 차대 균형만 다시 볼 뿐이라 차대가 맞는 UPDATE·DELETE는 통과하고, 앱 계정이 테이블 소유자(Flyway와 같은 계정)라 권한으로도 막히지 않는다. 역분개로 "고치지 않고 새 전표로 뒤집는" 방식을 만들 때 함께 넣는다. 두 방식을 비교해 고른다
   - DB 트리거: `BEFORE UPDATE OR DELETE` 에서 거부. 어떤 계정으로 접속해도 막지만, 테스트의 커밋 데이터 정리(`CommittedAccounts`의 DELETE)도 막혀 정리 방식을 바꿔야 한다(테스트 전용 스키마 초기화, 트리거를 끄는 별도 계정 등)
