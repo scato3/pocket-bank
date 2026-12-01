@@ -313,4 +313,16 @@ class JournalEntryEntityTest {
         assertThat(Side.DEBIT.opposite()).isEqualTo(Side.CREDIT);
         assertThat(Side.CREDIT.opposite()).isEqualTo(Side.DEBIT);
     }
+
+    @Test
+    void 전표마다_밖에_내보낼_거래번호가_따로_생긴다() {
+        // 역분개도 원전표와 다른 자기 번호를 받는다
+        JournalEntryEntity first = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
+        JournalEntryEntity second = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+        JournalEntryEntity reversal = first.reverse(LATER);
+
+        assertThat(List.of(first.getPublicId(), second.getPublicId(), reversal.getPublicId()))
+                .doesNotContainNull()
+                .doesNotHaveDuplicates();
+    }
 }

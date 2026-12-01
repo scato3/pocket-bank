@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 // 원장은 추가만 한다. 만든 뒤 바꾸는 것은 취소 표시(status) 하나뿐이고, 취소는 차대를 뒤집은 새 전표(역분개)로 남긴다
 @Entity
@@ -29,6 +30,13 @@ class JournalEntryEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    // 밖에 내보내는 거래번호(V12). 앱이 저장하는 전표는 여기서 만든 값만 쓰인다. 저장 전에도 값이 있고 저장 뒤 다시 읽지 않아도 된다
+    // DB 기본값은 V12 이전 행과 SQL 로 바로 넣는 전표용이다
+    // 빠뜨리면 Hibernate 가 null 을 그대로 넣어 DB 기본값이 쓰이지 않고, 전표를 저장하는 테스트가 모두 NOT NULL 로 실패한다(확인함)
+    // 무작위(v4)다. 시각이 담긴 v7 은 색인에 유리하지만 번호만으로 거래 시각이 드러난다
+    @Column(name = "public_id", nullable = false, updatable = false)
+    private UUID publicId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "entry_type", nullable = false, updatable = false, length = 20)
@@ -110,6 +118,7 @@ class JournalEntryEntity {
         entry.entryType = entryType;
         entry.postedAt = postedAt.truncatedTo(ChronoUnit.MICROS); // 이유는 AccountEntity.open 과 같다
         entry.status = Status.POSTED;
+        entry.publicId = UUID.randomUUID();
         for (Line line : lines) {
             entry.lines.add(
                     new JournalLineEntity(entry, line.ledgerAccount(), line.accountId(), line.side(), line.amount()));
@@ -181,6 +190,10 @@ class JournalEntryEntity {
 
     Instant getPostedAt() {
         return postedAt;
+    }
+
+    UUID getPublicId() {
+        return publicId;
     }
 
     Status getStatus() {

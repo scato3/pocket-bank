@@ -182,6 +182,25 @@ class JournalEntryRepositoryTest {
     }
 
     @Test
+    void 거래번호는_저장하고_다시_읽어도_같고_SQL로_넣은_전표도_받는다() {
+        JournalEntryEntity saved =
+                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(journalEntryRepository.findById(saved.getId()).orElseThrow().getPublicId())
+                .isEqualTo(saved.getPublicId());
+        // 운영 수작업·테스트처럼 SQL 로 바로 넣는 전표도 번호가 비지 않는다(DB 기본값)
+        long sqlEntryId = insertDepositEntry();
+        assertThat(jdbcClient
+                        .sql("SELECT public_id IS NOT NULL FROM journal_entries WHERE id = :id")
+                        .param("id", sqlEntryId)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    @Test
     void 원전표_취소_상태와_역분개_전표를_앱_계정_권한으로_저장한다() {
         // 앱 계정은 전표의 status 컬럼만 UPDATE 할 수 있다(V11). Hibernate UPDATE 에 다른 컬럼이 섞이면 flush 가 권한에서 실패한다
         JournalEntryEntity original =
@@ -192,11 +211,10 @@ class JournalEntryRepositoryTest {
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(journalEntryRepository
-                        .findById(original.getId())
-                        .orElseThrow()
-                        .getStatus())
-                .isEqualTo(JournalEntryEntity.Status.REVERSED);
+        JournalEntryEntity reversedOriginal =
+                journalEntryRepository.findById(original.getId()).orElseThrow();
+        assertThat(reversedOriginal.getStatus()).isEqualTo(JournalEntryEntity.Status.REVERSED);
+        assertThat(reversedOriginal.getPublicId()).isEqualTo(original.getPublicId());
         JournalEntryEntity found =
                 journalEntryRepository.findById(reversal.getId()).orElseThrow();
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.REVERSAL);
