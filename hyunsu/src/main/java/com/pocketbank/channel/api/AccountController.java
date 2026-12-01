@@ -6,6 +6,7 @@ import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.ValidationCode.InvalidAccountNumber;
 import com.pocketbank.shared.ValidationCode.InvalidAmount;
 import com.pocketbank.shared.ValidationCode.InvalidOwnerName;
 import jakarta.validation.Valid;
@@ -58,7 +59,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/deposits")
     ApiResponse<AccountResponse> deposit(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable String accountNumber,
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @Valid @RequestBody DepositRequest request) {
         return ApiResponse.success(AccountResponse.from(
                 accountApi.deposit(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
@@ -68,7 +69,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/withdrawals")
     ApiResponse<AccountResponse> withdraw(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable String accountNumber,
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @Valid @RequestBody WithdrawalRequest request) {
         return ApiResponse.success(AccountResponse.from(
                 accountApi.withdraw(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
@@ -79,7 +80,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/transfers")
     ApiResponse<AccountResponse> transfer(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable String accountNumber,
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @Valid @RequestBody TransferRequest request) {
         return ApiResponse.success(AccountResponse.from(accountApi.transfer(
                 new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
@@ -89,17 +90,20 @@ class AccountController {
     // DELETE /accounts/{no} 는 계좌 행을 지우는 것으로 읽히는데 해지는 원장을 남긴다
     // 인증이 없어 계좌번호만 알면 누구나 정지·해지한다. 실제로는 정지는 은행 직원·사고 신고, 해지는 본인 인증 뒤에 한다(레슨 22)
     @PostMapping("/{accountNumber}/suspend")
-    ApiResponse<AccountResponse> suspend(@PathVariable String accountNumber) {
+    ApiResponse<AccountResponse> suspend(
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.suspend(accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/reactivate")
-    ApiResponse<AccountResponse> reactivate(@PathVariable String accountNumber) {
+    ApiResponse<AccountResponse> reactivate(
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.reactivate(accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/close")
-    ApiResponse<AccountResponse> close(@PathVariable String accountNumber) {
+    ApiResponse<AccountResponse> close(
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.close(accountNumber)));
     }
 
@@ -110,7 +114,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
     ApiResponse<AccountResponse> cancel(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable String accountNumber,
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @PathVariable UUID transactionId) {
         return ApiResponse.success(AccountResponse.from(
                 accountApi.cancel(new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
@@ -121,7 +125,7 @@ class AccountController {
     // 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22)
     @GetMapping("/{accountNumber}/transactions")
     ApiResponse<TransactionsResponse> transactions(
-            @PathVariable String accountNumber,
+            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(TransactionPage.MAX_SIZE) int size) {
         Long lineId = cursor == null ? null : cursorCodec.decode(accountNumber, cursor);
@@ -148,7 +152,8 @@ class AccountController {
             BigDecimal amount) {}
 
     record TransferRequest(
-            @NotBlank String toAccountNumber,
+            @NotNull @ValidAccountNumber(payload = InvalidAccountNumber.class)
+            String toAccountNumber,
 
             @NotNull @Positive(payload = InvalidAmount.class)
             BigDecimal amount) {}

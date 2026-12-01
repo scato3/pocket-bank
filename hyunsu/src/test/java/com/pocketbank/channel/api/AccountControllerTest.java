@@ -25,6 +25,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 // HealthControllerTest 와 같은 설정이라 스프링 컨텍스트를 함께 쓴다
 @SpringBootTest(webEnvironment = RANDOM_PORT)
@@ -39,6 +41,9 @@ class AccountControllerTest {
 
     @Autowired
     JdbcClient jdbcClient;
+
+    @Autowired
+    PlatformTransactionManager transactionManager;
 
     // 실제 HTTP 요청이라 계좌가 커밋된다. 이 테스트가 만든 계좌만 원장과 함께 지운다
     // (전부 지우면 다른 테스트 클래스의 데이터도 건드리고, 원장이 남은 계좌에서 외래 키 위반이 난다)
@@ -351,7 +356,6 @@ class AccountControllerTest {
     @ValueSource(
             strings = {
                 "{\"amount\": 300}",
-                "{\"toAccountNumber\": \" \", \"amount\": 300}",
                 "{\"toAccountNumber\": \"%s\"}",
                 // 위반이 여럿이고 코드가 다르면 형식 오류(INVALID_REQUEST)가 앞선다
                 "{\"toAccountNumber\": \" \", \"amount\": 0}"
@@ -612,6 +616,85 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
 
+    // 계좌번호로 볼 수 없는 값(규칙: ValidAccountNumber)은 DB 를 보기 전에 400 INVALID_ACCOUNT_NUMBER
+    // 검증은 메서드마다 붙어 있어 한 곳만 빠져도 다른 곳으로는 안 잡힌다. 계좌번호를 받는 경로를 모두 본다
+    // 아라비아-인도 숫자: 정규식 [0-9] 는 ASCII 숫자만 받는다
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "abc",
+                "100-000000000a",
+                "100-٠٠٠٠٠٠٠٠٠١",
+                "100-0000000000-123456",
+                "-",
+                "--",
+                "100--0000000001",
+                "-100",
+                "100-"
+            })
+    void 경로의_계좌번호_형식이_틀리면_400_INVALID_ACCOUNT_NUMBER(String accountNumber) {
+        expectTransactions(accountNumber, "", 400, "INVALID_ACCOUNT_NUMBER");
+        expectDeposit(accountNumber, Map.of("amount", 1000), 400, "INVALID_ACCOUNT_NUMBER");
+        expectWithdrawal(accountNumber, Map.of("amount", 1000), 400, "INVALID_ACCOUNT_NUMBER");
+        expectTransfer(
+                accountNumber,
+                Map.of("toAccountNumber", "100-0000000001", "amount", 1000),
+                400,
+                "INVALID_ACCOUNT_NUMBER");
+        for (String action : List.of("suspend", "reactivate", "close")) {
+            expectStatusChange(accountNumber, action, 400, "INVALID_ACCOUNT_NUMBER");
+        }
+        expectCancel(accountNumber, UUID.randomUUID().toString(), 400, "INVALID_ACCOUNT_NUMBER");
+    }
+
+    // 지금 발급 형식(100- + 10자리)과 달라도 계좌번호 모양이면 입구가 막지 않는다. 과거 형식·다른 은행 번호일 수 있다
+    // 있는지는 계정계(DB)가 판단한다
+    @ParameterizedTest
+    @ValueSource(strings = {"100-123", "1000000000001", "3333-01-1234567"})
+    void 발급_형식과_달라도_계좌번호_모양이면_DB가_판단해_없으면_404_ACCOUNT_NOT_FOUND(String accountNumber) {
+        expectTransactions(accountNumber, "", 404, "ACCOUNT_NOT_FOUND");
+    }
+
+    // 지금 발급 형식(100- + 10자리)과 다른 실제 계좌(과거 형식 등). 발급 규칙은 조회 때 강제하지 않아 정상 거래된다
+    @Test
+    void 발급_형식과_다른_기존_계좌도_입금_출금_이체_내역이_정상_처리된다() {
+        String legacy = insertCommittedAccount("3333-01-1234567");
+        String current = openAccount();
+
+        deposit(legacy, "1000");
+        expectWithdrawal(legacy, Map.of("amount", 100), 200, "SUCCESS");
+        expectTransfer(legacy, Map.of("toAccountNumber", current, "amount", 200), 200, "SUCCESS");
+        expectTransfer(current, Map.of("toAccountNumber", legacy, "amount", 50), 200, "SUCCESS");
+
+        assertThat(balanceOf(jdbcClient, legacy)).isEqualTo("750");
+        assertThat(JsonPath.<List<String>>read(expectTransactions(legacy, "", 200, "SUCCESS"), "$.data.items[*].type"))
+                .containsExactly("TRANSFER_IN", "TRANSFER_OUT", "WITHDRAWAL", "DEPOSIT");
+    }
+
+    @Test
+    void 계좌번호_최대_길이는_DB_컬럼_길이와_같다() {
+        // 입구가 더 길게 받으면 DB 오류(500), 더 짧게 받으면 저장된 계좌가 입구에서 막힌다
+        assertThat(jdbcClient
+                        .sql("SELECT character_maximum_length FROM information_schema.columns"
+                                + " WHERE table_name = 'accounts' AND column_name = 'account_number'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(ValidAccountNumber.MAX_LENGTH);
+    }
+
+    @Test
+    void 받는_계좌번호_형식이_틀리면_400_INVALID_ACCOUNT_NUMBER이고_이체하지_않는다() {
+        String account = openAccount();
+        deposit(account, "1000");
+
+        // 경로 계좌번호와 같은 정책이다
+        for (String toAccountNumber : List.of("", " ", "abc", "100--0000000001", "1".repeat(21))) {
+            expectTransfer(
+                    account, Map.of("toAccountNumber", toAccountNumber, "amount", 100), 400, "INVALID_ACCOUNT_NUMBER");
+        }
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
+    }
+
     private String latestTransactionId(String accountNumber) {
         return JsonPath.read(
                 expectTransactions(accountNumber, "?size=1", 200, "SUCCESS"), "$.data.items[0].transactionId");
@@ -697,6 +780,18 @@ class AccountControllerTest {
 
     static List<String> badIdempotencyKeys() {
         return List.of(" ", "a b", "a:b", "a".repeat(256));
+    }
+
+    // 계좌 개설 API 는 지금 형식으로만 발급해, 다른 형식의 기존 계좌는 SQL 로 넣는다. 앱 계정은 계좌 INSERT 권한이 있다(V11)
+    // 테스트 트랜잭션 밖이라 커밋해야 HTTP 요청에서 보인다
+    private String insertCommittedAccount(String accountNumber) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> jdbcClient
+                .sql("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
+                        + " VALUES (:no, '홍길동', 'ACTIVE', now())")
+                .param("no", accountNumber)
+                .update());
+        createdAccountNumbers.add(accountNumber);
+        return accountNumber;
     }
 
     private String openAccount() {

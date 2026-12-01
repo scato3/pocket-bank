@@ -16,6 +16,8 @@ public final class ValidationCode {
 
     public interface InvalidOwnerName extends Payload {}
 
+    public interface InvalidAccountNumber extends Payload {}
+
     static ErrorCode of(ConstraintViolation<?> violation) {
         Set<Class<? extends Payload>> payload =
                 violation.getConstraintDescriptor().getPayload();
@@ -24,6 +26,9 @@ public final class ValidationCode {
         }
         if (payload.contains(InvalidOwnerName.class)) {
             return ErrorCode.INVALID_OWNER_NAME;
+        }
+        if (payload.contains(InvalidAccountNumber.class)) {
+            return ErrorCode.INVALID_ACCOUNT_NUMBER;
         }
         return ErrorCode.INVALID_REQUEST;
     }

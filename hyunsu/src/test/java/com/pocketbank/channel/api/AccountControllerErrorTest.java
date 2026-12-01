@@ -3,12 +3,16 @@ package com.pocketbank.channel.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.pocketbank.account.AccountApi;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -49,5 +53,56 @@ class AccountControllerErrorTest {
                 .asString()
                 .isNotBlank();
         assertThat(result).bodyText().doesNotContain("sequence").doesNotContain("10000000000");
+    }
+
+    // 계좌번호 입력이 틀리면 계정계를 부르지 않는다(DB 조회 전에 막는다). 계좌번호를 받는 모든 경로를 본다
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "GET  | /api/accounts/{no}/transactions",
+                "POST | /api/accounts/{no}/deposits",
+                "POST | /api/accounts/{no}/withdrawals",
+                "POST | /api/accounts/{no}/transfers",
+                "POST | /api/accounts/{no}/suspend",
+                "POST | /api/accounts/{no}/reactivate",
+                "POST | /api/accounts/{no}/close",
+                "POST | /api/accounts/{no}/transactions/3f1c2f4e-0000-4000-8000-000000000000/cancel"
+            })
+    void 경로의_계좌번호가_틀리면_400_INVALID_ACCOUNT_NUMBER이고_계정계를_부르지_않는다(String method, String uri) {
+        MvcTestResult result = mockMvc.method(HttpMethod.valueOf(method))
+                .uri(uri, "100--0000000001")
+                .header("Idempotency-Key", "key-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\": 1000, \"toAccountNumber\": \"100-0000000002\"}")
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("INVALID_ACCOUNT_NUMBER");
+        verifyNoInteractions(accountApi);
+    }
+
+    // 받는 계좌번호도 경로와 같은 정책이다(누락만 형식 오류)
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{\"amount\": 1000}                                | INVALID_REQUEST",
+                "{\"amount\": 1000, \"toAccountNumber\": null}     | INVALID_REQUEST",
+                "{\"amount\": 1000, \"toAccountNumber\": \"\"}     | INVALID_ACCOUNT_NUMBER",
+                "{\"amount\": 1000, \"toAccountNumber\": \" \"}    | INVALID_ACCOUNT_NUMBER",
+                "{\"amount\": 1000, \"toAccountNumber\": \"abc\"}  | INVALID_ACCOUNT_NUMBER"
+            })
+    void 받는_계좌번호가_없거나_틀리면_400이고_계정계를_부르지_않는다(String body, String code) {
+        MvcTestResult result = mockMvc.post()
+                .uri("/api/accounts/{no}/transfers", "100-0000000001")
+                .header("Idempotency-Key", "key-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body)
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo(code);
+        verifyNoInteractions(accountApi);
     }
 }

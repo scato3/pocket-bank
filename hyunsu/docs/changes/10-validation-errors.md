@@ -1,10 +1,10 @@
 # 10. 입력 검증 · 에러 형식 완성 · Sentry
 
-- 진행: ①(`3742cd4`) 커밋. ②-a 검증 오류 코드 통일 완료(커밋 전). ②-b 계좌번호 형식, ③ traceId·거부 사유 로그, ④ Sentry가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 395개 통과(②-a 기준)
+- 진행: ①(`3742cd4`), ②-a(`739dab5`) 커밋. ②-b 계좌번호 형식 완료(커밋 전). ②-c Tomcat 오류 JSON, ③ traceId·거부 사유 로그, ④ Sentry가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 437개 통과(②-b 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `10-validation-errors-1.md`부터 있다
-- 사용자 결정: 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 레슨 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함
+- 사용자 결정: 계좌번호로 볼 수 없는 값은 400 `INVALID_ACCOUNT_NUMBER`, 모양이 맞으면 DB가 판단(없으면 404). 지금 발급 형식은 입구에서 강제하지 않는다(과거·새 형식, 다른 은행 계좌) / Tomcat이 막는 요청도 `ApiResponse`로 / 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 레슨 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함
 
 ---
 
@@ -14,6 +14,7 @@
 |---|---|---|
 | ① | 요청 JSON의 스칼라 타입 변환 끄기(문자열 → 숫자, 숫자·불리언 → 문자열) | 클라이언트가 타입을 잘못 보낸 버그가 조용히 성공하지 않고 400이 된다 |
 | ②-a | 요청 검증 제약에 코드(`payload`): 금액 0·음수 → `INVALID_AMOUNT`, 이름 빈 값·길이 초과 → `INVALID_OWNER_NAME`, 없는 값 → `INVALID_REQUEST` | 같은 잘못된 값이면 어디서 거부하든 같은 코드 |
+| ②-b | 복합 제약 `@ValidAccountNumber`(`@Size(1~20)` + `@Pattern("[0-9]+(?:-[0-9]+)*")`, `@ReportAsSingleViolation`)를 경로 8곳·받는 계좌번호에, 아니면 400 `INVALID_ACCOUNT_NUMBER` | 쓰레기 값을 DB 전에 막되(계정계 미호출), 과거·새 형식과 다른 은행 번호는 막지 않는다 |
 
 ---
 
@@ -31,6 +32,16 @@
 - **후:** 제약에 `payload`로 코드를 단다. 처리기는 위반한 제약의 코드를 쓰고, 코드가 섞이면 형식 오류(`INVALID_REQUEST`)를 앞세운다.
 - **두 검증 경로:** 본문만 검증하면 `MethodArgumentNotValidException`, 매개변수 제약(헤더 `@Pattern` 등)이 있으면 Spring이 메서드 검증으로 바꿔 `HandlerMethodValidationException`이다. 둘 다 같은 규칙으로 옮긴다.
 
+### 2-3. 계좌번호 모양 검사 (②-b, 사용자 결정)
+
+- **전:** `abc`도 DB를 조회한 뒤 404 "계좌를 찾을 수 없습니다".
+- **처음 구현과 바꾼 이유(사용자 지적):** 지금 발급 형식(`100-` + 10자리)을 입구에서 강제하면 과거 형식 계좌·새 형식·다른 은행 계좌가 막히고, 형식이 늘 때마다 채널계를 고쳐야 한다. 유효한 계좌번호를 아는 곳은 발급·저장하는 계정계다.
+- **후:** 입구는 계좌번호로 볼 수 없는 값(숫자·하이픈이 아닌 문자, 하이픈만·연속·앞뒤 하이픈, DB 컬럼 길이 20자 초과)만 400 `INVALID_ACCOUNT_NUMBER`로 막고, 나머지는 DB가 판단해 없으면 404. 길이(`@Size`)와 모양(`@Pattern`)을 나눠 복합 제약 `@ValidAccountNumber`로 묶었다.
+- **복합 제약의 payload:** 기본값은 빈 배열이어야 하고 안쪽 제약은 바깥 payload를 물려받는다. 그래서 코드는 쓰는 곳에서 `@ValidAccountNumber(payload = InvalidAccountNumber.class)`로 단다. `@ReportAsSingleViolation`으로 위반이 하나로 보고된다.
+- **타행 계좌(앞으로):** 은행 코드와 계좌번호를 함께 받고, 존재 확인은 대외계 연동이 한다(레슨 13).
+- **함정:** 복합 제약의 payload 기본값에 코드를 박자 모든 요청이 500(HV000075), 안쪽 제약에 달자 상속으로 사라졌다.
+- **확인한 사실:** NUL·깨진 UTF-8은 Tomcat이 먼저 막아 DB까지 가지 않는다(대신 HTML 응답, ②-c).
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -39,6 +50,7 @@
 |---|---|---|
 | `{"ownerName": 123}` → 201, `{"amount": "1000"}` → 200, 받는 계좌번호 숫자 → 404 | 스칼라 변환 끄기 + 문자열 필드 변환 실패 | 모두 400 `INVALID_REQUEST` |
 | 금액 0·음수 → `INVALID_REQUEST`(소수는 `INVALID_AMOUNT`), 빈 이름 → `INVALID_REQUEST`(숨은 문자는 `INVALID_OWNER_NAME`) | 제약 `payload` → 코드 | 같은 값이면 같은 코드 |
+| 계좌번호로 볼 수 없는 값이 DB 조회 뒤 404 / 복합 제약 기본값 payload로 500(HV000075)·안쪽 payload가 상속으로 사라짐 | `@ValidAccountNumber(payload = …)`, `@ReportAsSingleViolation` | 400 `INVALID_ACCOUNT_NUMBER`(계정계 미호출), 모양이 맞으면 DB가 판단 |
 
 ---
 
@@ -49,3 +61,9 @@
 
 **Q2. 같은 "금액이 틀렸다"인데 오류 코드가 다르면 무엇이 문제고, 어떻게 맞췄나요?**
 금액 0은 컨트롤러 검증(@Positive)이, 소수는 엔티티가 거부하다 보니 각각 `INVALID_REQUEST`와 `INVALID_AMOUNT`로 나갔습니다. 클라이언트는 같은 입력란 오류를 두 코드로 처리해야 했습니다. 검증을 한 곳으로 모으면 다른 쪽 방어가 사라지므로 두 곳 모두 두고, Bean Validation의 `payload`로 제약마다 오류 코드를 달아 처리기가 그 코드로 답하게 했습니다. 값이 빠진 경우는 형식 오류로 따로 두고, 여러 위반이 섞이면 형식 오류를 앞세웁니다.
+
+**Q3. 계좌번호 형식 검증은 어디서, 얼마나 엄격하게 하나요?**
+입구(API)에서는 "계좌번호로 볼 수 있는가"만 봅니다. 숫자와 하이픈이 아닌 문자나 저장 길이를 넘는 값은 DB를 보기 전에 400으로 막고, 모양이 맞으면 계정계가 조회해 없으면 404로 답합니다. 지금 발급하는 정확한 형식을 입구에서 강제하면 과거 형식 계좌나 합병해 들어온 계좌, 나중에 늘어날 새 형식, 다른 은행 계좌번호가 모두 막히고, 형식이 바뀔 때마다 입구 코드를 고쳐 배포해야 합니다. 어떤 번호가 유효한지는 발급하고 저장하는 쪽이 판단하는 게 맞습니다.
+
+**Q4. 여러 제약을 묶은 복합 제약에 오류 코드(payload)를 어떻게 붙이나요?**
+`@Size`와 `@Pattern`을 메타 어노테이션으로 단 `@ValidAccountNumber`에 `@Constraint(validatedBy = {})`와 `@ReportAsSingleViolation`을 붙여, 길이와 모양을 함께 어겨도 위반 하나로 보고되게 했습니다. 다만 Bean Validation 규칙상 제약 어노테이션의 payload 기본값은 빈 배열이어야 하고(어기면 시작 단계 오류), 안쪽 제약은 바깥 제약의 payload를 물려받습니다. 그래서 코드를 기본값으로 박을 수 없고, 쓰는 곳에서 `@ValidAccountNumber(payload = InvalidAccountNumber.class)`로 적습니다. 이 동작은 Validator로 직접 위반 개수, 어노테이션 종류, payload 상속을 확인하는 단위 테스트로 고정했습니다.

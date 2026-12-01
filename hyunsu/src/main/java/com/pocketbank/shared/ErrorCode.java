@@ -11,6 +11,8 @@ public enum ErrorCode {
     INVALID_AMOUNT(HttpStatus.BAD_REQUEST, "금액을 확인해 주세요"),
     INVALID_CURSOR(HttpStatus.BAD_REQUEST, "거래 내역을 처음부터 다시 조회해 주세요"),
     SAME_ACCOUNT_TRANSFER(HttpStatus.BAD_REQUEST, "같은 계좌로는 이체할 수 없습니다"),
+    // 계좌번호로 볼 수 없는 값(규칙: channel.api.ValidAccountNumber)
+    INVALID_ACCOUNT_NUMBER(HttpStatus.BAD_REQUEST, "계좌번호 형식을 확인해 주세요"),
     ACCOUNT_NOT_FOUND(HttpStatus.NOT_FOUND, "계좌를 찾을 수 없습니다"),
     // 다른 계좌의 거래도 이 코드다. 남의 거래가 있는지 알려 주지 않는다
     TRANSACTION_NOT_FOUND(HttpStatus.NOT_FOUND, "거래를 찾을 수 없습니다"),
