@@ -1,6 +1,8 @@
 package com.pocketbank.account.domain;
 
 import com.pocketbank.account.AccountResult;
+import com.pocketbank.account.IdempotencyKey;
+import com.pocketbank.account.domain.IdempotencyStore.Scope;
 import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
@@ -12,9 +14,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,18 +29,86 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final JournalEntryRepository journalEntryRepository;
     private final DailyTransferLimit dailyTransferLimit;
+    private final IdempotencyStore idempotencyStore;
     private final Clock clock;
 
     public AccountService(
             AccountRepository accountRepository,
             JournalEntryRepository journalEntryRepository,
             DailyTransferLimit dailyTransferLimit,
+            IdempotencyStore idempotencyStore,
             Clock clock) {
         this.accountRepository = accountRepository;
         this.journalEntryRepository = journalEntryRepository;
         this.dailyTransferLimit = dailyTransferLimit;
+        this.idempotencyStore = idempotencyStore;
         this.clock = clock;
     }
+
+    // 멱등키가 있는 돈 거래(레슨 9 사용자 결정). 같은 키로 다시 오면 처리하지 않고 첫 결과를 돌려준다
+    // 키 선점·처리·결과 저장이 한 트랜잭션이다. 업무 오류면 함께 롤백돼 같은 키로 다시 오면 새로 처리한다
+    // 잠금 순서: 멱등 키(선점) → 계좌. 같은 키의 뒤 요청은 선점에서 기다려 계좌 락까지 가지 않는다
+    @Transactional
+    public AccountResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+        return once(
+                Scope.DEPOSIT,
+                key,
+                new MoneyRequest(accountNumber, normalize(amount)),
+                () -> deposit(accountNumber, amount));
+    }
+
+    @Transactional
+    public AccountResult withdraw(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+        return once(
+                Scope.WITHDRAWAL,
+                key,
+                new MoneyRequest(accountNumber, normalize(amount)),
+                () -> withdraw(accountNumber, amount));
+    }
+
+    @Transactional
+    public AccountResult transfer(
+            IdempotencyKey key, String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+        return once(
+                Scope.TRANSFER,
+                key,
+                new TransferRequest(fromAccountNumber, toAccountNumber, normalize(amount)),
+                () -> transfer(fromAccountNumber, toAccountNumber, amount));
+    }
+
+    @Transactional
+    public AccountResult cancel(IdempotencyKey key, String accountNumber, UUID transactionNumber) {
+        return once(
+                Scope.CANCEL,
+                key,
+                new CancelRequest(accountNumber, transactionNumber),
+                () -> cancel(accountNumber, transactionNumber));
+    }
+
+    // 같은 클래스의 @Transactional 메서드를 부르지만 이미 이 트랜잭션 안이라 프록시를 거치지 않아도 된다
+    private AccountResult once(Scope scope, IdempotencyKey key, Record request, Supplier<AccountResult> work) {
+        Optional<AccountResult> replay = idempotencyStore.claim(scope, key.value(), request);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        AccountResult result = work.get();
+        idempotencyStore.complete(scope, key.value(), result);
+        return result;
+    }
+
+    // 요청 해시용 금액 표기. 1000 과 1000.00 은 같은 요청이라 같은 문자열(1E+3)이 된다
+    // 함정: toPlainString 으로 지수를 풀면 안 된다. 해시는 금액 검증보다 먼저 만들어, 1E+100000000 이 1억 자 문자열이 되어
+    // OutOfMemoryError 가 났다(재현: AccountIdempotencyTest). toString 은 지수 표기를 유지해 입력 길이만큼만 나온다
+    private static String normalize(BigDecimal amount) {
+        return amount == null ? null : amount.stripTrailingZeros().toString();
+    }
+
+    // 멱등 기록의 요청 내용. 필드 이름과 순서가 해시에 들어가 바꾸면 예전 기록과 다른 요청이 된다(IdempotencyStore.hash)
+    private record MoneyRequest(String accountNumber, String amount) {}
+
+    private record TransferRequest(String fromAccountNumber, String toAccountNumber, String amount) {}
+
+    private record CancelRequest(String accountNumber, UUID transactionNumber) {}
 
     // readOnly 로 두면 nextval·INSERT 가 "read-only transaction" 오류로 실패한다 (AccountServiceTest 가 확인)
     // 시퀀스 번호는 롤백돼도 되돌아가지 않아 계좌번호에 빈칸이 생길 수 있다. 정상이다

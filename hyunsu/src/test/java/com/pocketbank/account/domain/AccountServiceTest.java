@@ -40,6 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate;
     TestcontainersConfiguration.class,
     AccountService.class,
     DailyTransferLimit.class,
+    IdempotencyStore.class,
     LedgerReconciliation.class,
     AccountServiceTest.StepClockConfig.class
 })

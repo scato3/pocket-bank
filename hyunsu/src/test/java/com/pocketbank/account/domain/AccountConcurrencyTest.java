@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestAccounts;
+import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.account.AccountResult;
+import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
@@ -65,9 +68,20 @@ class AccountConcurrencyTest {
     // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
     final List<String> committedAccounts = new ArrayList<>();
 
+    // 커밋 경로 테스트가 쓴 멱등키. 앱 계정은 멱등 기록을 지울 수 없어(V13) 소유자 접속으로 지운다
+    final List<String> usedIdempotencyKeys = new ArrayList<>();
+
     @AfterEach
     void 커밋된_계좌_지우기() {
-        TestAccounts.deleteAll(committedAccounts);
+        // 계좌 정리가 실패해도 멱등 기록은 지운다
+        try {
+            TestAccounts.deleteAll(committedAccounts);
+        } finally {
+            JdbcClient owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
+            usedIdempotencyKeys.forEach(key -> owner.sql("DELETE FROM idempotency_records WHERE idempotency_key = :key")
+                    .param("key", key)
+                    .update());
+        }
     }
 
     @Test
@@ -236,6 +250,44 @@ class AccountConcurrencyTest {
     }
 
     @Test
+    void 같은_키로_출금을_동시에_보내도_한_번만_출금되고_모두_같은_결과를_받는다() throws Exception {
+        // 레슨 9 통과 기준. 뒤 요청들은 멱등 기록 선점에서 앞 트랜잭션을 기다렸다가 커밋된 결과를 받는다
+        accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
+        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        IdempotencyKey key = newIdempotencyKey();
+        ConcurrentLinkedQueue<AccountResult> results = new ConcurrentLinkedQueue<>();
+
+        List<Throwable> errors =
+                runConcurrently(() -> results.add(accountService.withdraw(key, accountNumber, new BigDecimal("3000"))));
+
+        assertThat(errors).isEmpty();
+        assertThat(results).hasSize(REQUESTS).allSatisfy(result -> assertThat(result.balance())
+                .isEqualByComparingTo("7000"));
+        assertThat(balance()).isEqualTo("7000");
+        assertThat(entryCount("WITHDRAWAL")).isEqualTo(1L);
+    }
+
+    @Test
+    void 업무_오류로_끝난_요청은_같은_키로_다시_보내면_새로_처리된다() {
+        // 사용자 결정: 실패는 기록하지 않는다. 잔액 부족으로 거부된 뒤 입금이 들어오면 같은 키의 재시도가 성공한다
+        accountNumber = accountService.open("홍길동").accountNumber();
+        committedAccounts.add(accountNumber);
+        IdempotencyKey key = newIdempotencyKey();
+
+        assertThatThrownBy(() -> accountService.withdraw(key, accountNumber, new BigDecimal("3000")))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
+        accountService.deposit(accountNumber, new BigDecimal("10000"));
+
+        assertThat(accountService
+                        .withdraw(key, accountNumber, new BigDecimal("3000"))
+                        .balance())
+                .isEqualByComparingTo("7000");
+        assertThat(balance()).isEqualTo("7000");
+    }
+
+    @Test
     void 같은_거래를_동시에_여러_번_취소해도_한_번만_취소된다() throws Exception {
         // 원전표를 잠가 줄을 세운다. 뒤 요청은 커밋된 REVERSED 를 읽고 TRANSACTION_ALREADY_CANCELED 가 된다
         // 잠그지 않으면 뒤 요청이 옛 POSTED 를 읽고 진행해, 이미 0 이 된 잔액에서 INSUFFICIENT_BALANCE 로 끝난다
@@ -352,6 +404,12 @@ class AccountConcurrencyTest {
             pool.shutdownNow();
         }
         return List.copyOf(errors);
+    }
+
+    private IdempotencyKey newIdempotencyKey() {
+        String key = UUID.randomUUID().toString();
+        usedIdempotencyKeys.add(key);
+        return new IdempotencyKey(key);
     }
 
     // 계좌의 가장 최근 거래번호(밖에 내보내는 public_id)

@@ -27,6 +27,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
     TestcontainersConfiguration.class,
     AccountService.class,
     DailyTransferLimit.class,
+    IdempotencyStore.class,
     LedgerReconciliation.class,
     AccountServiceTest.StepClockConfig.class
 })
