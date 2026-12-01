@@ -269,7 +269,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 통과 기준: 같은 키로 동시에 두 번 보내도 출금은 1번, 두 번째 요청도 같은 결과를 받음. 같은 키에 내용이 다른 요청은 422로 거부되고 아무것도 처리되지 않음
 - 사용자 결정: 계정계 서비스가 잔액 변경과 같은 트랜잭션에서 저장 / 입금·출금·이체·취소에 `Idempotency-Key` 필수(없으면 400) / 같은 키 동시 요청은 먼저 기록을 넣고(`INSERT … ON CONFLICT DO NOTHING`) 기다렸다 같은 결과 / 업무 오류는 저장하지 않고 다시 처리
   - ✅ ① 멱등 기록 테이블 (V13 `idempotency_records`: PK (작업, 키), 요청 해시, 결과 JSONB, CHECK, 앱 계정 `SELECT, INSERT, UPDATE(result)`)
-  - ⬜ ② 멱등 기록 부품 (선점, 결과 채우기 `WHERE result IS NULL`, 재생, 같은 키 동시 요청)
+  - ✅ ② 멱등 기록 부품 (`IdempotencyStore`: `ON CONFLICT DO NOTHING` 선점, 결과 채우기 `WHERE result IS NULL`, 재생, 같은 키 다른 내용 422, 요청 해시는 작업별 record JSON)
   - ⬜ ③ 입금·출금·이체·취소 연결 (같은 키 다른 내용 422)
   - ⬜ ④ HTTP `Idempotency-Key` 헤더 (필수, 형식 검증)
 

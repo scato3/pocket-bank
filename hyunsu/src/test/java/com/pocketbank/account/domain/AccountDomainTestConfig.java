@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Import;
     AccountApi.class,
     AccountService.class,
     DailyTransferLimit.class,
+    IdempotencyStore.class,
     TransactionHistoryQuery.class,
     LedgerReconciliation.class
 })
