@@ -1,18 +1,26 @@
 package com.pocketbank.shared;
 
+import jakarta.validation.ConstraintViolation;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSourceResolvable;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.ObjectError;
+import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
@@ -43,6 +51,43 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> handleUnexpected(Exception e) {
         return unexpected(e, ErrorCode.INTERNAL_ERROR.status(), new HttpHeaders());
+    }
+
+    // 요청 검증 위반은 위반한 제약에 단 코드로 답한다(ValidationCode). 본문(@Valid)이면 첫 번째, 매개변수 제약(@Pattern 등)이
+    // 있는 메서드면 두 번째 예외로 온다(Spring 이 메서드 검증으로 바꾼다)
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        List<ErrorCode> codes = ex.getBindingResult().getAllErrors().stream()
+                .map(GlobalExceptionHandler::codeOf)
+                .toList();
+        return json(status, headers, ApiResponse.failure(ValidationCode.combine(codes)));
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        // 반환값 검증 실패는 Spring 이 500 으로 정한다(서버 버그). 요청 오류 코드로 덮지 않고 예상 못 한 오류로 처리한다
+        if (status.is5xxServerError()) {
+            return unexpected(ex, status, headers);
+        }
+        List<ErrorCode> codes = new ArrayList<>();
+        for (ParameterValidationResult result : ex.getParameterValidationResults()) {
+            for (MessageSourceResolvable error : result.getResolvableErrors()) {
+                codes.add(
+                        error instanceof ObjectError objectError
+                                ? codeOf(objectError)
+                                : ValidationCode.of(result.unwrap(error, ConstraintViolation.class)));
+            }
+        }
+        return json(status, headers, ApiResponse.failure(ValidationCode.combine(codes)));
+    }
+
+    // 바인딩 오류에는 제약 위반이 아닌 것(타입 변환 실패 등)도 있다. 그건 형식 오류다. 제약 위반이 아닌데 꺼내면 예외가 나 500 이 된다
+    private static ErrorCode codeOf(ObjectError error) {
+        return error.contains(ConstraintViolation.class)
+                ? ValidationCode.of(error.unwrap(ConstraintViolation.class))
+                : ErrorCode.INVALID_REQUEST;
     }
 
     // 요청 검증(400)·없는 경로(404)·지원하지 않는 메서드(405) 같은 Spring 기본 예외는 부모 클래스를 거쳐 여기로 온다

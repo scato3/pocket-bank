@@ -81,8 +81,9 @@ class AccountControllerTest {
 
     @ParameterizedTest
     @MethodSource("blankOrTooLongNames")
-    void 예금주_이름이_비었거나_너무_길면_400_INVALID_REQUEST를_돌려준다(String ownerName) {
-        expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_REQUEST");
+    void 예금주_이름이_비었거나_너무_길면_400_INVALID_OWNER_NAME을_돌려준다(String ownerName) {
+        // 엔티티가 숨은 문자 이름을 거부할 때와 같은 코드다(레슨 10 코드 통일). 없는 값만 형식 오류(INVALID_REQUEST)
+        expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_OWNER_NAME");
     }
 
     static Stream<String> blankOrTooLongNames() {
@@ -98,7 +99,7 @@ class AccountControllerTest {
     void 전각_공백만_있는_이름도_400을_돌려준다() {
         // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다. 요청 검증이 이걸 놓치면 엔티티 예외가 500 으로 나간다
         // 확인: Hibernate Validator 9.1.5 의 @NotBlank 는 전각 공백만 있는 값도 거부한다(요청 검증 오류로 응답)
-        expectOpen(Map.of("ownerName", "　　"), 400, "INVALID_REQUEST");
+        expectOpen(Map.of("ownerName", "　　"), 400, "INVALID_OWNER_NAME");
     }
 
     @ParameterizedTest
@@ -134,12 +135,21 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
     }
 
+    // 금액이 없으면 형식 오류(INVALID_REQUEST), 있지만 0 이하면 소수·최댓값 초과와 같은 INVALID_AMOUNT 다(레슨 10 코드 통일)
+    // 0 이하는 요청 검증(@Positive)이, 소수·최댓값은 엔티티가 거부한다. 거부하는 곳이 달라도 코드는 같다
     @ParameterizedTest
-    @ValueSource(strings = {"{}", "{\"amount\": null}", "{\"amount\": 0}", "{\"amount\": -1000}"})
-    void 금액이_없거나_0_이하면_400_INVALID_REQUEST를_돌려준다(String body) {
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{}                    | INVALID_REQUEST",
+                "{\"amount\": null}    | INVALID_REQUEST",
+                "{\"amount\": 0}       | INVALID_AMOUNT",
+                "{\"amount\": -1000}   | INVALID_AMOUNT"
+            })
+    void 금액이_없으면_INVALID_REQUEST_0_이하면_INVALID_AMOUNT(String body, String code) {
         String accountNumber = openAccount();
 
-        expectDeposit(accountNumber, body, 400, "INVALID_REQUEST");
+        expectDeposit(accountNumber, body, 400, code);
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
     }
 
@@ -220,14 +230,14 @@ class AccountControllerTest {
     }
 
     @ParameterizedTest
-    // 0·음수·빈 값은 요청 검증이, 소수는 엔티티 금액 규칙이 거부한다(코드 통일은 레슨 10)
+    // 빈 값은 형식 오류, 0·음수는 요청 검증이·소수와 최댓값은 엔티티가 거부하지만 모두 INVALID_AMOUNT 다
     @CsvSource(
             delimiter = '|',
             value = {
                 "{}                                   | INVALID_REQUEST",
-                "{\"amount\": 0}                      | INVALID_REQUEST",
+                "{\"amount\": 0}                      | INVALID_AMOUNT",
                 "{\"amount\": null}                   | INVALID_REQUEST",
-                "{\"amount\": -1000}                  | INVALID_REQUEST",
+                "{\"amount\": -1000}                  | INVALID_AMOUNT",
                 "{\"amount\": 100.5}                  | INVALID_AMOUNT",
                 "{\"amount\": 10000000000000000000}   | INVALID_AMOUNT",
                 "{\"amount\": 1E+2147483647}          | INVALID_AMOUNT"
@@ -315,12 +325,13 @@ class AccountControllerTest {
     }
 
     @ParameterizedTest
-    // 0·음수·빈 값은 요청 검증이, 소수·최댓값은 엔티티 금액 규칙이 거부한다(코드 통일은 레슨 10)
+    // 빈 값은 형식 오류, 그 밖의 잘못된 금액은 거부하는 곳(요청 검증·엔티티)과 상관없이 INVALID_AMOUNT 다
     @CsvSource(
             delimiter = '|',
             value = {
                 "null                   | INVALID_REQUEST",
-                "-1000                  | INVALID_REQUEST",
+                "0                      | INVALID_AMOUNT",
+                "-1000                  | INVALID_AMOUNT",
                 "100.5                  | INVALID_AMOUNT",
                 "10000000000000000000   | INVALID_AMOUNT",
                 "1E+2147483647          | INVALID_AMOUNT"
@@ -342,9 +353,10 @@ class AccountControllerTest {
                 "{\"amount\": 300}",
                 "{\"toAccountNumber\": \" \", \"amount\": 300}",
                 "{\"toAccountNumber\": \"%s\"}",
-                "{\"toAccountNumber\": \"%s\", \"amount\": 0}"
+                // 위반이 여럿이고 코드가 다르면 형식 오류(INVALID_REQUEST)가 앞선다
+                "{\"toAccountNumber\": \" \", \"amount\": 0}"
             })
-    void 받는_계좌나_금액이_없거나_잘못되면_400_INVALID_REQUEST를_돌려준다(String bodyTemplate) {
+    void 받는_계좌나_금액이_없으면_400_INVALID_REQUEST를_돌려준다(String bodyTemplate) {
         String from = openAccount();
         String to = openAccount("김철수");
         deposit(from, "1000");

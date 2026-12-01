@@ -6,6 +6,8 @@ import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.ValidationCode.InvalidAmount;
+import com.pocketbank.shared.ValidationCode.InvalidOwnerName;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -128,17 +130,28 @@ class AccountController {
         return ApiResponse.success(TransactionsResponse.from(page, nextCursor));
     }
 
-    record OpenAccountRequest(@NotBlank @Size(max = 50) String ownerName) {}
+    // 이름이 없으면 형식 오류, 비었거나 길면 엔티티의 숨은 문자 거부와 같은 INVALID_OWNER_NAME 이다(ValidationCode)
+    // @NotNull 은 @NotBlank 와 겹쳐 보여도 지우지 않는다. 빠진 값이 둘을 함께 위반해야 형식 오류(INVALID_REQUEST)가 된다
+    record OpenAccountRequest(
+            @NotNull @NotBlank(payload = InvalidOwnerName.class) @Size(max = 50, payload = InvalidOwnerName.class)
+            String ownerName) {}
 
     // 아래 요청 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
+    // 0 이하는 여기서 거부하지만 코드는 엔티티와 같은 INVALID_AMOUNT 다(ValidationCode)
     // 입금·출금은 모양이 같아도 따로 둔다. 한쪽에 필드를 더할 때 다른 API 계약이 함께 바뀌지 않는다
-    record DepositRequest(@NotNull @Positive BigDecimal amount) {}
+    record DepositRequest(
+            @NotNull @Positive(payload = InvalidAmount.class)
+            BigDecimal amount) {}
 
-    record WithdrawalRequest(@NotNull @Positive BigDecimal amount) {}
+    record WithdrawalRequest(
+            @NotNull @Positive(payload = InvalidAmount.class)
+            BigDecimal amount) {}
 
     record TransferRequest(
             @NotBlank String toAccountNumber,
-            @NotNull @Positive BigDecimal amount) {}
+
+            @NotNull @Positive(payload = InvalidAmount.class)
+            BigDecimal amount) {}
 
     // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다
     // enum 도 API 전용을 둔다. 계정계 enum 을 그대로 실으면 계정계에서 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다

@@ -281,7 +281,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 통과 기준: 모든 에러가 같은 `ApiResponse` 형식, 업무 오류는 Sentry로 안 가고 시스템 오류만 간다
 - 사용자 결정: 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함
   - ✅ ① JSON 타입 강제 변환 끄기 (`StrictJsonConfig`: 스칼라 변환 끄기 + 문자열 필드의 숫자·불리언 입력 실패, 400 `INVALID_REQUEST`)
-  - ⬜ ② 검증 오류 코드 통일(`payload`), 경로의 계좌번호 형식 검증
+  - ✅ ②-a 검증 오류 코드 통일 (`ValidationCode` payload: 금액 0·음수 → `INVALID_AMOUNT`, 이름 빈 값·길이 초과 → `INVALID_OWNER_NAME`, 없는 값·섞임 → `INVALID_REQUEST`)
+  - ⬜ ②-b 경로의 계좌번호 형식 검증
   - ⬜ ③ 요청 traceId(필터 + MDC + 응답 헤더) + 거부 사유 로그
   - ⬜ ④ Sentry(예상 못 한 오류만, 개인정보 제외, traceId)
 - 레슨 4 ①-d2에서 넘어온 것(사용자 결정):
