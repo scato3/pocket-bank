@@ -85,6 +85,15 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.close(accountNumber)));
     }
 
+    // 거래 취소. 거래번호는 내역 응답의 transactionId 다. UUID 로 받아 형식이 틀리면 400 INVALID_REQUEST 가 된다
+    // 응답은 요청한 계좌의 결과다(이체 취소에서 상대 계좌의 잔액은 보여 주지 않는다)
+    // 같은 요청을 다시 보내면 두 번째는 TRANSACTION_ALREADY_CANCELED 라 돈이 두 번 움직이지 않는다. 다만 응답을 못 받고 다시 보낸
+    // 클라이언트는 성공을 실패로 오해할 수 있다(레슨 9). 인증이 없어 계좌번호와 거래번호만 알면 누구나 취소한다(레슨 22)
+    @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
+    ApiResponse<AccountResponse> cancel(@PathVariable String accountNumber, @PathVariable UUID transactionId) {
+        return ApiResponse.success(AccountResponse.from(accountApi.cancel(accountNumber, transactionId)));
+    }
+
     // 커서가 없으면 최근 거래부터. 다음 쪽은 응답의 nextCursor 를 그대로 보낸다
     // size 를 여기서 거르지 않으면 계정계 검사(IllegalArgumentException)가 500 으로 나간다(재현 기록: 07-transaction-history-3b.md)
     // 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22)

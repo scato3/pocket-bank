@@ -3,6 +3,7 @@ package com.pocketbank.account;
 import com.pocketbank.account.domain.AccountService;
 import com.pocketbank.account.domain.TransactionHistoryQuery;
 import java.math.BigDecimal;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 // 계정계의 정문
@@ -45,6 +46,10 @@ public class AccountApi {
 
     public AccountResult close(String accountNumber) {
         return accountService.close(accountNumber);
+    }
+
+    public AccountResult cancel(String accountNumber, UUID transactionNumber) {
+        return accountService.cancel(accountNumber, transactionNumber);
     }
 
     public TransactionPage transactions(String accountNumber, Long cursor, int size) {

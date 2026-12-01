@@ -500,6 +500,88 @@ class AccountControllerTest {
         assertThat(body).doesNotContain("100-9999999999");
     }
 
+    @Test
+    void 내역의_거래번호로_입금을_취소하면_잔액이_돌아가고_내역에_취소_줄이_생긴다() {
+        String account = openAccount();
+        deposit(account, "1000");
+        String depositId = latestTransactionId(account);
+
+        String body = expectCancel(account, depositId, 200, "SUCCESS");
+
+        assertThat(JsonPath.<String>read(body, "$.data.accountNumber")).isEqualTo(account);
+        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isZero();
+        assertThat(JsonPath.<List<String>>read(expectTransactions(account, "", 200, "SUCCESS"), "$.data.items[*].type"))
+                .containsExactly("DEPOSIT_CANCELED", "DEPOSIT");
+    }
+
+    @Test
+    void 이체를_취소하면_보낸_계좌의_결과만_돌려주고_두_계좌_잔액이_돌아간다() {
+        String sender = openAccount();
+        String receiver = openAccount("김철수");
+        deposit(sender, "1000");
+        expectTransfer(sender, Map.of("toAccountNumber", receiver, "amount", 200), 200, "SUCCESS");
+
+        String body = expectCancel(sender, latestTransactionId(sender), 200, "SUCCESS");
+
+        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isEqualTo(1000);
+        // 받은 사람의 계좌번호·잔액은 보낸 사람에게 보여 줄 정보가 아니다
+        assertThat(body).doesNotContain(receiver);
+        assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("0");
+    }
+
+    @Test
+    void 같은_거래를_다시_취소하면_422_TRANSACTION_ALREADY_CANCELED를_돌려준다() {
+        String account = openAccount();
+        deposit(account, "1000");
+        String depositId = latestTransactionId(account);
+        expectCancel(account, depositId, 200, "SUCCESS");
+
+        expectCancel(account, depositId, 422, "TRANSACTION_ALREADY_CANCELED");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
+    }
+
+    @Test
+    void 받은_계좌가_이체를_취소하면_422_TRANSACTION_NOT_CANCELABLE를_돌려준다() {
+        String sender = openAccount();
+        String receiver = openAccount("김철수");
+        deposit(sender, "1000");
+        expectTransfer(sender, Map.of("toAccountNumber", receiver, "amount", 200), 200, "SUCCESS");
+
+        expectCancel(receiver, latestTransactionId(receiver), 422, "TRANSACTION_NOT_CANCELABLE");
+        assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("200");
+    }
+
+    @Test
+    void 다른_계좌의_거래번호나_없는_거래번호는_404_TRANSACTION_NOT_FOUND를_돌려준다() {
+        String account = openAccount();
+        String other = openAccount("김철수");
+        deposit(other, "1000");
+
+        expectCancel(account, latestTransactionId(other), 404, "TRANSACTION_NOT_FOUND");
+        expectCancel(account, UUID.randomUUID().toString(), 404, "TRANSACTION_NOT_FOUND");
+        assertThat(balanceOf(jdbcClient, other)).isEqualTo("1000");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-uuid", "123"})
+    void 거래번호_형식이_틀리면_400_INVALID_REQUEST를_돌려준다(String transactionId) {
+        expectCancel(openAccount(), transactionId, 400, "INVALID_REQUEST");
+    }
+
+    private String latestTransactionId(String accountNumber) {
+        return JsonPath.read(
+                expectTransactions(accountNumber, "?size=1", 200, "SUCCESS"), "$.data.items[0].transactionId");
+    }
+
+    private String expectCancel(String accountNumber, String transactionId, int status, String code) {
+        return expectResponse(
+                restTestClient
+                        .post()
+                        .uri("/api/accounts/" + accountNumber + "/transactions/" + transactionId + "/cancel"),
+                status,
+                code);
+    }
+
     private String openAccount() {
         return openAccount("홍길동");
     }
