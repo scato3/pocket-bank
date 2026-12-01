@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,10 +41,10 @@ class TransactionHistoryQueryTest {
     void 최근_거래부터_종류와_금액을_돌려준다() {
         String mine = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(mine, new BigDecimal("1000"));
-        accountService.withdraw(mine, new BigDecimal("100"));
-        accountService.transfer(mine, other, new BigDecimal("200"));
-        accountService.transfer(other, mine, new BigDecimal("50"));
+        accountService.deposit(newKey(), mine, new BigDecimal("1000"));
+        accountService.withdraw(newKey(), mine, new BigDecimal("100"));
+        accountService.transfer(newKey(), mine, other, new BigDecimal("200"));
+        accountService.transfer(newKey(), other, mine, new BigDecimal("50"));
 
         TransactionPage page = firstPage(mine, 10);
 
@@ -66,13 +67,13 @@ class TransactionHistoryQueryTest {
         // 사용자 결정: 원거래는 그대로 두고 취소 줄을 따로 보인다(은행 앱의 "입금취소"). 잔액은 이 테스트가 보지 않는다
         String mine = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(mine, new BigDecimal("1000"));
+        accountService.deposit(newKey(), mine, new BigDecimal("1000"));
         reverseLatestEntry();
-        accountService.withdraw(mine, new BigDecimal("100"));
+        accountService.withdraw(newKey(), mine, new BigDecimal("100"));
         reverseLatestEntry();
-        accountService.transfer(mine, other, new BigDecimal("200"));
+        accountService.transfer(newKey(), mine, other, new BigDecimal("200"));
         reverseLatestEntry();
-        accountService.transfer(other, mine, new BigDecimal("50"));
+        accountService.transfer(newKey(), other, mine, new BigDecimal("50"));
         reverseLatestEntry();
 
         assertThat(firstPage(mine, 10).items())
@@ -98,8 +99,8 @@ class TransactionHistoryQueryTest {
         // 고객은 내역에서 거래를 골라 취소한다. 이체는 전표 하나라 두 계좌에 같은 번호가 보인다
         String mine = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(mine, new BigDecimal("1000"));
-        accountService.transfer(mine, other, new BigDecimal("200"));
+        accountService.deposit(newKey(), mine, new BigDecimal("1000"));
+        accountService.transfer(newKey(), mine, other, new BigDecimal("200"));
 
         List<Item> items = firstPage(mine, 10).items();
         UUID transferNumber = items.getFirst().transactionNumber();
@@ -109,25 +110,26 @@ class TransactionHistoryQueryTest {
                 .doesNotContainNull()
                 .doesNotHaveDuplicates();
         assertThat(firstPage(other, 10).items().getFirst().transactionNumber()).isEqualTo(transferNumber);
-        accountService.cancel(mine, transferNumber);
+        accountService.cancel(newKey(), mine, transferNumber);
         Item canceled = firstPage(mine, 10).items().getFirst();
         assertThat(canceled.type()).isEqualTo(Type.TRANSFER_OUT_CANCELED);
         // 취소 줄은 역분개 전표 자신의 번호다. 그 번호로는 다시 취소할 수 없다
         assertThat(canceled.transactionNumber()).isNotEqualTo(transferNumber);
         assertRejected(
-                () -> accountService.cancel(mine, canceled.transactionNumber()), ErrorCode.TRANSACTION_NOT_CANCELABLE);
+                () -> accountService.cancel(newKey(), mine, canceled.transactionNumber()),
+                ErrorCode.TRANSACTION_NOT_CANCELABLE);
     }
 
     @Test
     void 페이지를_넘기는_사이에_새_거래가_들어와도_같은_거래가_두_번_나오지_않는다() {
         String account = accountService.open("홍길동").accountNumber();
         for (String amount : new String[] {"100", "200", "300"}) {
-            accountService.deposit(account, new BigDecimal(amount));
+            accountService.deposit(newKey(), account, new BigDecimal(amount));
         }
 
         TransactionPage first = firstPage(account, 2);
         // 고객이 첫 쪽을 보는 사이 새 입금이 들어온다
-        accountService.deposit(account, new BigDecimal("400"));
+        accountService.deposit(newKey(), account, new BigDecimal("400"));
         TransactionPage second = nextPage(account, first, 2);
 
         List<String> seen = new ArrayList<>();
@@ -147,7 +149,7 @@ class TransactionHistoryQueryTest {
     void 마지막_쪽에는_다음_커서가_없다() {
         String account = accountService.open("홍길동").accountNumber();
         for (String amount : new String[] {"100", "200"}) {
-            accountService.deposit(account, new BigDecimal(amount));
+            accountService.deposit(newKey(), account, new BigDecimal(amount));
         }
 
         TransactionPage first = firstPage(account, 1);

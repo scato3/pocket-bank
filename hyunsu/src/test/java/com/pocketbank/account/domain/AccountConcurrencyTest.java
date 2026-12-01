@@ -2,11 +2,11 @@ package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestAccounts;
-import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.shared.BusinessException;
@@ -68,33 +68,22 @@ class AccountConcurrencyTest {
     // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
     final List<String> committedAccounts = new ArrayList<>();
 
-    // 커밋 경로 테스트가 쓴 멱등키. 앱 계정은 멱등 기록을 지울 수 없어(V13) 소유자 접속으로 지운다
-    final List<String> usedIdempotencyKeys = new ArrayList<>();
-
     @AfterEach
     void 커밋된_계좌_지우기() {
-        // 계좌 정리가 실패해도 멱등 기록은 지운다
-        try {
-            TestAccounts.deleteAll(committedAccounts);
-        } finally {
-            JdbcClient owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
-            usedIdempotencyKeys.forEach(key -> owner.sql("DELETE FROM idempotency_records WHERE idempotency_key = :key")
-                    .param("key", key)
-                    .update());
-        }
+        TestAccounts.deleteAll(committedAccounts);
     }
 
     @Test
     void 잔액_만원에_만원_출금을_동시에_보내면_한_건만_성공한다() throws Exception {
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
         AtomicInteger success = new AtomicInteger();
         AtomicInteger insufficient = new AtomicInteger();
 
         List<Throwable> unexpected = runConcurrently(() -> {
             try {
-                accountService.withdraw(accountNumber, new BigDecimal("10000"));
+                accountService.withdraw(newKey(), accountNumber, new BigDecimal("10000"));
                 success.incrementAndGet();
             } catch (BusinessException e) {
                 if (e.errorCode() != ErrorCode.INSUFFICIENT_BALANCE) {
@@ -118,7 +107,7 @@ class AccountConcurrencyTest {
         committedAccounts.add(accountNumber);
 
         List<Throwable> unexpected =
-                runConcurrently(() -> accountService.deposit(accountNumber, new BigDecimal("1000")));
+                runConcurrently(() -> accountService.deposit(newKey(), accountNumber, new BigDecimal("1000")));
 
         assertThat(unexpected).isEmpty();
         assertThat(balance()).isEqualTo(String.valueOf(1000 * REQUESTS));
@@ -136,7 +125,7 @@ class AccountConcurrencyTest {
     void 다른_거래가_계좌를_오래_잠그고_있으면_상한만큼만_기다리고_실패한다() throws Exception {
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         Thread holder = Thread.ofPlatform()
@@ -158,7 +147,7 @@ class AccountConcurrencyTest {
             assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
             long startedAt = System.nanoTime();
 
-            assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("100")))
+            assertThatThrownBy(() -> accountService.withdraw(newKey(), accountNumber, new BigDecimal("100")))
                     .isInstanceOf(CannotAcquireLockException.class);
 
             // 바로 실패(NOWAIT 등)도 아니고 끝없이 기다리지도 않는다. 상한(3초)만큼 기다린 뒤 실패한다
@@ -179,15 +168,15 @@ class AccountConcurrencyTest {
         committedAccounts.add(accountNumber);
         otherAccountNumber = accountService.open("김철수").accountNumber();
         committedAccounts.add(otherAccountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("10000"));
-        accountService.deposit(otherAccountNumber, new BigDecimal("10000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
+        accountService.deposit(newKey(), otherAccountNumber, new BigDecimal("10000"));
         int transfers = 100; // 스레드 REQUESTS(8)개가 나눠 처리한다
 
         List<Throwable> errors = runConcurrently(transfers, Duration.ofSeconds(90), i -> {
             // 절반은 A→B, 절반은 B→A
             String from = i % 2 == 0 ? accountNumber : otherAccountNumber;
             String to = i % 2 == 0 ? otherAccountNumber : accountNumber;
-            accountService.transfer(from, to, new BigDecimal("100"));
+            accountService.transfer(newKey(), from, to, new BigDecimal("100"));
         });
 
         assertThat(errors).extracting(AccountConcurrencyTest::describe).isEmpty();
@@ -210,7 +199,7 @@ class AccountConcurrencyTest {
                 if (i == 0) {
                     accountService.close(number);
                 } else {
-                    accountService.deposit(number, new BigDecimal("1000"));
+                    accountService.deposit(newKey(), number, new BigDecimal("1000"));
                 }
             });
 
@@ -237,10 +226,10 @@ class AccountConcurrencyTest {
         committedAccounts.add(accountNumber);
         otherAccountNumber = accountService.open("김철수").accountNumber();
         committedAccounts.add(otherAccountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("10000000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000000"));
 
         List<Throwable> errors = runConcurrently(
-                () -> accountService.transfer(accountNumber, otherAccountNumber, new BigDecimal("1000000")));
+                () -> accountService.transfer(newKey(), accountNumber, otherAccountNumber, new BigDecimal("1000000")));
 
         assertThat(errors).hasSize(REQUESTS - 5).allSatisfy(e -> assertThat(e)
                 .isInstanceOfSatisfying(BusinessException.class, b -> assertThat(b.errorCode())
@@ -254,8 +243,8 @@ class AccountConcurrencyTest {
         // 레슨 9 통과 기준. 뒤 요청들은 멱등 기록 선점에서 앞 트랜잭션을 기다렸다가 커밋된 결과를 받는다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("10000"));
-        IdempotencyKey key = newIdempotencyKey();
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
+        IdempotencyKey key = newKey();
         ConcurrentLinkedQueue<AccountResult> results = new ConcurrentLinkedQueue<>();
 
         List<Throwable> errors =
@@ -273,12 +262,12 @@ class AccountConcurrencyTest {
         // 사용자 결정: 실패는 기록하지 않는다. 잔액 부족으로 거부된 뒤 입금이 들어오면 같은 키의 재시도가 성공한다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        IdempotencyKey key = newIdempotencyKey();
+        IdempotencyKey key = newKey();
 
         assertThatThrownBy(() -> accountService.withdraw(key, accountNumber, new BigDecimal("3000")))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                         .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE));
-        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
 
         assertThat(accountService
                         .withdraw(key, accountNumber, new BigDecimal("3000"))
@@ -293,12 +282,12 @@ class AccountConcurrencyTest {
         // 잠그지 않으면 뒤 요청이 옛 POSTED 를 읽고 진행해, 이미 0 이 된 잔액에서 INSUFFICIENT_BALANCE 로 끝난다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("10000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
         UUID depositId = lastTransactionOf(accountNumber);
         AtomicInteger success = new AtomicInteger();
 
         List<Throwable> errors = runConcurrently(() -> {
-            accountService.cancel(accountNumber, depositId);
+            accountService.cancel(newKey(), accountNumber, depositId);
             success.incrementAndGet();
         });
 
@@ -317,11 +306,11 @@ class AccountConcurrencyTest {
         // 돈이 들어오는 취소라 잔액 검사가 막아 주지 않는다. 원전표 잠금이 1차, reversal_of UNIQUE(V10)가 2차 방어선이다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("10000"));
-        accountService.withdraw(accountNumber, new BigDecimal("3000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
+        accountService.withdraw(newKey(), accountNumber, new BigDecimal("3000"));
         UUID withdrawalId = lastTransactionOf(accountNumber);
 
-        List<Throwable> errors = runConcurrently(() -> accountService.cancel(accountNumber, withdrawalId));
+        List<Throwable> errors = runConcurrently(() -> accountService.cancel(newKey(), accountNumber, withdrawalId));
 
         assertThat(errors).as("거절 사유").hasSize(REQUESTS - 1).allSatisfy(e -> assertThat(e)
                 .as(describe(e))
@@ -340,15 +329,15 @@ class AccountConcurrencyTest {
             committedAccounts.add(sender);
             String receiver = accountService.open("김철수").accountNumber();
             committedAccounts.add(receiver);
-            accountService.deposit(sender, new BigDecimal("1000"));
-            accountService.transfer(sender, receiver, new BigDecimal("200"));
+            accountService.deposit(newKey(), sender, new BigDecimal("1000"));
+            accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
             UUID transferId = lastTransactionOf(sender);
 
             List<Throwable> errors = runConcurrently(2, Duration.ofSeconds(30), i -> {
                 if (i == 0) {
-                    accountService.cancel(sender, transferId);
+                    accountService.cancel(newKey(), sender, transferId);
                 } else {
-                    accountService.deposit(receiver, new BigDecimal("1000"));
+                    accountService.deposit(newKey(), receiver, new BigDecimal("1000"));
                 }
             });
 
@@ -404,12 +393,6 @@ class AccountConcurrencyTest {
             pool.shutdownNow();
         }
         return List.copyOf(errors);
-    }
-
-    private IdempotencyKey newIdempotencyKey() {
-        String key = UUID.randomUUID().toString();
-        usedIdempotencyKeys.add(key);
-        return new IdempotencyKey(key);
     }
 
     // 계좌의 가장 최근 거래번호(밖에 내보내는 public_id)

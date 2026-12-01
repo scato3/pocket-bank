@@ -2,6 +2,7 @@ package com.pocketbank.account;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.pocketbank.TestAccounts;
@@ -9,7 +10,6 @@ import com.pocketbank.account.domain.AccountDomainTestConfig;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,9 +83,5 @@ class AccountApiTest {
         assertThat(first.nextCursor()).isNotNull();
         assertThat(second.items()).extracting(TransactionPage.Item::type).containsExactly(TransactionPage.Type.DEPOSIT);
         assertThat(second.nextCursor()).isNull();
-    }
-
-    private static IdempotencyKey newKey() {
-        return new IdempotencyKey(UUID.randomUUID().toString());
     }
 }

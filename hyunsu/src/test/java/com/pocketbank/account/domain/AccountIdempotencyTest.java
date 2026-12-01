@@ -2,6 +2,7 @@ package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -149,10 +150,6 @@ class AccountIdempotencyTest {
         String account = accountService.open("홍길동").accountNumber();
         accountService.deposit(newKey(), account, new BigDecimal(amount));
         return account;
-    }
-
-    private static IdempotencyKey newKey() {
-        return new IdempotencyKey(UUID.randomUUID().toString());
     }
 
     private String balance(String account) {

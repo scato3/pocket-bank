@@ -39,6 +39,11 @@ public final class TestAccounts {
                         .param("ids", entryIds)
                         .update();
             }
+            // 멱등 기록(레슨 9)도 지운다. 결과에 요청한 계좌번호가 들어 있다. 앱 계정은 지울 권한이 없다(V13)
+            jdbcClient
+                    .sql("DELETE FROM idempotency_records WHERE result ->> 'accountNumber' = :no")
+                    .param("no", accountNumber)
+                    .update();
             // 트리거를 다시 켜고 계좌를 지운다. replica 에서는 외래 키도 꺼져, 남은 원장 줄이 있어도 계좌가 지워지고 고아 줄이 남는다
             jdbcClient.sql("SET LOCAL session_replication_role = origin").update();
             jdbcClient

@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,7 +62,7 @@ class AccountCancelTest {
         String account = openWith("1000");
         UUID depositId = lastTransactionOf(account);
 
-        AccountResult result = accountService.cancel(account, depositId);
+        AccountResult result = accountService.cancel(newKey(), account, depositId);
         entityManager.flush();
 
         assertThat(result.balance()).isEqualByComparingTo("0");
@@ -74,9 +75,9 @@ class AccountCancelTest {
     @Test
     void 출금을_취소하면_돈이_다시_들어온다() {
         String account = openWith("1000");
-        accountService.withdraw(account, new BigDecimal("300"));
+        accountService.withdraw(newKey(), account, new BigDecimal("300"));
 
-        AccountResult result = accountService.cancel(account, lastTransactionOf(account));
+        AccountResult result = accountService.cancel(newKey(), account, lastTransactionOf(account));
         entityManager.flush();
 
         assertThat(result.balance()).isEqualByComparingTo("1000");
@@ -88,9 +89,9 @@ class AccountCancelTest {
     void 이체를_취소하면_보낸_계좌로_돌아오고_받은_계좌에서_빠진다() {
         String sender = openWith("1000");
         String receiver = openWith("0");
-        accountService.transfer(sender, receiver, new BigDecimal("200"));
+        accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
 
-        AccountResult result = accountService.cancel(sender, lastTransactionOf(sender));
+        AccountResult result = accountService.cancel(newKey(), sender, lastTransactionOf(sender));
         entityManager.flush();
 
         assertThat(result.accountNumber()).isEqualTo(sender);
@@ -104,10 +105,10 @@ class AccountCancelTest {
         // 사용자 결정: 이체를 취소하면 그날 한도를 돌려준다. 한도는 500만 원(application.yml)
         String sender = openWith("10000000");
         String receiver = openWith("0");
-        accountService.transfer(sender, receiver, new BigDecimal("5000000"));
-        accountService.cancel(sender, lastTransactionOf(sender));
+        accountService.transfer(newKey(), sender, receiver, new BigDecimal("5000000"));
+        accountService.cancel(newKey(), sender, lastTransactionOf(sender));
 
-        accountService.transfer(sender, receiver, new BigDecimal("5000000"));
+        accountService.transfer(newKey(), sender, receiver, new BigDecimal("5000000"));
         entityManager.flush();
 
         assertThat(balanceOf(jdbcClient, sender)).isEqualTo("5000000");
@@ -119,10 +120,11 @@ class AccountCancelTest {
         // 받은 쪽이 되돌리면 남이 보낸 돈을 돌려보내는 일이 된다(사용자 결정: 보낸 계좌만)
         String sender = openWith("1000");
         String receiver = openWith("0");
-        accountService.transfer(sender, receiver, new BigDecimal("200"));
+        accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
         UUID transferId = lastTransactionOf(sender);
 
-        assertRejected(() -> accountService.cancel(receiver, transferId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        assertRejected(
+                () -> accountService.cancel(newKey(), receiver, transferId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
         assertThat(statusOf(transferId)).isEqualTo("POSTED");
     }
 
@@ -131,11 +133,13 @@ class AccountCancelTest {
         // 받은 계좌의 오류(잔액 부족)를 그대로 내보내면 보낸 사람은 자기 계좌 문제로 읽고, 상대 잔액도 새어 나간다(사용자 결정)
         String sender = openWith("1000");
         String receiver = openWith("0");
-        accountService.transfer(sender, receiver, new BigDecimal("200"));
+        accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
         UUID transferId = lastTransactionOf(sender);
-        accountService.withdraw(receiver, new BigDecimal("150"));
+        accountService.withdraw(newKey(), receiver, new BigDecimal("150"));
 
-        assertRejected(() -> accountService.cancel(sender, transferId), ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
+        assertRejected(
+                () -> accountService.cancel(newKey(), sender, transferId),
+                ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
         assertThat(balanceOf(jdbcClient, sender)).isEqualTo("800");
         assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("50");
         assertThat(statusOf(transferId)).isEqualTo("POSTED");
@@ -145,22 +149,24 @@ class AccountCancelTest {
     void 받은_계좌가_정지됐어도_받은_계좌_사정이라고만_알린다() {
         String sender = openWith("1000");
         String receiver = openWith("0");
-        accountService.transfer(sender, receiver, new BigDecimal("200"));
+        accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
         UUID transferId = lastTransactionOf(sender);
         accountService.suspend(receiver);
 
-        assertRejected(() -> accountService.cancel(sender, transferId), ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
+        assertRejected(
+                () -> accountService.cancel(newKey(), sender, transferId),
+                ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
     }
 
     @Test
     void 해지된_계좌의_출금은_취소할_수_없다() {
         // 출금 취소는 돈이 들어오는 거래다. 해지 계좌는 입금도 막는다
         String account = openWith("100");
-        accountService.withdraw(account, new BigDecimal("100"));
+        accountService.withdraw(newKey(), account, new BigDecimal("100"));
         UUID withdrawalId = lastTransactionOf(account);
         accountService.close(account);
 
-        assertRejected(() -> accountService.cancel(account, withdrawalId), ErrorCode.ACCOUNT_CLOSED);
+        assertRejected(() -> accountService.cancel(newKey(), account, withdrawalId), ErrorCode.ACCOUNT_CLOSED);
     }
 
     @Test
@@ -170,8 +176,8 @@ class AccountCancelTest {
         String other = openWith("1000");
         UUID othersDeposit = lastTransactionOf(other);
 
-        assertRejected(() -> accountService.cancel(mine, othersDeposit), ErrorCode.TRANSACTION_NOT_FOUND);
-        assertRejected(() -> accountService.cancel(mine, UUID.randomUUID()), ErrorCode.TRANSACTION_NOT_FOUND);
+        assertRejected(() -> accountService.cancel(newKey(), mine, othersDeposit), ErrorCode.TRANSACTION_NOT_FOUND);
+        assertRejected(() -> accountService.cancel(newKey(), mine, UUID.randomUUID()), ErrorCode.TRANSACTION_NOT_FOUND);
     }
 
     @Test
@@ -180,7 +186,7 @@ class AccountCancelTest {
         UUID depositId = lastTransactionOf(account);
         clock.reset(Instant.parse("2026-11-17T15:00:00Z")); // 한국 11-18 00:00
 
-        assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.CANCEL_PERIOD_EXPIRED);
+        assertRejected(() -> accountService.cancel(newKey(), account, depositId), ErrorCode.CANCEL_PERIOD_EXPIRED);
         assertThat(statusOf(depositId)).isEqualTo("POSTED");
     }
 
@@ -191,7 +197,7 @@ class AccountCancelTest {
         UUID depositId = lastTransactionOf(account);
         clock.reset(Instant.parse("2026-11-17T14:59:59Z")); // 한국 11-17 23:59:59
 
-        accountService.cancel(account, depositId);
+        accountService.cancel(newKey(), account, depositId);
 
         assertThat(statusOf(depositId)).isEqualTo("REVERSED");
     }
@@ -200,9 +206,9 @@ class AccountCancelTest {
     void 입금된_돈을_이미_썼으면_INSUFFICIENT_BALANCE이고_그대로다() {
         String account = openWith("1000");
         UUID depositId = lastTransactionOf(account);
-        accountService.withdraw(account, new BigDecimal("500"));
+        accountService.withdraw(newKey(), account, new BigDecimal("500"));
 
-        assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.INSUFFICIENT_BALANCE);
+        assertRejected(() -> accountService.cancel(newKey(), account, depositId), ErrorCode.INSUFFICIENT_BALANCE);
         assertThat(statusOf(depositId)).isEqualTo("POSTED");
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("500");
     }
@@ -214,25 +220,27 @@ class AccountCancelTest {
         UUID depositId = lastTransactionOf(account);
         accountService.suspend(account);
 
-        assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.ACCOUNT_SUSPENDED);
+        assertRejected(() -> accountService.cancel(newKey(), account, depositId), ErrorCode.ACCOUNT_SUSPENDED);
     }
 
     @Test
     void 이미_취소한_거래와_취소_전표는_다시_취소할_수_없다() {
         String account = openWith("1000");
         UUID depositId = lastTransactionOf(account);
-        accountService.cancel(account, depositId);
+        accountService.cancel(newKey(), account, depositId);
         entityManager.flush();
         UUID reversalId = lastTransactionOf(account);
 
-        assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.TRANSACTION_ALREADY_CANCELED);
-        assertRejected(() -> accountService.cancel(account, reversalId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        assertRejected(
+                () -> accountService.cancel(newKey(), account, depositId), ErrorCode.TRANSACTION_ALREADY_CANCELED);
+        assertRejected(
+                () -> accountService.cancel(newKey(), account, reversalId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
     }
 
     private String openWith(String amount) {
         String account = accountService.open("홍길동").accountNumber();
         if (new BigDecimal(amount).signum() > 0) {
-            accountService.deposit(account, new BigDecimal(amount));
+            accountService.deposit(newKey(), account, new BigDecimal(amount));
         }
         return account;
     }

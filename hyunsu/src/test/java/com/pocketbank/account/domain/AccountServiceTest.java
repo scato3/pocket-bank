@@ -2,6 +2,7 @@ package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -150,7 +151,7 @@ class AccountServiceTest {
     void 입금하면_잔액이_늘고_차변_현금_대변_고객예금_전표가_남는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
 
-        AccountResult result = accountService.deposit(accountNumber, new BigDecimal("1000"));
+        AccountResult result = accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
         entityManager.flush();
         entityManager.clear();
 
@@ -165,7 +166,7 @@ class AccountServiceTest {
         // 테스트 트랜잭션 안에서는 서비스에 @Transactional 이 없어도 통과한다. 운영처럼 서비스가 트랜잭션을 열어야 하는지 본다
         String accountNumber = accountService.open("박영희").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
 
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
         assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
@@ -181,7 +182,7 @@ class AccountServiceTest {
         doThrow(new IllegalStateException("원장 저장 실패"))
                 .when(journalEntryRepository)
                 .save(any());
-        assertThatThrownBy(() -> accountService.deposit(accountNumber, new BigDecimal("1000")))
+        assertThatThrownBy(() -> accountService.deposit(newKey(), accountNumber, new BigDecimal("1000")))
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
@@ -192,7 +193,7 @@ class AccountServiceTest {
     void 원장에는_정수로_맞춘_금액을_적는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
 
-        accountService.deposit(accountNumber, new BigDecimal("1E+3"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1E+3"));
 
         // DB 는 1E+3 도 1000 으로 저장해 DB 값으로는 구분이 안 된다. 원장 엔티티에 넘긴 값을 직접 본다
         verify(journalEntryRepository).save(argThat(entry -> entry.getLines().stream()
@@ -204,7 +205,9 @@ class AccountServiceTest {
     void 거부된_금액이면_원장을_쓰지_않는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
 
-        assertRejected(() -> accountService.deposit(accountNumber, new BigDecimal("100.5")), ErrorCode.INVALID_AMOUNT);
+        assertRejected(
+                () -> accountService.deposit(newKey(), accountNumber, new BigDecimal("100.5")),
+                ErrorCode.INVALID_AMOUNT);
 
         assertThat(ledgerLinesOf(accountNumber)).isZero();
     }
@@ -212,9 +215,11 @@ class AccountServiceTest {
     @Test
     void 잔액_한도를_넘는_입금이면_원장을_쓰지_않는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
-        accountService.deposit(accountNumber, new BigDecimal("9999999999999999999"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("9999999999999999999"));
 
-        assertRejected(() -> accountService.deposit(accountNumber, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
+        assertRejected(
+                () -> accountService.deposit(newKey(), accountNumber, BigDecimal.ONE),
+                ErrorCode.BALANCE_LIMIT_EXCEEDED);
 
         assertThat(ledgerLinesOf(accountNumber)).isEqualTo(1L); // 첫 입금분만
     }
@@ -223,7 +228,8 @@ class AccountServiceTest {
     void 없는_계좌에는_입금할_수_없다() {
         long linesBefore = allLedgerLines();
         assertRejected(
-                () -> accountService.deposit("100-9999999999", new BigDecimal("1000")), ErrorCode.ACCOUNT_NOT_FOUND);
+                () -> accountService.deposit(newKey(), "100-9999999999", new BigDecimal("1000")),
+                ErrorCode.ACCOUNT_NOT_FOUND);
 
         assertThat(allLedgerLines()).isEqualTo(linesBefore);
     }
@@ -231,9 +237,9 @@ class AccountServiceTest {
     @Test
     void 출금하면_잔액이_줄고_차변_고객예금_대변_현금_전표가_남는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
 
-        AccountResult result = accountService.withdraw(accountNumber, new BigDecimal("300"));
+        AccountResult result = accountService.withdraw(newKey(), accountNumber, new BigDecimal("300"));
         entityManager.flush();
         entityManager.clear();
 
@@ -253,8 +259,8 @@ class AccountServiceTest {
         // 커밋해야 V4 차대 트리거가 돈다. 대사는 원장으로 계산한 잔액(대변 1000 − 차변 300)과 계좌 잔액을 비교한다
         String accountNumber = accountService.open("박영희").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
-        accountService.withdraw(accountNumber, new BigDecimal("300"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
+        accountService.withdraw(newKey(), accountNumber, new BigDecimal("300"));
 
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
         assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(2L);
@@ -266,12 +272,12 @@ class AccountServiceTest {
     void 출금_원장_저장이_실패하면_잔액도_그대로다() {
         String accountNumber = accountService.open("박영희").accountNumber();
         committedAccounts.add(accountNumber);
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
         doThrow(new IllegalStateException("원장 저장 실패"))
                 .when(journalEntryRepository)
                 .save(any());
 
-        assertThatThrownBy(() -> accountService.withdraw(accountNumber, new BigDecimal("300")))
+        assertThatThrownBy(() -> accountService.withdraw(newKey(), accountNumber, new BigDecimal("300")))
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
@@ -281,10 +287,11 @@ class AccountServiceTest {
     @Test
     void 잔액보다_큰_출금은_INSUFFICIENT_BALANCE이고_원장을_쓰지_않는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
 
         assertRejected(
-                () -> accountService.withdraw(accountNumber, new BigDecimal("1001")), ErrorCode.INSUFFICIENT_BALANCE);
+                () -> accountService.withdraw(newKey(), accountNumber, new BigDecimal("1001")),
+                ErrorCode.INSUFFICIENT_BALANCE);
 
         assertThat(ledgerLinesOf(accountNumber)).isEqualTo(1L); // 입금분만
     }
@@ -293,7 +300,8 @@ class AccountServiceTest {
     void 없는_계좌에서는_출금할_수_없다() {
         long linesBefore = allLedgerLines();
         assertRejected(
-                () -> accountService.withdraw("100-9999999999", new BigDecimal("1000")), ErrorCode.ACCOUNT_NOT_FOUND);
+                () -> accountService.withdraw(newKey(), "100-9999999999", new BigDecimal("1000")),
+                ErrorCode.ACCOUNT_NOT_FOUND);
 
         assertThat(allLedgerLines()).isEqualTo(linesBefore);
     }
@@ -302,9 +310,9 @@ class AccountServiceTest {
     void 이체하면_보내는_계좌는_줄고_받는_계좌는_늘고_전표가_하나_남는다() {
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
 
-        AccountResult result = accountService.transfer(from, to, new BigDecimal("300"));
+        AccountResult result = accountService.transfer(newKey(), from, to, new BigDecimal("300"));
         entityManager.flush();
         entityManager.clear();
 
@@ -318,10 +326,10 @@ class AccountServiceTest {
     @Test
     void 같은_계좌로는_이체할_수_없다() {
         String account = accountService.open("홍길동").accountNumber();
-        accountService.deposit(account, new BigDecimal("1000"));
+        accountService.deposit(newKey(), account, new BigDecimal("1000"));
 
         assertRejected(
-                () -> accountService.transfer(account, account, new BigDecimal("300")),
+                () -> accountService.transfer(newKey(), account, account, new BigDecimal("300")),
                 ErrorCode.SAME_ACCOUNT_TRANSFER);
 
         assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
@@ -331,9 +339,11 @@ class AccountServiceTest {
     void 잔액보다_큰_이체는_INSUFFICIENT_BALANCE이고_두_계좌_모두_그대로다() {
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
 
-        assertRejected(() -> accountService.transfer(from, to, new BigDecimal("1001")), ErrorCode.INSUFFICIENT_BALANCE);
+        assertRejected(
+                () -> accountService.transfer(newKey(), from, to, new BigDecimal("1001")),
+                ErrorCode.INSUFFICIENT_BALANCE);
 
         assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
         assertThat(ledgerLinesOf(to)).isZero();
@@ -344,12 +354,12 @@ class AccountServiceTest {
     @Test
     void 없는_계좌와는_이체할_수_없다() {
         String account = accountService.open("홍길동").accountNumber();
-        accountService.deposit(account, new BigDecimal("1000"));
+        accountService.deposit(newKey(), account, new BigDecimal("1000"));
 
         // 100-0000000000 은 발급되지 않는 번호(시퀀스는 1부터)라 먼저 잠그는 쪽이 없는 경우도 탄다
         for (String[] pair : new String[][] {{account, "100-9999999999"}, {"100-0000000000", account}}) {
             assertRejected(
-                    () -> accountService.transfer(pair[0], pair[1], new BigDecimal("300")),
+                    () -> accountService.transfer(newKey(), pair[0], pair[1], new BigDecimal("300")),
                     ErrorCode.ACCOUNT_NOT_FOUND);
         }
         assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
@@ -363,10 +373,11 @@ class AccountServiceTest {
         committedAccounts.add(from);
         String to = accountService.open("김철수").accountNumber();
         committedAccounts.add(to);
-        accountService.deposit(from, new BigDecimal("1000"));
-        accountService.deposit(to, new BigDecimal("9999999999999999999"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), to, new BigDecimal("9999999999999999999"));
 
-        assertRejected(() -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
+        assertRejected(
+                () -> accountService.transfer(newKey(), from, to, BigDecimal.ONE), ErrorCode.BALANCE_LIMIT_EXCEEDED);
 
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("9999999999999999999");
@@ -380,12 +391,12 @@ class AccountServiceTest {
         committedAccounts.add(from);
         String to = accountService.open("김철수").accountNumber();
         committedAccounts.add(to);
-        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
         doThrow(new IllegalStateException("원장 저장 실패"))
                 .when(journalEntryRepository)
                 .save(any());
 
-        assertThatThrownBy(() -> accountService.transfer(from, to, new BigDecimal("300")))
+        assertThatThrownBy(() -> accountService.transfer(newKey(), from, to, new BigDecimal("300")))
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
@@ -396,10 +407,11 @@ class AccountServiceTest {
     @Test
     void 정지_계좌에서_출금하면_ACCOUNT_SUSPENDED이고_원장을_쓰지_않는다() {
         String account = accountService.open("홍길동").accountNumber();
-        accountService.deposit(account, new BigDecimal("1000"));
+        accountService.deposit(newKey(), account, new BigDecimal("1000"));
         changeStatus(account, AccountStatus.SUSPENDED);
 
-        assertRejected(() -> accountService.withdraw(account, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
+        assertRejected(
+                () -> accountService.withdraw(newKey(), account, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
 
         assertThat(ledgerLinesOf(account)).isEqualTo(1L); // 입금분만
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
@@ -409,11 +421,11 @@ class AccountServiceTest {
     void 정지_계좌로_입금과_이체_받기는_된다() {
         String suspended = accountService.open("홍길동").accountNumber();
         String sender = accountService.open("김철수").accountNumber();
-        accountService.deposit(sender, new BigDecimal("1000"));
+        accountService.deposit(newKey(), sender, new BigDecimal("1000"));
         changeStatus(suspended, AccountStatus.SUSPENDED);
 
-        accountService.deposit(suspended, new BigDecimal("100"));
-        accountService.transfer(sender, suspended, new BigDecimal("300"));
+        accountService.deposit(newKey(), suspended, new BigDecimal("100"));
+        accountService.transfer(newKey(), sender, suspended, new BigDecimal("300"));
         entityManager.flush();
 
         assertThat(balanceOf(jdbcClient, suspended)).isEqualTo("400");
@@ -424,10 +436,11 @@ class AccountServiceTest {
     void 정지_계좌에서_이체를_보내면_ACCOUNT_SUSPENDED이고_두_계좌_모두_그대로다() {
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
         changeStatus(from, AccountStatus.SUSPENDED);
 
-        assertRejected(() -> accountService.transfer(from, to, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
+        assertRejected(
+                () -> accountService.transfer(newKey(), from, to, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
 
         assertThat(ledgerLinesOf(from)).isEqualTo(1L); // 입금분만
         assertThat(ledgerLinesOf(to)).isZero();
@@ -443,7 +456,7 @@ class AccountServiceTest {
         // flush 까지 해야 DB 제약(해지 계좌 잔액 0원) 위반도 여기서 드러난다
         assertRejected(
                 () -> {
-                    accountService.deposit(account, new BigDecimal("1000"));
+                    accountService.deposit(newKey(), account, new BigDecimal("1000"));
                     entityManager.flush();
                 },
                 ErrorCode.ACCOUNT_CLOSED);
@@ -458,11 +471,12 @@ class AccountServiceTest {
         committedAccounts.add(from);
         String closed = accountService.open("김철수").accountNumber();
         committedAccounts.add(closed);
-        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
         changeStatusCommitted(closed, AccountStatus.CLOSED);
 
         assertRejected(
-                () -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.TRANSFER_RECEIVER_CLOSED);
+                () -> accountService.transfer(newKey(), from, closed, new BigDecimal("300")),
+                ErrorCode.TRANSFER_RECEIVER_CLOSED);
 
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
         assertThat(ledgerLineCount(jdbcClient, from)).isEqualTo(1L); // 입금분만
@@ -476,18 +490,21 @@ class AccountServiceTest {
         changeStatus(closed, AccountStatus.CLOSED);
 
         assertRejected(
-                () -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.TRANSFER_RECEIVER_CLOSED);
+                () -> accountService.transfer(newKey(), from, closed, new BigDecimal("300")),
+                ErrorCode.TRANSFER_RECEIVER_CLOSED);
     }
 
     @Test
     void 보내는_계좌가_정지되고_받는_계좌가_해지됐으면_보내는_계좌_상태를_먼저_알린다() {
         String from = accountService.open("홍길동").accountNumber();
         String closed = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("1000"));
+        accountService.deposit(newKey(), from, new BigDecimal("1000"));
         changeStatus(from, AccountStatus.SUSPENDED);
         changeStatus(closed, AccountStatus.CLOSED);
 
-        assertRejected(() -> accountService.transfer(from, closed, new BigDecimal("300")), ErrorCode.ACCOUNT_SUSPENDED);
+        assertRejected(
+                () -> accountService.transfer(newKey(), from, closed, new BigDecimal("300")),
+                ErrorCode.ACCOUNT_SUSPENDED);
     }
 
     @Test
@@ -505,8 +522,8 @@ class AccountServiceTest {
     @Test
     void 해지해도_계좌와_원장은_남는다() {
         String account = accountService.open("홍길동").accountNumber();
-        accountService.deposit(account, new BigDecimal("1000"));
-        accountService.withdraw(account, new BigDecimal("1000"));
+        accountService.deposit(newKey(), account, new BigDecimal("1000"));
+        accountService.withdraw(newKey(), account, new BigDecimal("1000"));
 
         accountService.close(account);
 
@@ -517,7 +534,7 @@ class AccountServiceTest {
     @Test
     void 잔액이_남은_계좌는_해지되지_않는다() {
         String account = accountService.open("홍길동").accountNumber();
-        accountService.deposit(account, new BigDecimal("1"));
+        accountService.deposit(newKey(), account, new BigDecimal("1"));
 
         assertRejected(() -> accountService.close(account), ErrorCode.ACCOUNT_BALANCE_REMAINING);
         assertThat(statusOf(account)).isEqualTo("ACTIVE");
@@ -544,12 +561,13 @@ class AccountServiceTest {
         // 한도 500만 원(application.yml). 같아지는 것까지는 된다
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("6000000"));
-        accountService.transfer(from, to, new BigDecimal("3000000"));
-        accountService.transfer(from, to, new BigDecimal("2000000"));
+        accountService.deposit(newKey(), from, new BigDecimal("6000000"));
+        accountService.transfer(newKey(), from, to, new BigDecimal("3000000"));
+        accountService.transfer(newKey(), from, to, new BigDecimal("2000000"));
 
         assertRejected(
-                () -> accountService.transfer(from, to, BigDecimal.ONE), ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
+                () -> accountService.transfer(newKey(), from, to, BigDecimal.ONE),
+                ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
 
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000000");
         assertThat(ledgerLinesOf(to)).isEqualTo(2L); // 성공한 이체 2건만
@@ -559,10 +577,10 @@ class AccountServiceTest {
     void 출금은_이체_한도에_넣지_않는다() {
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("10000000"));
-        accountService.withdraw(from, new BigDecimal("6000000"));
+        accountService.deposit(newKey(), from, new BigDecimal("10000000"));
+        accountService.withdraw(newKey(), from, new BigDecimal("6000000"));
 
-        accountService.transfer(from, to, new BigDecimal("4000000"));
+        accountService.transfer(newKey(), from, to, new BigDecimal("4000000"));
         entityManager.flush();
 
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("4000000");
@@ -574,11 +592,11 @@ class AccountServiceTest {
         // 정확히 그 순간의 이체를 넣는다. UTC 날짜(11-16)로 세거나 자정을 포함하지 않으면(> 대신 >=) 빠져 한도를 넘는다
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("10000000"));
+        accountService.deposit(newKey(), from, new BigDecimal("10000000"));
         insertTransfer(from, to, "4000000", "2026-11-16T15:00:00Z");
 
         assertRejected(
-                () -> accountService.transfer(from, to, new BigDecimal("2000000")),
+                () -> accountService.transfer(newKey(), from, to, new BigDecimal("2000000")),
                 ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
     }
 
@@ -587,10 +605,10 @@ class AccountServiceTest {
         // 11-16 14:59:59 UTC 는 한국 11-16 23:59:59(어제)다. 최근 24시간으로 세면 들어가 한도에 걸린다
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("10000000"));
+        accountService.deposit(newKey(), from, new BigDecimal("10000000"));
         insertTransfer(from, to, "4000000", "2026-11-16T14:59:59Z");
 
-        accountService.transfer(from, to, new BigDecimal("5000000"));
+        accountService.transfer(newKey(), from, to, new BigDecimal("5000000"));
         entityManager.flush();
 
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("5000000");
@@ -601,10 +619,10 @@ class AccountServiceTest {
         // 보내는 계좌가 받은 이체는 같은 전표의 대변 줄이다. 차변만 세야 한다
         String account = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(other, new BigDecimal("4000000"));
-        accountService.transfer(other, account, new BigDecimal("4000000"));
+        accountService.deposit(newKey(), other, new BigDecimal("4000000"));
+        accountService.transfer(newKey(), other, account, new BigDecimal("4000000"));
 
-        accountService.transfer(account, other, new BigDecimal("4000000")); // 받은 4백만을 세면 한도를 넘는다
+        accountService.transfer(newKey(), account, other, new BigDecimal("4000000")); // 받은 4백만을 세면 한도를 넘는다
         entityManager.flush();
 
         assertThat(balanceOf(jdbcClient, other)).isEqualTo("4000000");
@@ -616,18 +634,19 @@ class AccountServiceTest {
         // 한도 검사와 전표 기록이 시계를 따로 읽으면, 11-17 한도로 검사한 500만 원이 11-18 전표로 남는다
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("6000000"));
+        accountService.deposit(newKey(), from, new BigDecimal("6000000"));
         Instant beforeMidnight = Instant.parse("2026-11-17T14:59:59.999Z"); // 한국 11-17 23:59:59.999
         Instant midnight = Instant.parse("2026-11-17T15:00:00Z"); // 한국 11-18 00:00
         // 시계를 두 번 읽는 구현이면 두 번째 값(midnight)이 전표 시각이 된다. 한 번만 읽으면 다음 이체의 시각으로 남는다
-        clock.thenReturn(beforeMidnight, midnight);
+        // 맨 앞 값은 멱등 기록(created_at)이 먼저 읽는다(레슨 9). 이체 처리는 그다음 값부터 읽는다
+        clock.thenReturn(beforeMidnight, beforeMidnight, midnight);
 
-        accountService.transfer(from, to, new BigDecimal("5000000"));
+        accountService.transfer(newKey(), from, to, new BigDecimal("5000000"));
         entityManager.flush();
 
         assertThat(lastTransferPostedAt(from)).isEqualTo(beforeMidnight);
         // 한국 11-18 에 새로 보내는 이체는 11-18 한도를 처음부터 쓴다
-        accountService.transfer(from, to, new BigDecimal("1000000"));
+        accountService.transfer(newKey(), from, to, new BigDecimal("1000000"));
         entityManager.flush();
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("6000000");
     }
@@ -637,12 +656,16 @@ class AccountServiceTest {
         // 반대 방향: 전표 시각을 먼저 읽고 한도를 나중에 읽는 구현이면 11-18 한도(0원 사용)로 검사해 통과시킨다
         String from = accountService.open("홍길동").accountNumber();
         String to = accountService.open("김철수").accountNumber();
-        accountService.deposit(from, new BigDecimal("10000000"));
+        accountService.deposit(newKey(), from, new BigDecimal("10000000"));
         insertTransfer(from, to, "4000000", "2026-11-17T10:00:00Z"); // 한국 11-17 19:00 에 이미 400만 원
-        clock.thenReturn(Instant.parse("2026-11-17T14:59:59.999Z"), Instant.parse("2026-11-17T15:00:00Z"));
+        // 맨 앞 값은 멱등 기록이 읽는다(위 테스트 참고)
+        clock.thenReturn(
+                Instant.parse("2026-11-17T14:59:59.999Z"),
+                Instant.parse("2026-11-17T14:59:59.999Z"),
+                Instant.parse("2026-11-17T15:00:00Z"));
 
         assertRejected(
-                () -> accountService.transfer(from, to, new BigDecimal("2000000")),
+                () -> accountService.transfer(newKey(), from, to, new BigDecimal("2000000")),
                 ErrorCode.DAILY_TRANSFER_LIMIT_EXCEEDED);
     }
 

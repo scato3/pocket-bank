@@ -54,7 +54,7 @@ public class AccountService {
                 Scope.DEPOSIT,
                 key,
                 new MoneyRequest(accountNumber, normalize(amount)),
-                () -> deposit(accountNumber, amount));
+                () -> performDeposit(accountNumber, amount));
     }
 
     @Transactional
@@ -63,7 +63,7 @@ public class AccountService {
                 Scope.WITHDRAWAL,
                 key,
                 new MoneyRequest(accountNumber, normalize(amount)),
-                () -> withdraw(accountNumber, amount));
+                () -> performWithdrawal(accountNumber, amount));
     }
 
     @Transactional
@@ -73,7 +73,7 @@ public class AccountService {
                 Scope.TRANSFER,
                 key,
                 new TransferRequest(fromAccountNumber, toAccountNumber, normalize(amount)),
-                () -> transfer(fromAccountNumber, toAccountNumber, amount));
+                () -> performTransfer(fromAccountNumber, toAccountNumber, amount));
     }
 
     @Transactional
@@ -82,10 +82,11 @@ public class AccountService {
                 Scope.CANCEL,
                 key,
                 new CancelRequest(accountNumber, transactionNumber),
-                () -> cancel(accountNumber, transactionNumber));
+                () -> performCancel(accountNumber, transactionNumber));
     }
 
-    // 같은 클래스의 @Transactional 메서드를 부르지만 이미 이 트랜잭션 안이라 프록시를 거치지 않아도 된다
+    // perform… 은 위 키 있는 메서드의 트랜잭션 안에서만 불린다. 같은 클래스 안에서 부르면 프록시를 거치지 않아,
+    // 거기에 @Transactional 속성(readOnly 등)을 붙여도 조용히 무시된다
     private AccountResult once(Scope scope, IdempotencyKey key, Record request, Supplier<AccountResult> work) {
         Optional<AccountResult> replay = idempotencyStore.claim(scope, key.value(), request);
         if (replay.isPresent()) {
@@ -122,21 +123,19 @@ public class AccountService {
         return toResult(saved);
     }
 
-    // 잔액 변경과 원장 저장을 한 트랜잭션으로 묶는다. 원장 저장이 실패하면 잔액 변경도 롤백된다
+    // 잔액 변경과 원장 저장은 키 있는 메서드가 연 한 트랜잭션 안에서 일어난다. 원장 저장이 실패하면 잔액 변경도 롤백된다
     // 트랜잭션이 없으면 조회가 끝난 계좌는 영속성 컨텍스트에서 떨어져 잔액 변경이 저장되지 않고, 이를 save 로 메우면
     // 그 save 가 따로 커밋돼 원장 저장이 실패해도 잔액만 늘어난다 (AccountServiceTest 가 두 경우 모두 확인)
     // 잠그고 읽는다. 락 없이 읽으면 동시 입금이 같은 잔액에 더해 한쪽 변경이 사라진다(AccountConcurrencyTest)
-    @Transactional
-    public AccountResult deposit(String accountNumber, BigDecimal amount) {
+    private AccountResult performDeposit(String accountNumber, BigDecimal amount) {
         AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.deposit(amount);
         journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
         return toResult(account);
     }
 
-    // 트랜잭션과 락이 필요한 이유는 deposit 과 같다
-    @Transactional
-    public AccountResult withdraw(String accountNumber, BigDecimal amount) {
+    // 트랜잭션과 락이 필요한 이유는 performDeposit 과 같다
+    private AccountResult performWithdrawal(String accountNumber, BigDecimal amount) {
         AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.withdraw(amount);
         journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
@@ -147,8 +146,7 @@ public class AccountService {
     // 기다려 데드락이 난다(재현 기록: docs/changes/06-transfer-2.md, 양방향 100건 중 82건 40P01)
     // 순서는 모든 거래가 같기만 하면 된다. 잠그기 전에는 id 를 모르니 유일한 계좌번호를 쓴다
     // 함정: 여러 계좌를 잠그는 곳은 모두 계좌번호 순서를 쓴다. id 순서는 계좌번호 순서와 다를 수 있어 섞으면 다시 데드락이 난다
-    @Transactional
-    public AccountResult transfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+    private AccountResult performTransfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
         if (fromAccountNumber.equals(toAccountNumber)) {
             throw new BusinessException(ErrorCode.SAME_ACCOUNT_TRANSFER);
         }
@@ -177,8 +175,7 @@ public class AccountService {
     // 잠금 순서: 원전표 → 관련 계좌(계좌번호 순서, transfer 와 같다). 이체 취소는 상대 계좌를 원전표에서 알아야 해 전표를 먼저 잠근다
     // 동시 취소는 원전표 잠금에서 줄을 서고, 뒤 요청은 REVERSED 를 읽어 거부된다. 전표를 잠그는 건 취소뿐이라 다른 거래와
     // 잠금 순서가 엇갈리지 않는다
-    @Transactional
-    public AccountResult cancel(String accountNumber, UUID transactionNumber) {
+    private AccountResult performCancel(String accountNumber, UUID transactionNumber) {
         JournalEntryEntity original = journalEntryRepository
                 .findForUpdateByPublicId(transactionNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND));

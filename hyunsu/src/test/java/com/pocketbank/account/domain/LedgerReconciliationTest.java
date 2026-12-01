@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import jakarta.persistence.EntityManager;
@@ -31,9 +32,9 @@ class LedgerReconciliationTest {
     void 입금만_했다면_원장과_잔액이_어긋난_계좌가_없다() {
         String first = accountService.open("홍길동").accountNumber();
         String second = accountService.open("김철수").accountNumber();
-        accountService.deposit(first, new BigDecimal("1000"));
-        accountService.deposit(first, new BigDecimal("2500"));
-        accountService.deposit(second, new BigDecimal("700"));
+        accountService.deposit(newKey(), first, new BigDecimal("1000"));
+        accountService.deposit(newKey(), first, new BigDecimal("2500"));
+        accountService.deposit(newKey(), second, new BigDecimal("700"));
         entityManager.flush();
 
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(first, second);
@@ -64,8 +65,8 @@ class LedgerReconciliationTest {
     void 원장보다_잔액이_많거나_적은_계좌를_찾는다() {
         String more = accountService.open("홍길동").accountNumber();
         String less = accountService.open("김철수").accountNumber();
-        accountService.deposit(more, new BigDecimal("1000"));
-        accountService.deposit(less, new BigDecimal("1000"));
+        accountService.deposit(newKey(), more, new BigDecimal("1000"));
+        accountService.deposit(newKey(), less, new BigDecimal("1000"));
         entityManager.flush();
         setBalance(more, "1001");
         setBalance(less, "999");
@@ -77,7 +78,7 @@ class LedgerReconciliationTest {
     void 고객예금_차변_줄은_잔액에서_뺀다() {
         // 출금(레슨 4)처럼 고객예금이 차변에 오는 전표. 계정과목표의 정상 방향(대변)과 반대라 뺀다
         String accountNumber = accountService.open("홍길동").accountNumber();
-        accountService.deposit(accountNumber, new BigDecimal("1000"));
+        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
         entityManager.flush();
         long accountId = jdbcClient
                 .sql("SELECT id FROM accounts WHERE account_number = :no")
