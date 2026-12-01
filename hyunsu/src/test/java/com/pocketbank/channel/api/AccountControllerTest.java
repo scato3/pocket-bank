@@ -573,6 +573,33 @@ class AccountControllerTest {
         expectCancel(openAccount(), transactionId, 400, "INVALID_REQUEST");
     }
 
+    // JSON 값의 타입을 바꿔 받지 않는다(레슨 10). 전에는 숫자 123 이 예금주 이름 "123" 으로, 문자열 "1000" 이 금액으로 들어갔다
+    // 타입이 틀린 JSON 은 형식 오류라 INVALID_REQUEST 다
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"ownerName\": 123}", "{\"ownerName\": true}", "{\"ownerName\": 1.5}"})
+    void 예금주_이름이_문자열이_아니면_400_INVALID_REQUEST이고_개설하지_않는다(String body) {
+        expectOpen(body, 400, "INVALID_REQUEST");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"{\"amount\": \"1000\"}", "{\"amount\": \"\"}", "{\"amount\": true}", "{\"amount\": [1000]}"})
+    void 금액이_숫자가_아니면_400_INVALID_REQUEST이고_입금하지_않는다(String body) {
+        String account = openAccount();
+
+        expectDeposit(account, body, 400, "INVALID_REQUEST");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
+    }
+
+    @Test
+    void 받는_계좌번호가_문자열이_아니면_400_INVALID_REQUEST이고_이체하지_않는다() {
+        String account = openAccount();
+        deposit(account, "1000");
+
+        expectTransfer(account, "{\"toAccountNumber\": 1000000001, \"amount\": 100}", 400, "INVALID_REQUEST");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
+    }
+
     private String latestTransactionId(String accountNumber) {
         return JsonPath.read(
                 expectTransactions(accountNumber, "?size=1", 200, "SUCCESS"), "$.data.items[0].transactionId");
