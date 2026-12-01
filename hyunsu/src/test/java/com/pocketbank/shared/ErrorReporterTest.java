@@ -1,12 +1,10 @@
 package com.pocketbank.shared;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import io.sentry.IScopes;
 import io.sentry.Scope;
@@ -19,7 +17,7 @@ import org.mockito.ArgumentCaptor;
 class ErrorReporterTest {
 
     @Test
-    void 넘겨받은_추적_ID와_보고_출처를_태그로_붙인다() {
+    void 넘겨받은_추적_ID를_태그로_붙인다() {
         IScopes scopes = mock(IScopes.class);
 
         new ErrorReporter(scopes).reportHttpUnexpected(new IllegalStateException(), "trace-1");
@@ -28,17 +26,6 @@ class ErrorReporterTest {
         verify(scopes).captureException(any(IllegalStateException.class), callback.capture());
         Scope scope = new Scope(new SentryOptions());
         callback.getValue().run(scope);
-        assertThat(scope.getTags())
-                .containsOnly(entry("traceId", "trace-1"), entry("report_source", "http_unexpected"));
-    }
-
-    @Test
-    void 보고가_실패해도_예외를_던지지_않는다() {
-        IScopes scopes = mock(IScopes.class);
-        when(scopes.captureException(any(Throwable.class), any(ScopeCallback.class)))
-                .thenThrow(new IllegalStateException("sentry down"));
-
-        assertThatCode(() -> new ErrorReporter(scopes).reportHttpUnexpected(new RuntimeException(), "trace-1"))
-                .doesNotThrowAnyException();
+        assertThat(scope.getTags()).containsOnly(entry("traceId", "trace-1"));
     }
 }

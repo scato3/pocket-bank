@@ -297,6 +297,17 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ~~경로 변수 계좌번호 형식 검증(`100-` + 숫자 10자리)~~ → ②-b에서 처리. 발급 형식은 강제하지 않고 계좌번호 모양만 본다(사용자 결정). NUL·깨진 UTF-8은 Tomcat이 먼저 막는 걸 확인했다(DB까지 가지 않음). 그 응답이 HTML이라 ②-c에서 `ApiResponse`로 맞춘다
   - ~~거부 사유를 `traceId`와 함께 로그에 남기는 방식~~ → ③-b에서 처리(`BusinessException`의 `RejectReason`)
 
+### 10+. 레슨 11 전 보완 (전체 코드 리뷰 SHOULD IMPROVE, 사용자 지정) ⬜ (진행 중)
+- 범위 밖(기존 로드맵 유지): 일일 한도 성능 최적화, 인증, 외부 연동, 멱등 기록 보존 정책
+  - ✅ ⓪ Sentry 개선 완료(④-a~d) 후 단독 `./gradlew clean check` (종료 코드 0, `test` 472 + `sentryTest` 7)
+  - ✅ ⓪-b Sentry 과잉 방어 축소 A (사용자 검토 `10-sentry-review.md`: 실제로 실린 누출만 막는다. 출처 태그·허용 목록·자유 칸 지우기·`SentryConfig`·실패 try/catch 제거, 트랜잭션·Breadcrumb 차단은 재현돼 유지)
+  - ⬜ ⓪-c Sentry 과잉 방어 축소 B (`sentryTest` 작업·`@Tag`·`SentryDisabledTest` 제거, 한 JVM으로)
+  - ⬜ ①-a 거래 결과에 거래번호 (`TransactionResult`가 `AccountResult`를 감쌈, 취소는 역분개·원거래 번호 구분, 멱등 저장 형식 `v:2`, 예전 기록은 거래번호 없이 + WARN)
+  - ⬜ ①-b HTTP 응답 계약 (`data = {transactionId, postedAt, originalTransactionId, account}`, 호환되지 않는 변경)
+  - ⬜ ② DB·트랜잭션 타임아웃 (`lock_timeout` 유지, `statement_timeout`·트랜잭션 타임아웃·`idle_in_transaction_session_timeout`·HikariCP, 타임아웃별 예외 매핑과 롤백 테스트)
+  - ⬜ ③ 동시성 테스트 개선 (`Thread.sleep(500)` 제거, DB 세션 PID와 `pg_stat_activity`·`pg_blocking_pids`로 실제 대기 확인)
+  - ⬜ ④ 운영 코드의 레슨 번호·사용자 결정·진행 이력 주석을 문서로 옮김(업무 규칙·설계 근거·동시성 불변식은 유지)
+
 ### 11. 대사(reconciliation) ⬜
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)
 - 재현: 원장 없이 잔액만 바뀐 데이터를 넣음
