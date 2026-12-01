@@ -15,6 +15,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -145,12 +146,14 @@ class AccountController {
         static TransactionsResponse from(TransactionPage page, String nextCursor) {
             return new TransactionsResponse(
                     page.items().stream()
-                            .map(item -> new Item(Type.from(item.type()), item.amount(), item.postedAt()))
+                            .map(item -> new Item(
+                                    item.transactionNumber(), Type.from(item.type()), item.amount(), item.postedAt()))
                             .toList(),
                     nextCursor);
         }
 
-        record Item(Type type, BigDecimal amount, Instant postedAt) {}
+        // 거래번호는 transactionId 로 내보낸다(레슨 8a ⑤ 사용자 결정, 취소 API 의 경로 변수). 커서(nextCursor)와 달리 거래마다 고정된 값이다
+        record Item(UUID transactionId, Type type, BigDecimal amount, Instant postedAt) {}
 
         enum Type {
             DEPOSIT,

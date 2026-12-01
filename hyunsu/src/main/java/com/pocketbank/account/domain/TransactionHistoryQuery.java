@@ -48,7 +48,14 @@ public class TransactionHistoryQuery {
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND))
                 .getId();
         List<Tuple> rows = queryFactory
-                .select(line.id, entry.entryType, original.entryType, line.side, line.amount, entry.postedAt)
+                .select(
+                        line.id,
+                        entry.publicId,
+                        entry.entryType,
+                        original.entryType,
+                        line.side,
+                        line.amount,
+                        entry.postedAt)
                 .from(line)
                 .join(line.journalEntry, entry)
                 // 취소 줄만 원거래가 있다. 내부 조인이면 원거래·입출금 줄이 모두 빠진다
@@ -67,6 +74,7 @@ public class TransactionHistoryQuery {
         Long nextCursor = hasNext ? page.getLast().get(line.id) : null;
         List<TransactionPage.Item> items = page.stream()
                 .map(row -> new TransactionPage.Item(
+                        row.get(entry.publicId),
                         typeOf(row.get(entry.entryType), row.get(original.entryType), row.get(line.side)),
                         row.get(line.amount),
                         row.get(entry.postedAt)))

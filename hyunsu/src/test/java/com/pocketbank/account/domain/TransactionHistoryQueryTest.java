@@ -14,6 +14,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -90,6 +91,31 @@ class TransactionHistoryQueryTest {
                 .extracting(Item::type)
                 .containsExactly(
                         Type.TRANSFER_OUT_CANCELED, Type.TRANSFER_OUT, Type.TRANSFER_IN_CANCELED, Type.TRANSFER_IN);
+    }
+
+    @Test
+    void 내역의_거래번호로_그_거래를_취소할_수_있다() {
+        // 고객은 내역에서 거래를 골라 취소한다. 이체는 전표 하나라 두 계좌에 같은 번호가 보인다
+        String mine = accountService.open("홍길동").accountNumber();
+        String other = accountService.open("김철수").accountNumber();
+        accountService.deposit(mine, new BigDecimal("1000"));
+        accountService.transfer(mine, other, new BigDecimal("200"));
+
+        List<Item> items = firstPage(mine, 10).items();
+        UUID transferNumber = items.getFirst().transactionNumber();
+
+        assertThat(items)
+                .extracting(Item::transactionNumber)
+                .doesNotContainNull()
+                .doesNotHaveDuplicates();
+        assertThat(firstPage(other, 10).items().getFirst().transactionNumber()).isEqualTo(transferNumber);
+        accountService.cancel(mine, transferNumber);
+        Item canceled = firstPage(mine, 10).items().getFirst();
+        assertThat(canceled.type()).isEqualTo(Type.TRANSFER_OUT_CANCELED);
+        // 취소 줄은 역분개 전표 자신의 번호다. 그 번호로는 다시 취소할 수 없다
+        assertThat(canceled.transactionNumber()).isNotEqualTo(transferNumber);
+        assertRejected(
+                () -> accountService.cancel(mine, canceled.transactionNumber()), ErrorCode.TRANSACTION_NOT_CANCELABLE);
     }
 
     @Test

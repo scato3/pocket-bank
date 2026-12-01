@@ -10,6 +10,7 @@ import com.pocketbank.TestcontainersConfiguration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -364,6 +365,13 @@ class AccountControllerTest {
                 .containsExactly(100, 200, 300);
         assertThat(JsonPath.<List<String>>read(first, "$.data.items[*].postedAt"))
                 .allSatisfy(at -> assertThat(at).endsWith("Z"));
+        // 거래번호는 내부 id 가 아니라 무작위 UUID 다(레슨 8a ⑤). 이체는 두 계좌에 같은 번호로 보인다
+        List<String> transactionIds = JsonPath.read(first, "$.data.items[*].transactionId");
+        assertThat(transactionIds).doesNotHaveDuplicates().allSatisfy(id -> assertThat(UUID.fromString(id))
+                .isNotNull());
+        assertThat(JsonPath.<String>read(
+                        expectTransactions(other, "?size=1", 200, "SUCCESS"), "$.data.items[0].transactionId"))
+                .isEqualTo(transactionIds.getFirst());
         String cursor = JsonPath.read(first, "$.data.nextCursor");
         assertThat(cursor).matches("[A-Za-z0-9_-]{50}");
         // 원장 줄 id·상대 계좌가 응답에 나가지 않는다
