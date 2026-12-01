@@ -12,8 +12,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.HandlerMapping;
 
 // Sentry 로 나가기 직전의 정제. send-default-pii 를 꺼도 URL 전체(경로의 계좌번호)·쿼리·민감 목록 밖의 헤더·
-// 예외 메시지가 실리고, 환경변수로 Breadcrumb·추적을 켜면 요청 URI 가 실린다(재현: docs/changes/10-validation-errors-7.md)
-// 실제로 실린 것만 막는다(검토: docs/changes/10-sentry-review.md)
+// 예외 메시지가 실리고, 환경변수로 Breadcrumb·추적을 켜면 요청 URI 가 실린다(확인: SDK 8.64.0). 실제로 실린 것만 막는다
 @Component
 class SentryEventScrubber implements SentryOptions.BeforeSendCallback, SentryOptions.BeforeSendTransactionCallback {
 

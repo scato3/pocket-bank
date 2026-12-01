@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -53,7 +52,6 @@ import org.springframework.web.bind.annotation.RestController;
     SentryReportingTest.CapturingTransportConfig.class
 })
 @AutoConfigureRestTestClient
-@Tag("sentry")
 class SentryReportingTest {
 
     static final String ACCOUNT_NUMBER = "100-24681357";
@@ -116,7 +114,7 @@ class SentryReportingTest {
 
     @Test
     void 추적이_켜져도_트랜잭션은_보내지_않는다() {
-        // 트랜잭션은 beforeSend 를 지나지 않고 전체 URL(계좌번호)·헤더를 싣는다(재현: docs/changes/10-validation-errors-7.md)
+        // 트랜잭션은 beforeSend 를 지나지 않고 전체 URL(계좌번호)·헤더를 싣는다
         failTraceId();
         restTestClient
                 .get()

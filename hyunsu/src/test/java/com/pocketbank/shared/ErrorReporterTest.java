@@ -13,7 +13,7 @@ import io.sentry.SentryOptions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
-// Sentry 전역 SDK 를 쓰지 않고 IScopes 를 바꿔 끼운다. 그래서 sentryTest 가 아니라 기본 test 작업에서 돈다
+// Sentry 전역 SDK 를 쓰지 않고 IScopes 를 바꿔 끼운다
 class ErrorReporterTest {
 
     @Test
