@@ -91,7 +91,10 @@ class AppDbRolePrivilegeTest {
                 "UPDATE accounts SET opened_at = now()",
                 "SET session_replication_role = replica",
                 "DROP TABLE journal_lines",
-                "SELECT * FROM flyway_schema_history"
+                "SELECT * FROM flyway_schema_history",
+                // 멱등 기록(이유: V13 권한 주석)
+                "UPDATE idempotency_records SET request_hash = 'x'",
+                "DELETE FROM idempotency_records"
             })
     void 앱_계정은_원장을_고치거나_지우거나_트리거를_끌_수_없다(String sql) {
         // 트리거보다 먼저 권한에서 막힌다(42501 insufficient_privilege)
