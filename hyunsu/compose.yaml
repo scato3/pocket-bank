@@ -14,6 +14,11 @@ services:
       # PGTZ 는 psql 세션용. 앱(JDBC)은 JVM 시간대를 쓴다
       PGTZ: UTC
     volumes:
+      # 이름 있는 볼륨이라 설정이 바뀌어 컨테이너를 다시 만들어도 같은 데이터를 쓴다. 이름이 없으면 이미지가 만드는 익명 볼륨이
+      # 붙어, 레슨 8a ②-b 에서 포트·healthcheck 를 바꿨을 때 빈 DB 로 새로 시작했다
+      # 함정: PostgreSQL 18 이미지는 데이터를 /var/lib/postgresql/18/docker 에 두고 볼륨 지점이 /var/lib/postgresql 이다
+      # (확인: docker image inspect). 17 까지의 /var/lib/postgresql/data 에 붙이면 데이터가 이 볼륨에 담기지 않는다
+      - pgdata:/var/lib/postgresql
       # 처음 만들 때(빈 볼륨)만 실행된다. 이미 있는 로컬 볼륨에는 계정이 생기지 않는다(docs/changes/08a-reversal-2.md 의 안내 참고)
       - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
     labels:
@@ -28,3 +33,6 @@ services:
     ports:
       # application.yml 이 이 포트로 접속해 고정한다. 5432 를 피해 다른 프로젝트 DB 와 덜 부딪히게 하고, 이 컴퓨터에서만 열어 둔다
       - '127.0.0.1:${POSTGRES_PORT:-55432}:5432'
+
+volumes:
+  pgdata:
