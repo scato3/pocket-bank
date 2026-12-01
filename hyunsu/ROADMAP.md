@@ -283,7 +283,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ① JSON 타입 강제 변환 끄기 (`StrictJsonConfig`: 스칼라 변환 끄기 + 문자열 필드의 숫자·불리언 입력 실패, 400 `INVALID_REQUEST`)
   - ✅ ②-a 검증 오류 코드 통일 (`ValidationCode` payload: 금액 0·음수 → `INVALID_AMOUNT`, 이름 빈 값·길이 초과 → `INVALID_OWNER_NAME`, 없는 값·섞임 → `INVALID_REQUEST`)
   - ✅ ②-b 계좌번호 입력 검증 (복합 제약 `@ValidAccountNumber`: `@Size(1~20, DB 컬럼 길이)` + `@Pattern("[0-9]+(?:-[0-9]+)*")` + `@ReportAsSingleViolation`, payload는 쓰는 곳에서. 경로 8곳·받는 계좌번호(`@NotNull`) 같은 정책, 아니면 400 `INVALID_ACCOUNT_NUMBER`, 계정계 미호출. 신규 발급 규칙은 `domain.AccountNumber`만 관리하고 조회 때 강제하지 않는다)
-  - ⬜ ②-c Tomcat이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON
+  - ✅ ②-c Tomcat이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON (호스트 오류 밸브를 `JsonErrorReportValve`로, 상태 → 코드 매핑은 `HttpErrorCodeMapper`로 스프링과 공유. 범위 밖: Boot `/error`, 인증·인가 오류, Tomcat 수준 traceId)
   - ⬜ ③ 요청 traceId(필터 + MDC + 응답 헤더) + 거부 사유 로그
   - ⬜ ④ Sentry(예상 못 한 오류만, 개인정보 제외, traceId)
 - 레슨 4 ①-d2에서 넘어온 것(사용자 결정):

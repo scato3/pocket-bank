@@ -1,7 +1,7 @@
 # 10. 입력 검증 · 에러 형식 완성 · Sentry
 
-- 진행: ①(`3742cd4`), ②-a(`739dab5`) 커밋. ②-b 계좌번호 형식 완료(커밋 전). ②-c Tomcat 오류 JSON, ③ traceId·거부 사유 로그, ④ Sentry가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 437개 통과(②-b 기준)
+- 진행: ①(`3742cd4`), ②-a(`739dab5`), ②-b(`6858a80`) 커밋. ②-c Tomcat 오류 JSON 완료(커밋 전). ③ traceId·거부 사유 로그, ④ Sentry가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 445개 통과(②-c 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `10-validation-errors-1.md`부터 있다
 - 사용자 결정: 계좌번호로 볼 수 없는 값은 400 `INVALID_ACCOUNT_NUMBER`, 모양이 맞으면 DB가 판단(없으면 404). 지금 발급 형식은 입구에서 강제하지 않는다(과거·새 형식, 다른 은행 계좌) / Tomcat이 막는 요청도 `ApiResponse`로 / 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 레슨 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함
@@ -15,6 +15,7 @@
 | ① | 요청 JSON의 스칼라 타입 변환 끄기(문자열 → 숫자, 숫자·불리언 → 문자열) | 클라이언트가 타입을 잘못 보낸 버그가 조용히 성공하지 않고 400이 된다 |
 | ②-a | 요청 검증 제약에 코드(`payload`): 금액 0·음수 → `INVALID_AMOUNT`, 이름 빈 값·길이 초과 → `INVALID_OWNER_NAME`, 없는 값 → `INVALID_REQUEST` | 같은 잘못된 값이면 어디서 거부하든 같은 코드 |
 | ②-b | 복합 제약 `@ValidAccountNumber`(`@Size(1~20)` + `@Pattern("[0-9]+(?:-[0-9]+)*")`, `@ReportAsSingleViolation`)를 경로 8곳·받는 계좌번호에, 아니면 400 `INVALID_ACCOUNT_NUMBER` | 쓰레기 값을 DB 전에 막되(계정계 미호출), 과거·새 형식과 다른 은행 번호는 막지 않는다 |
+| ②-c | Tomcat 호스트의 오류 밸브를 `JsonErrorReportValve`로: Tomcat이 먼저 거절한 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON. 상태 → 코드 매핑은 `HttpErrorCodeMapper`로 스프링과 공유 | 스프링에 오지 않는 오류도 같은 형식·같은 코드이고, 서버 이름·버전이 든 HTML이 나가지 않는다 |
 
 ---
 
@@ -42,6 +43,12 @@
 - **함정:** 복합 제약의 payload 기본값에 코드를 박자 모든 요청이 500(HV000075), 안쪽 제약에 달자 상속으로 사라졌다.
 - **확인한 사실:** NUL·깨진 UTF-8은 Tomcat이 먼저 막아 DB까지 가지 않는다(대신 HTML 응답, ②-c).
 
+### 2-4. Tomcat이 막는 요청 (②-c)
+
+- **전:** 경로에 NUL(`%00`)이나 깨진 UTF-8이 있으면 Tomcat이 스프링에 넘기기 전에 400으로 막고, 서버 버전이 든 HTML을 썼다. `GlobalExceptionHandler`는 스프링 안의 예외만 다룬다.
+- **후:** 호스트의 오류 밸브 클래스를 바꿔 같은 `ApiResponse` JSON을 쓴다. 상태 → 코드 매핑은 스프링과 같은 `HttpErrorCodeMapper`.
+- **건드리지 않는 응답:** 정상 응답, 본문이 이미 쓰인 응답(스프링이 처리한 오류), `sendError` 없이 상태만 정한 응답, 이미 보고된 오류. 부모 밸브와 같은 조건이고 단위 테스트로 고정했다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -51,6 +58,7 @@
 | `{"ownerName": 123}` → 201, `{"amount": "1000"}` → 200, 받는 계좌번호 숫자 → 404 | 스칼라 변환 끄기 + 문자열 필드 변환 실패 | 모두 400 `INVALID_REQUEST` |
 | 금액 0·음수 → `INVALID_REQUEST`(소수는 `INVALID_AMOUNT`), 빈 이름 → `INVALID_REQUEST`(숨은 문자는 `INVALID_OWNER_NAME`) | 제약 `payload` → 코드 | 같은 값이면 같은 코드 |
 | 계좌번호로 볼 수 없는 값이 DB 조회 뒤 404 / 복합 제약 기본값 payload로 500(HV000075)·안쪽 payload가 상속으로 사라짐 | `@ValidAccountNumber(payload = …)`, `@ReportAsSingleViolation` | 400 `INVALID_ACCOUNT_NUMBER`(계정계 미호출), 모양이 맞으면 DB가 판단 |
+| 경로의 NUL·깨진 UTF-8 → Tomcat HTML 400 | `JsonErrorReportValve` | `ApiResponse` JSON `INVALID_REQUEST` |
 
 ---
 
@@ -67,3 +75,6 @@
 
 **Q4. 여러 제약을 묶은 복합 제약에 오류 코드(payload)를 어떻게 붙이나요?**
 `@Size`와 `@Pattern`을 메타 어노테이션으로 단 `@ValidAccountNumber`에 `@Constraint(validatedBy = {})`와 `@ReportAsSingleViolation`을 붙여, 길이와 모양을 함께 어겨도 위반 하나로 보고되게 했습니다. 다만 Bean Validation 규칙상 제약 어노테이션의 payload 기본값은 빈 배열이어야 하고(어기면 시작 단계 오류), 안쪽 제약은 바깥 제약의 payload를 물려받습니다. 그래서 코드를 기본값으로 박을 수 없고, 쓰는 곳에서 `@ValidAccountNumber(payload = InvalidAccountNumber.class)`로 적습니다. 이 동작은 Validator로 직접 위반 개수, 어노테이션 종류, payload 상속을 확인하는 단위 테스트로 고정했습니다.
+
+**Q5. 스프링의 예외 처리기(@RestControllerAdvice)로 모든 오류 응답을 맞출 수 있나요?**
+아닙니다. 경로에 NUL이나 깨진 UTF-8이 있으면 Tomcat이 요청을 해석하는 단계에서 거절해 스프링까지 오지 않습니다. 이때 본문은 Tomcat의 오류 밸브가 쓰고, 기본은 서버 버전이 든 HTML입니다. 그래서 Tomcat 호스트의 오류 밸브 클래스를 JSON을 쓰는 것으로 바꿨고, 스프링이 이미 본문을 쓴 응답은 건드리지 않게 했습니다. 운영에서는 앞단 게이트웨이가 먼저 막는 경우가 많지만, 앱만으로도 오류 형식이 하나로 유지됩니다.

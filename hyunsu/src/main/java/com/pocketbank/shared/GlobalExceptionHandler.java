@@ -104,7 +104,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (statusCode.is5xxServerError()) {
             return unexpected(ex, statusCode, headers);
         }
-        return json(statusCode, headers, ApiResponse.failure(toErrorCode(statusCode)));
+        return json(statusCode, headers, ApiResponse.failure(HttpErrorCodeMapper.toErrorCode(statusCode)));
     }
 
     // 응답에는 고정 문구만 싣는다. 예외 메시지에 SQL·내부 값이 들어 있을 수 있다
@@ -126,14 +126,5 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static ResponseEntity<Object> json(HttpStatusCode statusCode, Object body) {
         return json(statusCode, new HttpHeaders(), body);
-    }
-
-    // 415·406 처럼 따로 코드를 두지 않은 4xx 는 HTTP 상태는 그대로 두고 code 만 묶는다
-    private static ErrorCode toErrorCode(HttpStatusCode statusCode) {
-        return switch (statusCode.value()) {
-            case 404 -> ErrorCode.NOT_FOUND;
-            case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
-            default -> ErrorCode.INVALID_REQUEST;
-        };
     }
 }
