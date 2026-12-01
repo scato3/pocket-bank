@@ -46,6 +46,15 @@ logging:
     # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다. Spring Boot 기본 로그 형식의 상관 ID 자리에 들어간다
     correlation: "[%X{traceId:-}] "
 
+# 오류는 ErrorReporter 가 보낸다. SDK 의 자동 수집기(SentryExceptionResolver, 순서 1)는 우리 처리기(순서 0)가 모든 예외를 먼저 받아 아무것도 못 받는다(확인: 소스)
+sentry:
+  # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다(확인: sentry 8.64.0 Sentry.preInitConfigurations)
+  dsn: ${SENTRY_DSN:}
+  environment: ${SENTRY_ENVIRONMENT:local}
+  # 이것만으로는 개인정보가 다 막히지 않는다. 나머지는 SentryEventScrubber
+  send-default-pii: false
+  max-breadcrumbs: 0
+
 pocketbank:
   transfer:
     # 계좌당 하루(한국 날짜 00:00~24:00)에 보낼 수 있는 이체 합계(원). 출금은 넣지 않는다(레슨 8 사용자 결정)

@@ -1,10 +1,16 @@
 package com.pocketbank.shared;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -12,6 +18,7 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 // 실제 API 로는 예상 못 한 오류를 일으키기 어려워, 일부러 예외를 던지는 테스트 전용 컨트롤러로 확인한다
 // 테스트 클래스 안의 클래스는 컴포넌트 스캔에서 빠지므로 @Import 로 넣는다
 @WebMvcTest(GlobalExceptionHandlerTest.FailingController.class)
-@Import(GlobalExceptionHandlerTest.FailingController.class)
+@Import({GlobalExceptionHandlerTest.FailingController.class, ErrorReporter.class})
 class GlobalExceptionHandlerTest {
 
     static final String ACCOUNT_NUMBER = "100-1234567890";
@@ -48,6 +55,19 @@ class GlobalExceptionHandlerTest {
                 .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
         // 예외 메시지(SQL·내부 값)와 요청 경로의 계좌번호가 응답에 나가지 않는다
         assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
+    }
+
+    @Test
+    void 요청_필터를_거치지_않아_MDC에_추적_ID가_없어도_응답과_보고의_추적_ID가_같다() {
+        ErrorReporter reporter = mock(ErrorReporter.class);
+        MDC.remove(TraceIdFilter.MDC_KEY);
+
+        ResponseEntity<Object> response =
+                new GlobalExceptionHandler(reporter).handleUnexpected(new IllegalStateException("boom"));
+
+        ArgumentCaptor<String> reported = ArgumentCaptor.forClass(String.class);
+        verify(reporter).reportHttpUnexpected(any(IllegalStateException.class), reported.capture());
+        assertThat(((ApiResponse<?>) response.getBody()).data()).isEqualTo(Map.of("traceId", reported.getValue()));
     }
 
     @Test

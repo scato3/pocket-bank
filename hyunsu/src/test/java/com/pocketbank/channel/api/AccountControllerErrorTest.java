@@ -6,6 +6,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.pocketbank.account.AccountApi;
+import com.pocketbank.shared.ErrorReporter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -22,7 +23,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 // 서버 버그는 실제 요청으로 일으키기 어려워 정문을 가짜로 바꿔 던지게 한다
 // 웹 슬라이스는 @Component 를 띄우지 않는다. 컨트롤러가 쓰는 커서 코덱은 진짜를 넣는다(키는 Gradle 이 테스트마다 넣는다)
 @WebMvcTest(AccountController.class)
-@Import(CursorCodec.class)
+@Import({CursorCodec.class, ErrorReporter.class})
 class AccountControllerErrorTest {
 
     @Autowired

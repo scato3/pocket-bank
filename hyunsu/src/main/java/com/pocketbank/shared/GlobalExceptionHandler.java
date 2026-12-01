@@ -31,6 +31,12 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    private final ErrorReporter errorReporter;
+
+    GlobalExceptionHandler(ErrorReporter errorReporter) {
+        this.errorReporter = errorReporter;
+    }
+
     // 예상한 실패라 INFO 로만 남긴다. ERROR 로 남기면 잔액 부족 같은 정상 거절이 장애 알림을 뒤덮는다
     // 없으면 아래 Exception 처리기로 떨어져 500 이 된다(테스트로 확인)
     @ExceptionHandler(BusinessException.class)
@@ -151,10 +157,12 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     // 응답에는 고정 문구만 싣는다. 예외 메시지에 SQL·내부 값이 들어 있을 수 있다
     // traceId 는 보통 요청 필터(TraceIdFilter)가 만든 값이라 응답 헤더와 같다. MDC 에 없을 때만(필터를 거치지 않은 호출) 새로 만들고,
     // 그때는 헤더와 다르다
-    private static ResponseEntity<Object> unexpected(Exception e, HttpStatusCode statusCode, HttpHeaders headers) {
+    private ResponseEntity<Object> unexpected(Exception e, HttpStatusCode statusCode, HttpHeaders headers) {
         String traceId = Objects.requireNonNullElseGet(
                 MDC.get(TraceIdFilter.MDC_KEY), () -> UUID.randomUUID().toString());
         log.error("unexpected error traceId={}", traceId, e);
+        // 예상 못 한 오류만 여기까지 온다. 업무 오류·검증 오류·락 충돌은 위 처리기에서 끝나 보내지 않는다
+        errorReporter.reportHttpUnexpected(e, traceId);
         return json(statusCode, headers, ApiResponse.failure(ErrorCode.INTERNAL_ERROR, Map.of("traceId", traceId)));
     }
 

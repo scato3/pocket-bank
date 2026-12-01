@@ -286,7 +286,10 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-c Tomcat이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON (호스트 오류 밸브를 `JsonErrorReportValve`로, 상태 → 코드 매핑은 `HttpErrorCodeMapper`로 스프링과 공유. 범위 밖: Boot `/error`, 인증·인가 오류, Tomcat 수준 traceId)
   - ✅ ③-a 요청 추적 ID (`TraceIdFilter`: MDC + 모든 응답 `X-Trace-Id` + 500 본문 같은 값, 로그 줄마다 `[traceId]`)
   - ✅ ③-b 거부 사유 로그 (`BusinessException` 내부 사유는 `RejectReason` enum(사유가 자기 `ErrorCode`를 가짐, 기본 `UNSPECIFIED`, 응답 미노출), 요청 검증 위반의 필드·제약 이름, 형식 오류는 예외 클래스 이름, 입력값 제외, 거부 한 건에 INFO 한 줄)
-  - ⬜ ④ Sentry(예상 못 한 오류만, 개인정보 제외, traceId). 개인정보 검토 범위(사용자 지정): 500 예외의 메시지, 원인 예외(cause 체인, SQL·바인딩 값), 요청 정보(URL 경로의 계좌번호·본문·헤더·쿠키·IP), Breadcrumb(로그·HTTP 기록)
+  - ✅ ④-a Sentry 도입 (`sentry-spring-boot-4-starter` 8.64.0, DSN이 없으면 전송 안 함. 예상 못 한 오류만 `GlobalExceptionHandler`가 직접 보냄. `SentryEventScrubber`: 예외 메시지·원인 체인 메시지 제거, 요청은 메서드·경로 패턴만, Breadcrumb·user 제거, 성능 추적 트랜잭션 차단. 추적 ID 태그. 검토 범위(사용자 지정): 500 예외의 메시지, 원인 예외, 요청 정보, Breadcrumb)
+  - ✅ ④-b Sentry 테스트 격리 (`sentryTest` 작업, `@Tag("sentry")`, 클래스마다 새 JVM. 전역 SDK가 다음 테스트로 새는 것 재현. DSN 미설정 테스트)
+  - ✅ ④-c `ErrorReporter` (Sentry 전송 책임 분리, 추적 ID 명시 전달, `report_source=http_unexpected`, 호출·전송 실패가 응답에 영향 없음)
+  - ⬜ ④-d 정제 정책 강화 (message·extra·contexts·tags 허용 목록, 프레임·mechanism 자유 칸, 요청 문맥 없으면 transaction 제거, 정제 실패 시 폐기, `report_source` 없는 이벤트 폐기·자동 수집 통합 끄기, 쓰지 않는 수집 경로 제한)
   - 구조화된 JSON 로그는 레슨 24에서 검토(사용자 결정)
 - 레슨 4 ①-d2에서 넘어온 것(사용자 결정):
   - 오류 코드 매핑 통일. 지금은 금액 null·0·음수가 `@Valid`에서 걸려 `INVALID_REQUEST`, 소수·최댓값 초과는 엔티티에서 걸려 `INVALID_AMOUNT`다. 목표: 필수값 누락·JSON 형식 오류는 `INVALID_REQUEST`, 0·음수·소수·최댓값 초과는 `INVALID_AMOUNT`, 거래 후 잔액 한도 초과는 `BALANCE_LIMIT_EXCEEDED`
