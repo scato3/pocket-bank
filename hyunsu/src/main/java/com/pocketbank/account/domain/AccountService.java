@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -105,9 +106,9 @@ public class AccountService {
     // 동시 취소는 원전표 잠금에서 줄을 서고, 뒤 요청은 REVERSED 를 읽어 거부된다. 전표를 잠그는 건 취소뿐이라 다른 거래와
     // 잠금 순서가 엇갈리지 않는다
     @Transactional
-    public AccountResult cancel(String accountNumber, long transactionId) {
+    public AccountResult cancel(String accountNumber, UUID transactionNumber) {
         JournalEntryEntity original = journalEntryRepository
-                .findForUpdateById(transactionId)
+                .findForUpdateByPublicId(transactionNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND));
         SortedMap<String, JournalLineEntity> customerLines = customerLinesByAccountNumber(original);
         JournalLineEntity requesterLine = customerLines.get(accountNumber);

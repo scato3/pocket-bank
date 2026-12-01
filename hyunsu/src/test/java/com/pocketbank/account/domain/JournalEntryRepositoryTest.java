@@ -176,9 +176,9 @@ class JournalEntryRepositoryTest {
     @Test
     void 원장_저장소는_저장과_조회만_연다() {
         // 금지 이름을 고르는 대신 허용 목록으로 본다. remove… 나 @Modifying 쿼리처럼 다른 이름으로 생긴 길도 잡는다
-        // findForUpdateById 는 취소할 원전표를 잠그는 조회다(레슨 8a ④)
+        // findForUpdateByPublicId 는 취소할 원전표를 거래번호로 잠그는 조회다(레슨 8a ④·⑤)
         assertThat(Arrays.stream(JournalEntryRepository.class.getMethods()).map(Method::getName))
-                .containsExactlyInAnyOrder("save", "findById", "findForUpdateById");
+                .containsExactlyInAnyOrder("save", "findById", "findForUpdateByPublicId");
     }
 
     @Test

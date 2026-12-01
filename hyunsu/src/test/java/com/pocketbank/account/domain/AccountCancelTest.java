@@ -11,6 +11,7 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +58,7 @@ class AccountCancelTest {
     @Test
     void 입금을_취소하면_잔액이_돌아가고_원전표는_취소됨_역분개_전표가_남는다() {
         String account = openWith("1000");
-        long depositId = lastEntryIdOf(account);
+        UUID depositId = lastTransactionOf(account);
 
         AccountResult result = accountService.cancel(account, depositId);
         entityManager.flush();
@@ -74,7 +75,7 @@ class AccountCancelTest {
         String account = openWith("1000");
         accountService.withdraw(account, new BigDecimal("300"));
 
-        AccountResult result = accountService.cancel(account, lastEntryIdOf(account));
+        AccountResult result = accountService.cancel(account, lastTransactionOf(account));
         entityManager.flush();
 
         assertThat(result.balance()).isEqualByComparingTo("1000");
@@ -88,7 +89,7 @@ class AccountCancelTest {
         String receiver = openWith("0");
         accountService.transfer(sender, receiver, new BigDecimal("200"));
 
-        AccountResult result = accountService.cancel(sender, lastEntryIdOf(sender));
+        AccountResult result = accountService.cancel(sender, lastTransactionOf(sender));
         entityManager.flush();
 
         assertThat(result.accountNumber()).isEqualTo(sender);
@@ -103,7 +104,7 @@ class AccountCancelTest {
         String sender = openWith("10000000");
         String receiver = openWith("0");
         accountService.transfer(sender, receiver, new BigDecimal("5000000"));
-        accountService.cancel(sender, lastEntryIdOf(sender));
+        accountService.cancel(sender, lastTransactionOf(sender));
 
         accountService.transfer(sender, receiver, new BigDecimal("5000000"));
         entityManager.flush();
@@ -118,7 +119,7 @@ class AccountCancelTest {
         String sender = openWith("1000");
         String receiver = openWith("0");
         accountService.transfer(sender, receiver, new BigDecimal("200"));
-        long transferId = lastEntryIdOf(sender);
+        UUID transferId = lastTransactionOf(sender);
 
         assertRejected(() -> accountService.cancel(receiver, transferId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
         assertThat(statusOf(transferId)).isEqualTo("POSTED");
@@ -130,7 +131,7 @@ class AccountCancelTest {
         String sender = openWith("1000");
         String receiver = openWith("0");
         accountService.transfer(sender, receiver, new BigDecimal("200"));
-        long transferId = lastEntryIdOf(sender);
+        UUID transferId = lastTransactionOf(sender);
         accountService.withdraw(receiver, new BigDecimal("150"));
 
         assertRejected(() -> accountService.cancel(sender, transferId), ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
@@ -144,7 +145,7 @@ class AccountCancelTest {
         String sender = openWith("1000");
         String receiver = openWith("0");
         accountService.transfer(sender, receiver, new BigDecimal("200"));
-        long transferId = lastEntryIdOf(sender);
+        UUID transferId = lastTransactionOf(sender);
         accountService.suspend(receiver);
 
         assertRejected(() -> accountService.cancel(sender, transferId), ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
@@ -155,7 +156,7 @@ class AccountCancelTest {
         // 출금 취소는 돈이 들어오는 거래다. 해지 계좌는 입금도 막는다
         String account = openWith("100");
         accountService.withdraw(account, new BigDecimal("100"));
-        long withdrawalId = lastEntryIdOf(account);
+        UUID withdrawalId = lastTransactionOf(account);
         accountService.close(account);
 
         assertRejected(() -> accountService.cancel(account, withdrawalId), ErrorCode.ACCOUNT_CLOSED);
@@ -166,16 +167,16 @@ class AccountCancelTest {
         // 남의 거래가 있는지도 알려 주지 않는다
         String mine = openWith("1000");
         String other = openWith("1000");
-        long othersDeposit = lastEntryIdOf(other);
+        UUID othersDeposit = lastTransactionOf(other);
 
         assertRejected(() -> accountService.cancel(mine, othersDeposit), ErrorCode.TRANSACTION_NOT_FOUND);
-        assertRejected(() -> accountService.cancel(mine, Long.MAX_VALUE), ErrorCode.TRANSACTION_NOT_FOUND);
+        assertRejected(() -> accountService.cancel(mine, UUID.randomUUID()), ErrorCode.TRANSACTION_NOT_FOUND);
     }
 
     @Test
     void 한국_날짜가_바뀌면_취소할_수_없다() {
         String account = openWith("1000"); // 한국 11-17 18:00
-        long depositId = lastEntryIdOf(account);
+        UUID depositId = lastTransactionOf(account);
         clock.reset(Instant.parse("2026-11-17T15:00:00Z")); // 한국 11-18 00:00
 
         assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.CANCEL_PERIOD_EXPIRED);
@@ -186,7 +187,7 @@ class AccountCancelTest {
     void UTC_날짜가_달라도_한국_날짜가_같으면_취소된다() {
         clock.reset(Instant.parse("2026-11-16T15:00:00Z")); // 한국 11-17 00:00, UTC 로는 11-16
         String account = openWith("1000");
-        long depositId = lastEntryIdOf(account);
+        UUID depositId = lastTransactionOf(account);
         clock.reset(Instant.parse("2026-11-17T14:59:59Z")); // 한국 11-17 23:59:59
 
         accountService.cancel(account, depositId);
@@ -197,7 +198,7 @@ class AccountCancelTest {
     @Test
     void 입금된_돈을_이미_썼으면_INSUFFICIENT_BALANCE이고_그대로다() {
         String account = openWith("1000");
-        long depositId = lastEntryIdOf(account);
+        UUID depositId = lastTransactionOf(account);
         accountService.withdraw(account, new BigDecimal("500"));
 
         assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.INSUFFICIENT_BALANCE);
@@ -209,7 +210,7 @@ class AccountCancelTest {
     void 정지_계좌의_입금은_취소할_수_없다() {
         // 입금 취소는 돈이 나가는 거래다. 정지 계좌는 나가는 돈을 막는다(사용자 결정: 보통 거래와 같은 규칙)
         String account = openWith("1000");
-        long depositId = lastEntryIdOf(account);
+        UUID depositId = lastTransactionOf(account);
         accountService.suspend(account);
 
         assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.ACCOUNT_SUSPENDED);
@@ -218,10 +219,10 @@ class AccountCancelTest {
     @Test
     void 이미_취소한_거래와_취소_전표는_다시_취소할_수_없다() {
         String account = openWith("1000");
-        long depositId = lastEntryIdOf(account);
+        UUID depositId = lastTransactionOf(account);
         accountService.cancel(account, depositId);
         entityManager.flush();
-        long reversalId = lastEntryIdOf(account);
+        UUID reversalId = lastTransactionOf(account);
 
         assertRejected(() -> accountService.cancel(account, depositId), ErrorCode.TRANSACTION_ALREADY_CANCELED);
         assertRejected(() -> accountService.cancel(account, reversalId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
@@ -235,31 +236,32 @@ class AccountCancelTest {
         return account;
     }
 
-    private long lastEntryIdOf(String accountNumber) {
+    // 계좌의 가장 최근 거래번호(밖에 내보내는 public_id)
+    private UUID lastTransactionOf(String accountNumber) {
         entityManager.flush();
         return jdbcClient
-                .sql("SELECT MAX(journal_entry_id) FROM journal_lines"
-                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no)")
+                .sql("SELECT public_id FROM journal_entries WHERE id = (SELECT MAX(journal_entry_id) FROM journal_lines"
+                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no))")
                 .param("no", accountNumber)
-                .query(Long.class)
+                .query(UUID.class)
                 .single();
     }
 
-    private String statusOf(long entryId) {
+    private String statusOf(UUID transactionId) {
         entityManager.flush();
         return jdbcClient
-                .sql("SELECT status FROM journal_entries WHERE id = :id")
-                .param("id", entryId)
+                .sql("SELECT status FROM journal_entries WHERE public_id = :id")
+                .param("id", transactionId)
                 .query(String.class)
                 .single();
     }
 
-    private List<String> reversalLinesOf(long originalId) {
+    private List<String> reversalLinesOf(UUID originalTransactionId) {
         return jdbcClient
                 .sql("SELECT l.ledger_account || ':' || l.side || ':' || l.amount FROM journal_lines l"
                         + " JOIN journal_entries e ON e.id = l.journal_entry_id"
-                        + " WHERE e.reversal_of = :id ORDER BY l.id")
-                .param("id", originalId)
+                        + " WHERE e.reversal_of = (SELECT id FROM journal_entries WHERE public_id = :id) ORDER BY l.id")
+                .param("id", originalTransactionId)
                 .query(String.class)
                 .list();
     }

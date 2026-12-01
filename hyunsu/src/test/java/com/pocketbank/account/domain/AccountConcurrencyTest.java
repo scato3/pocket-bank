@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -241,7 +242,7 @@ class AccountConcurrencyTest {
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         accountService.deposit(accountNumber, new BigDecimal("10000"));
-        long depositId = lastEntryIdOf(accountNumber);
+        UUID depositId = lastTransactionOf(accountNumber);
         AtomicInteger success = new AtomicInteger();
 
         List<Throwable> errors = runConcurrently(() -> {
@@ -266,7 +267,7 @@ class AccountConcurrencyTest {
         committedAccounts.add(accountNumber);
         accountService.deposit(accountNumber, new BigDecimal("10000"));
         accountService.withdraw(accountNumber, new BigDecimal("3000"));
-        long withdrawalId = lastEntryIdOf(accountNumber);
+        UUID withdrawalId = lastTransactionOf(accountNumber);
 
         List<Throwable> errors = runConcurrently(() -> accountService.cancel(accountNumber, withdrawalId));
 
@@ -289,7 +290,7 @@ class AccountConcurrencyTest {
             committedAccounts.add(receiver);
             accountService.deposit(sender, new BigDecimal("1000"));
             accountService.transfer(sender, receiver, new BigDecimal("200"));
-            long transferId = lastEntryIdOf(sender);
+            UUID transferId = lastTransactionOf(sender);
 
             List<Throwable> errors = runConcurrently(2, Duration.ofSeconds(30), i -> {
                 if (i == 0) {
@@ -353,12 +354,13 @@ class AccountConcurrencyTest {
         return List.copyOf(errors);
     }
 
-    private long lastEntryIdOf(String number) {
+    // 계좌의 가장 최근 거래번호(밖에 내보내는 public_id)
+    private UUID lastTransactionOf(String number) {
         return jdbcClient
-                .sql("SELECT MAX(journal_entry_id) FROM journal_lines"
-                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no)")
+                .sql("SELECT public_id FROM journal_entries WHERE id = (SELECT MAX(journal_entry_id) FROM journal_lines"
+                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no))")
                 .param("no", number)
-                .query(Long.class)
+                .query(UUID.class)
                 .single();
     }
 
