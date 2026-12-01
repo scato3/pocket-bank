@@ -9,6 +9,7 @@ import com.pocketbank.account.domain.AccountDomainTestConfig;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +58,7 @@ class AccountApiTest {
     void 정문으로_입금하면_잔액과_원장이_함께_커밋된다() {
         String accountNumber = accountApi.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        AccountResult result = accountApi.deposit(accountNumber, new BigDecimal("1234"));
+        AccountResult result = accountApi.deposit(newKey(), accountNumber, new BigDecimal("1234"));
 
         assertThat(result.accountNumber()).isEqualTo(accountNumber);
         assertThat(result.balance()).isEqualByComparingTo("1234");
@@ -70,8 +71,8 @@ class AccountApiTest {
     void 정문으로_커밋된_거래_내역을_커서로_넘겨_읽는다() {
         String accountNumber = accountApi.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountApi.deposit(accountNumber, new BigDecimal("1000"));
-        accountApi.withdraw(accountNumber, new BigDecimal("300"));
+        accountApi.deposit(newKey(), accountNumber, new BigDecimal("1000"));
+        accountApi.withdraw(newKey(), accountNumber, new BigDecimal("300"));
 
         TransactionPage first = accountApi.transactions(accountNumber, null, 1);
         TransactionPage second = accountApi.transactions(accountNumber, first.nextCursor(), 1);
@@ -82,5 +83,9 @@ class AccountApiTest {
         assertThat(first.nextCursor()).isNotNull();
         assertThat(second.items()).extracting(TransactionPage.Item::type).containsExactly(TransactionPage.Type.DEPOSIT);
         assertThat(second.nextCursor()).isNull();
+    }
+
+    private static IdempotencyKey newKey() {
+        return new IdempotencyKey(UUID.randomUUID().toString());
     }
 }

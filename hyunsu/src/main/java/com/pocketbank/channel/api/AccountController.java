@@ -3,6 +3,7 @@ package com.pocketbank.channel.api;
 import com.pocketbank.account.AccountApi;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
+import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.shared.ApiResponse;
 import jakarta.validation.Valid;
@@ -10,6 +11,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -29,6 +32,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/accounts")
 class AccountController {
+
+    // 돈이 움직이는 요청(입금·출금·이체·취소)의 멱등키 헤더(레슨 9). 없거나 형식이 틀리면 400 INVALID_REQUEST 다
+    // 영문·숫자·하이픈·밑줄 1~255자(UUID 가 들어간다). 255 는 저장 컬럼(V13) 길이다
+    // IETF 초안은 따옴표로 감싼 문자열("uuid")을 쓰지만 따옴표 없는 값만 받는다(Stripe 등 실무 API 와 같다). 따옴표를 보내면 400
+    static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+    static final String IDEMPOTENCY_KEY_FORMAT = "[A-Za-z0-9_-]{1,255}";
 
     private final AccountApi accountApi;
     private final CursorCodec cursorCodec;
@@ -44,27 +53,34 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.open(request.ownerName())));
     }
 
-    // 멱등키가 없어 같은 요청을 다시 보내면 두 번 입금된다. 레슨 9 에서 막는다
     @PostMapping("/{accountNumber}/deposits")
     ApiResponse<AccountResponse> deposit(
-            @PathVariable String accountNumber, @Valid @RequestBody DepositRequest request) {
-        return ApiResponse.success(AccountResponse.from(accountApi.deposit(accountNumber, request.amount())));
+            @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
+            @PathVariable String accountNumber,
+            @Valid @RequestBody DepositRequest request) {
+        return ApiResponse.success(AccountResponse.from(
+                accountApi.deposit(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
-    // 인증이 없어 계좌번호만 알면 누구나 출금한다(레슨 22). 멱등키도 없어 같은 요청을 다시 보내면 두 번 출금된다(레슨 9)
+    // 인증이 없어 계좌번호만 알면 누구나 출금한다(레슨 22)
     @PostMapping("/{accountNumber}/withdrawals")
     ApiResponse<AccountResponse> withdraw(
-            @PathVariable String accountNumber, @Valid @RequestBody WithdrawalRequest request) {
-        return ApiResponse.success(AccountResponse.from(accountApi.withdraw(accountNumber, request.amount())));
+            @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
+            @PathVariable String accountNumber,
+            @Valid @RequestBody WithdrawalRequest request) {
+        return ApiResponse.success(AccountResponse.from(
+                accountApi.withdraw(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
     // 응답은 보내는 계좌의 결과다. 받는 사람의 이름·잔액은 보내는 사람에게 보여 줄 정보가 아니다
-    // 인증이 없어 계좌번호만 알면 남의 돈을 옮길 수 있고(레슨 22), 멱등키가 없어 다시 보내면 두 번 이체된다(레슨 9)
+    // 인증이 없어 계좌번호만 알면 남의 돈을 옮길 수 있다(레슨 22)
     @PostMapping("/{accountNumber}/transfers")
     ApiResponse<AccountResponse> transfer(
-            @PathVariable String accountNumber, @Valid @RequestBody TransferRequest request) {
-        return ApiResponse.success(
-                AccountResponse.from(accountApi.transfer(accountNumber, request.toAccountNumber(), request.amount())));
+            @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
+            @PathVariable String accountNumber,
+            @Valid @RequestBody TransferRequest request) {
+        return ApiResponse.success(AccountResponse.from(accountApi.transfer(
+                new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
     }
 
     // 상태 변경은 동작마다 경로를 둔다. 전이마다 규칙이 달라(해지는 잔액 0원) PATCH {status} 로 값만 바꾸는 모양이 맞지 않고,
@@ -87,11 +103,15 @@ class AccountController {
 
     // 거래 취소. 거래번호는 내역 응답의 transactionId 다. UUID 로 받아 형식이 틀리면 400 INVALID_REQUEST 가 된다
     // 응답은 요청한 계좌의 결과다(이체 취소에서 상대 계좌의 잔액은 보여 주지 않는다)
-    // 같은 요청을 다시 보내면 두 번째는 TRANSACTION_ALREADY_CANCELED 라 돈이 두 번 움직이지 않는다. 다만 응답을 못 받고 다시 보낸
-    // 클라이언트는 성공을 실패로 오해할 수 있다(레슨 9). 인증이 없어 계좌번호와 거래번호만 알면 누구나 취소한다(레슨 22)
+    // 같은 멱등키로 다시 보내면 첫 결과를 받는다. 다른 키로 같은 거래를 다시 취소하면 TRANSACTION_ALREADY_CANCELED 다
+    // 인증이 없어 계좌번호와 거래번호만 알면 누구나 취소한다(레슨 22)
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
-    ApiResponse<AccountResponse> cancel(@PathVariable String accountNumber, @PathVariable UUID transactionId) {
-        return ApiResponse.success(AccountResponse.from(accountApi.cancel(accountNumber, transactionId)));
+    ApiResponse<AccountResponse> cancel(
+            @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
+            @PathVariable String accountNumber,
+            @PathVariable UUID transactionId) {
+        return ApiResponse.success(AccountResponse.from(
+                accountApi.cancel(new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
     }
 
     // 커서가 없으면 최근 거래부터. 다음 쪽은 응답의 nextCursor 를 그대로 보낸다

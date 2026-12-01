@@ -32,6 +32,8 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 @AutoConfigureRestTestClient
 class AccountControllerTest {
 
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
     @Autowired
     RestTestClient restTestClient;
 
@@ -116,6 +118,7 @@ class AccountControllerTest {
         restTestClient
                 .post()
                 .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
+                .header(IDEMPOTENCY_KEY, newKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("amount", 1234))
                 .exchange()
@@ -164,6 +167,7 @@ class AccountControllerTest {
         String body = restTestClient
                 .post()
                 .uri("/api/accounts/{accountNumber}/deposits", "100-9999999999")
+                .header(IDEMPOTENCY_KEY, newKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("{\"amount\": 1000}")
                 .exchange()
@@ -187,6 +191,7 @@ class AccountControllerTest {
         restTestClient
                 .post()
                 .uri("/api/accounts/{accountNumber}/withdrawals", accountNumber)
+                .header(IDEMPOTENCY_KEY, newKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("amount", 300))
                 .exchange()
@@ -577,9 +582,82 @@ class AccountControllerTest {
         return expectResponse(
                 restTestClient
                         .post()
-                        .uri("/api/accounts/" + accountNumber + "/transactions/" + transactionId + "/cancel"),
+                        .uri("/api/accounts/" + accountNumber + "/transactions/" + transactionId + "/cancel")
+                        .header(IDEMPOTENCY_KEY, newKey()),
                 status,
                 code);
+    }
+
+    @Test
+    void 같은_멱등키로_입금을_다시_보내면_같은_응답이고_한_번만_입금된다() {
+        // 응답을 못 받은 클라이언트가 같은 요청을 다시 보내는 상황(레슨 9)
+        String account = openAccount();
+        String key = newKey();
+        String uri = "/api/accounts/" + account + "/deposits";
+
+        String first = expectPost(uri, key, Map.of("amount", 1000), 200, "SUCCESS");
+        String retry = expectPost(uri, key, Map.of("amount", 1000), 200, "SUCCESS");
+
+        assertThat(retry).isEqualTo(first);
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
+    }
+
+    @Test
+    void 같은_멱등키로_금액을_바꿔_보내면_422_IDEMPOTENCY_KEY_REUSED를_돌려준다() {
+        String account = openAccount();
+        String key = newKey();
+        String uri = "/api/accounts/" + account + "/withdrawals";
+        deposit(account, "10000");
+        expectPost(uri, key, Map.of("amount", 1000), 200, "SUCCESS");
+
+        expectPost(uri, key, Map.of("amount", 2000), 422, "IDEMPOTENCY_KEY_REUSED");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("9000");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"deposits", "withdrawals", "transfers"})
+    void 멱등키_없이_돈이_움직이는_요청을_보내면_400_INVALID_REQUEST이고_처리하지_않는다(String action) {
+        String account = openAccount();
+        String other = openAccount("김철수");
+        deposit(account, "1000");
+
+        expectResponse(
+                restTestClient
+                        .post()
+                        .uri("/api/accounts/" + account + "/" + action)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of("amount", 100, "toAccountNumber", other)),
+                400,
+                "INVALID_REQUEST");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
+    }
+
+    @Test
+    void 멱등키_없이_취소하면_400_INVALID_REQUEST이고_취소하지_않는다() {
+        String account = openAccount();
+        deposit(account, "1000");
+
+        expectResponse(
+                restTestClient
+                        .post()
+                        .uri("/api/accounts/" + account + "/transactions/" + latestTransactionId(account) + "/cancel"),
+                400,
+                "INVALID_REQUEST");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
+    }
+
+    // 키는 영문·숫자·하이픈·밑줄 1~255자. 공백만 있거나 너무 길면 서로 다른 클라이언트가 키를 우연히 같이 쓰거나 저장이 실패한다
+    @ParameterizedTest
+    @MethodSource("badIdempotencyKeys")
+    void 멱등키_형식이_틀리면_400_INVALID_REQUEST이고_처리하지_않는다(String key) {
+        String account = openAccount();
+
+        expectPost("/api/accounts/" + account + "/deposits", key, Map.of("amount", 1000), 400, "INVALID_REQUEST");
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
+    }
+
+    static List<String> badIdempotencyKeys() {
+        return List.of(" ", "a b", "a:b", "a".repeat(256));
     }
 
     private String openAccount() {
@@ -626,15 +704,25 @@ class AccountControllerTest {
     }
 
     // body 는 Map 이나 JSON 문자열을 받는다(null 금액은 Map.of 로 만들 수 없다)
+    // 돈이 움직이는 요청은 멱등키가 필수다(레슨 9). 요청마다 새 키를 붙인다(개설에는 쓰이지 않는다)
     private String expectPost(String uri, Object body, int status, String code) {
+        return expectPost(uri, newKey(), body, status, code);
+    }
+
+    private String expectPost(String uri, String idempotencyKey, Object body, int status, String code) {
         return expectResponse(
                 restTestClient
                         .post()
                         .uri(uri)
+                        .header(IDEMPOTENCY_KEY, idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body),
                 status,
                 code);
+    }
+
+    private static String newKey() {
+        return UUID.randomUUID().toString();
     }
 
     // 모든 응답(성공·오류)은 ApiResponse 라 code 로 결과를 확인한다. 본문을 돌려줘 테스트가 나머지를 본다

@@ -271,7 +271,9 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ① 멱등 기록 테이블 (V13 `idempotency_records`: PK (작업, 키), 요청 해시, 결과 JSONB, CHECK, 앱 계정 `SELECT, INSERT, UPDATE(result)`)
   - ✅ ② 멱등 기록 부품 (`IdempotencyStore`: `ON CONFLICT DO NOTHING` 선점, 결과 채우기 `WHERE result IS NULL`, 재생, 같은 키 다른 내용 422, 요청 해시는 작업별 record JSON)
   - ✅ ③ 입금·출금·이체·취소 연결 (`AccountService`의 키 있는 메서드, 같은 키 다른 내용 422, 동시 8건 중 1건만 처리하고 모두 같은 결과, 업무 오류 뒤 재시도는 새로 처리)
-  - ⬜ ④ HTTP `Idempotency-Key` 헤더 (필수, 형식 검증), `AccountApi`를 키 있는 메서드로, 키 없는 공개 메서드를 `@Transactional` 없는 private 구현으로(사용자 결정, 테스트 호출 정리 포함)
+  - ✅ ④-a HTTP `Idempotency-Key` 헤더 (입금·출금·이체·취소 필수, `[A-Za-z0-9_-]{1,255}`, 없거나 틀리면 400), `AccountApi`는 키 있는 메서드만
+  - ⬜ ④-b 키 없는 공개 서비스 메서드를 `@Transactional` 없는 private 구현으로(사용자 결정), 테스트 호출 약 130곳 정리
+  - 범위 밖으로 남긴 것: 정지·해지 재요청 422 오해, 계좌 개설 재시도로 계좌가 둘 생김(돈이 움직이지 않는 요청, 이후 레슨에서)
 
 ### 10. 입력 검증 · 에러 형식 완성 · Sentry ⬜
 - 개념: Bean Validation, JSON 타입 강제 변환 끄기(지금은 `{"ownerName": 123}`이 `"123"`으로 저장되고, `{"amount": "1000"}`도 입금된다. 레슨 2 ⑤·레슨 3 ④-b 검증에서 지적), 에러 코드 체계 정리, 4xx/5xx 구분, Sentry(예상 못 한 오류만 · 개인정보 제외 · `traceId`)

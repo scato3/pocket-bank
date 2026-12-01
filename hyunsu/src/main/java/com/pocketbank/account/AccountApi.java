@@ -24,16 +24,18 @@ public class AccountApi {
         return accountService.open(ownerName);
     }
 
-    public AccountResult deposit(String accountNumber, BigDecimal amount) {
-        return accountService.deposit(accountNumber, amount);
+    // 돈이 움직이는 거래는 멱등키가 있어야만 부를 수 있다(레슨 9 사용자 결정). 같은 키로 다시 오면 첫 결과를 돌려준다
+    public AccountResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+        return accountService.deposit(key, accountNumber, amount);
     }
 
-    public AccountResult withdraw(String accountNumber, BigDecimal amount) {
-        return accountService.withdraw(accountNumber, amount);
+    public AccountResult withdraw(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+        return accountService.withdraw(key, accountNumber, amount);
     }
 
-    public AccountResult transfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
-        return accountService.transfer(fromAccountNumber, toAccountNumber, amount);
+    public AccountResult transfer(
+            IdempotencyKey key, String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+        return accountService.transfer(key, fromAccountNumber, toAccountNumber, amount);
     }
 
     public AccountResult suspend(String accountNumber) {
@@ -48,8 +50,8 @@ public class AccountApi {
         return accountService.close(accountNumber);
     }
 
-    public AccountResult cancel(String accountNumber, UUID transactionNumber) {
-        return accountService.cancel(accountNumber, transactionNumber);
+    public AccountResult cancel(IdempotencyKey key, String accountNumber, UUID transactionNumber) {
+        return accountService.cancel(key, accountNumber, transactionNumber);
     }
 
     public TransactionPage transactions(String accountNumber, Long cursor, int size) {
