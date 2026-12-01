@@ -275,7 +275,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ④-b 키 없는 공개 서비스 메서드를 `@Transactional` 없는 private 구현으로(사용자 결정), 테스트 호출 약 136곳 정리, 테스트 정리가 멱등 기록도 지움
   - 범위 밖으로 남긴 것: 정지·해지 재요청 422 오해, 계좌 개설 재시도로 계좌가 둘 생김(돈이 움직이지 않는 요청, 이후 레슨에서)
 
-### 10. 입력 검증 · 에러 형식 완성 · Sentry ⬜ (진행 중)
+### 10. 입력 검증 · 에러 형식 완성 · Sentry ✅
 - 개념: Bean Validation, JSON 타입 강제 변환 끄기(지금은 `{"ownerName": 123}`이 `"123"`으로 저장되고, `{"amount": "1000"}`도 입금된다. 레슨 2 ⑤·레슨 3 ④-b 검증에서 지적), 에러 코드 체계 정리, 4xx/5xx 구분, Sentry(예상 못 한 오류만 · 개인정보 제외 · `traceId`)
 - 재현: 같은 잘못된 입력(빈 값, 범위 밖 금액)인데 API마다 검증 위치와 오류 형식이 다르다 / 5xx가 나도 아무도 모름
 - 통과 기준: 모든 에러가 같은 `ApiResponse` 형식, 업무 오류는 Sentry로 안 가고 시스템 오류만 간다
@@ -289,7 +289,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ④-a Sentry 도입 (`sentry-spring-boot-4-starter` 8.64.0, DSN이 없으면 전송 안 함. 예상 못 한 오류만 `GlobalExceptionHandler`가 직접 보냄. `SentryEventScrubber`: 예외 메시지·원인 체인 메시지 제거, 요청은 메서드·경로 패턴만, Breadcrumb·user 제거, 성능 추적 트랜잭션 차단. 추적 ID 태그. 검토 범위(사용자 지정): 500 예외의 메시지, 원인 예외, 요청 정보, Breadcrumb)
   - ✅ ④-b Sentry 테스트 격리 (`sentryTest` 작업, `@Tag("sentry")`, 클래스마다 새 JVM. 전역 SDK가 다음 테스트로 새는 것 재현. DSN 미설정 테스트)
   - ✅ ④-c `ErrorReporter` (Sentry 전송 책임 분리, 추적 ID 명시 전달, `report_source=http_unexpected`, 호출·전송 실패가 응답에 영향 없음)
-  - ⬜ ④-d 정제 정책 강화 (message·extra·contexts·tags 허용 목록, 프레임·mechanism 자유 칸, 요청 문맥 없으면 transaction 제거, 정제 실패 시 폐기, `report_source` 없는 이벤트 폐기·자동 수집 통합 끄기, 쓰지 않는 수집 경로 제한)
+  - ✅ ④-d 정제 정책 강화 (클라이언트 추적 헤더 이어받기 끄기, 로그·메트릭·첨부 차단, message·extra·contexts·tags 허용 목록, 프레임·mechanism 자유 칸, 요청 문맥 없으면 transaction 제거, 정제 실패 시 폐기, `report_source` 없는 이벤트 폐기·자동 수집 통합 끄기, 쓰지 않는 수집 경로 제한)
   - 구조화된 JSON 로그는 레슨 24에서 검토(사용자 결정)
 - 레슨 4 ①-d2에서 넘어온 것(사용자 결정):
   - 오류 코드 매핑 통일. 지금은 금액 null·0·음수가 `@Valid`에서 걸려 `INVALID_REQUEST`, 소수·최댓값 초과는 엔티티에서 걸려 `INVALID_AMOUNT`다. 목표: 필수값 누락·JSON 형식 오류는 `INVALID_REQUEST`, 0·음수·소수·최댓값 초과는 `INVALID_AMOUNT`, 거래 후 잔액 한도 초과는 `BALANCE_LIMIT_EXCEEDED`

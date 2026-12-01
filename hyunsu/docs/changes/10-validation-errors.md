@@ -1,7 +1,7 @@
 # 10. 입력 검증 · 에러 형식 완성 · Sentry
 
-- 진행: ①(`3742cd4`), ②-a(`739dab5`), ②-b(`6858a80`), ②-c(`2246053`), ③-a(`a60c64e`), ③-b(`2fd5f3c`) 커밋. ④-a Sentry 도입, ④-b 테스트 격리, ④-c `ErrorReporter` 완료(커밋 전). ④-d 정제 정책 강화가 남았다(커밋 전 검토에서 사용자 지정)
-- 검증: `./gradlew check` 종료 코드 0, 테스트 469개 통과(`test` 464 + `sentryTest` 5, ④-c 기준)
+- 진행: ①(`3742cd4`), ②-a(`739dab5`), ②-b(`6858a80`), ②-c(`2246053`), ③-a(`a60c64e`), ③-b(`2fd5f3c`) 커밋. ④-a~c(`78b0585`) 커밋. ④-d 정제 정책 강화 완료(커밋 전). 레슨 10 완료(커밋 전 검토에서 사용자 지정)
+- 검증: `./gradlew check` 종료 코드 0, 테스트 479개 통과(`test` 472 + `sentryTest` 7, ④-d 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `10-validation-errors-1.md`부터 있다
 - 사용자 결정: 추적 ID는 모든 응답의 `X-Trace-Id` 헤더로, 거부 사유는 `RejectReason` enum으로 / 계좌번호로 볼 수 없는 값은 400 `INVALID_ACCOUNT_NUMBER`, 모양이 맞으면 DB가 판단(없으면 404). 지금 발급 형식은 입구에서 강제하지 않는다(과거·새 형식, 다른 은행 계좌) / Tomcat이 막는 요청도 `ApiResponse`로 / 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 레슨 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함, 처리기에서 직접 보내고 요청 정보는 메서드·경로 패턴만
@@ -21,6 +21,7 @@
 | ④-a | 예상 못 한 오류(5xx)만 `GlobalExceptionHandler`가 Sentry로 보낸다. `SentryEventScrubber`가 예외 메시지(원인 체인 포함)·요청(메서드·경로 패턴만 남김)·Breadcrumb·user를 지우고 트랜잭션을 막는다. 추적 ID 태그 | 장애를 바로 알되, 개인정보는 외부 서비스로 나가지 않는다 |
 | ④-b | Sentry 테스트를 `sentryTest` 작업으로 옮겨 클래스마다 새 JVM에서 돌린다. DSN을 비운 테스트도 추가한다 | SDK가 JVM 전역 상태라, 같은 JVM에서는 앞 테스트가 켠 SDK가 뒤 테스트로 샌다 |
 | ④-c | Sentry 전송을 `ErrorReporter`로: 응답에 실은 추적 ID를 그대로 태그로, `report_source` 태그, 보고 실패가 응답에 영향 없음 | 레슨 11 대사 장애도 같은 길로 보내고, MDC가 비어도 응답과 태그가 같다 |
+| ④-d | 정제 허용 목록을 이벤트 전체로: 출처 없는 이벤트 폐기, 태그·문맥 허용 목록, 자유 칸(message·extra 등) 제거, 정제 실패 시 폐기, 트랜잭션·로그·메트릭·첨부 차단, 클라이언트 추적 헤더 이어받기 끄기 | 우리 코드가 고른 값만 외부로 나간다. 설정이 환경변수로 바뀌어도 코드가 막는다 |
 
 ---
 
@@ -89,6 +90,7 @@
 | 로그에 code만, 요청 검증 거부는 로그 없음 | `BusinessException` 사유, 검증 "필드:제약", 형식 오류 클래스 이름 | 거부 사유가 추적 ID와 한 줄에 |
 | 의존성만 넣으면 500인데 이벤트 0건 / 보낸 이벤트에 계좌번호 URL·쿼리·헤더·SQL 메시지 / 환경변수로 추적을 켜면 트랜잭션과 Breadcrumb에 계좌번호 | 처리기에서 `captureException`, `SentryEventScrubber`(beforeSend·beforeSendTransaction) | 500만 한 건, 추적 ID 태그, 입력값 없음 |
 | Sentry 테스트 뒤 같은 JVM의 테스트에서 `Sentry.isEnabled()`가 true | `sentryTest` 작업, `forkEvery = 1` | 메인 작업에서는 false |
+| scope에 넣은 태그(계좌번호)가 나감 / 출처 없는 이벤트가 나감 / 클라이언트 baggage가 봉투 헤더에 실림 | 허용 목록 정제, 출처 확인, `SentryTracingFilter` 끄기 | 모두 나가지 않음 |
 
 ---
 

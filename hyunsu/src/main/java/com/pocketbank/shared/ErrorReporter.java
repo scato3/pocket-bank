@@ -6,7 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-// 오류 추적 서비스(Sentry)로 보내는 길. 무엇을 보낼지는 이 클래스를 부르는 코드가 정하고, 보낸 곳을 report_source 태그로 남긴다
+// 오류 추적 서비스(Sentry)로 보내는 단 하나의 길. 무엇을 보낼지는 이 클래스를 부르는 코드가 정하고, 보낸 곳을 report_source 태그로 남긴다
 @Component
 public class ErrorReporter {
 
@@ -27,6 +27,15 @@ public class ErrorReporter {
         String tag() {
             return tag;
         }
+    }
+
+    static boolean isKnownSource(String tag) {
+        for (Source source : Source.values()) {
+            if (source.tag.equals(tag)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private final IScopes scopes;

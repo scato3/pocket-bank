@@ -54,6 +54,11 @@ sentry:
   # 이것만으로는 개인정보가 다 막히지 않는다. 나머지는 SentryEventScrubber
   send-default-pii: false
   max-breadcrumbs: 0
+  # 켜 두면 죽은 스레드의 예외로 SDK 가 출처 태그 없는 이벤트를 만들고 SentryEventScrubber 가 버린다. 만들지도 않게 끈다
+  # 배치·비동기가 생기면 그 코드가 ErrorReporter 를 부른다
+  enable-uncaught-exception-handler: false
+  # 의존성 목록(모듈 이름·버전). 쓰지 않는다
+  send-modules: false
 
 pocketbank:
   transfer:

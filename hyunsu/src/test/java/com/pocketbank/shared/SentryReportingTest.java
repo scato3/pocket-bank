@@ -8,13 +8,18 @@ import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestcontainersConfiguration;
 import io.sentry.Hint;
 import io.sentry.ITransportFactory;
+import io.sentry.Sentry;
 import io.sentry.SentryEnvelope;
 import io.sentry.SentryEnvelopeItem;
 import io.sentry.SentryItemType;
+import io.sentry.UncaughtExceptionHandlerIntegration;
 import io.sentry.transport.ITransport;
 import io.sentry.transport.RateLimiter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +74,7 @@ class SentryReportingTest {
     void clear() {
         transport.events.clear();
         transport.otherItems.clear();
+        transport.headers.clear();
         transport.failing = false;
     }
 
@@ -80,6 +86,7 @@ class SentryReportingTest {
         String event = transport.events.getFirst();
         assertThat(JsonPath.<String>read(event, "$.tags.traceId")).isEqualTo(traceId);
         assertThat(JsonPath.<String>read(event, "$.tags.report_source")).isEqualTo("http_unexpected");
+        assertThat(JsonPath.<Map<String, String>>read(event, "$.tags")).containsOnlyKeys("traceId", "report_source");
         // 원인 체인까지 예외 종류와 스택은 남는다. 무엇이 터졌는지는 알 수 있다
         assertThat(JsonPath.<List<String>>read(event, "$.exception.values[*].type"))
                 .contains("IllegalStateException", "SQLException");
@@ -102,7 +109,10 @@ class SentryReportingTest {
         assertThat(JsonPath.<String>read(event, "$.transaction")).isEqualTo("GET /test/accounts/{no}/fail");
         assertThat(JsonPath.<List<Object>>read(event, "$.exception.values[*].value"))
                 .isEmpty();
-        assertThat(event).doesNotContain("\"breadcrumbs\"").doesNotContain("\"user\"");
+        assertThat(event)
+                .doesNotContain("\"breadcrumbs\"")
+                .doesNotContain("\"user\"")
+                .doesNotContain("\"modules\"");
         // 오류 이벤트 말고는(트랜잭션 등) 보내지 않는다
         assertThat(transport.otherItems).isEmpty();
     }
@@ -124,6 +134,39 @@ class SentryReportingTest {
 
         assertThat(transport.events).isEmpty();
         assertThat(transport.otherItems).isEmpty();
+    }
+
+    @Test
+    void 클라이언트가_보낸_추적_헤더의_값은_보내지_않는다() {
+        // trace_id 와 public_key 가 함께 있어야 헤더에 실린다(확인: Baggage.toTraceContext)
+        restTestClient
+                .get()
+                .uri("/test/accounts/{no}/fail", ACCOUNT_NUMBER)
+                .header("sentry-trace", "0123456789abcdef0123456789abcdef-0123456789abcdef-1")
+                .header(
+                        "baggage",
+                        "sentry-trace_id=0123456789abcdef0123456789abcdef,sentry-public_key=public,sentry-user_id="
+                                + MEMO + ",sentry-transaction=" + ACCOUNT_NUMBER)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(500);
+
+        assertThat(transport.headers).hasSize(1);
+        assertThat(transport.headers.getFirst())
+                .doesNotContain(MEMO)
+                .doesNotContain(ACCOUNT_NUMBER)
+                .doesNotContain("0123456789abcdef0123456789abcdef");
+    }
+
+    @Test
+    void SDK가_스스로_모은_이벤트는_보내지_않는다() {
+        // 보고 출처(report_source)가 없는 이벤트. 자동 수집기나 다른 라이브러리가 부르는 경우다
+        Sentry.captureException(new IllegalStateException(ACCOUNT_NUMBER));
+
+        assertThat(transport.events).isEmpty();
+        // 죽은 스레드의 예외를 모으는 통합은 아예 켜지 않는다
+        assertThat(Thread.getDefaultUncaughtExceptionHandler() instanceof UncaughtExceptionHandlerIntegration)
+                .isFalse();
     }
 
     @Test
@@ -167,12 +210,23 @@ class SentryReportingTest {
         final List<String> events = new CopyOnWriteArrayList<>();
         // 오류 이벤트가 아닌 것(트랜잭션 등). 버린 건수만 담는 클라이언트 리포트는 개인정보가 없어 뺀다
         final List<SentryItemType> otherItems = new CopyOnWriteArrayList<>();
+        // 오류 이벤트가 담긴 봉투의 헤더(JSON)
+        final List<String> headers = new CopyOnWriteArrayList<>();
         volatile boolean failing;
 
         @Override
         public void send(SentryEnvelope envelope, Hint hint) {
             if (failing) {
                 throw new IllegalStateException("sentry transport down");
+            }
+            if (envelope.getHeader().getEventId() != null) {
+                StringWriter header = new StringWriter();
+                try {
+                    Sentry.getCurrentScopes().getOptions().getSerializer().serialize(envelope.getHeader(), header);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                headers.add(header.toString());
             }
             for (SentryEnvelopeItem item : envelope.getItems()) {
                 SentryItemType type = item.getHeader().getType();
@@ -223,6 +277,13 @@ class SentryReportingTest {
         // SQL 오류 메시지에는 바인딩 값이 들어간다(PostgreSQL 의 "Detail: Key (...)=(...)" 등)
         @GetMapping("/test/accounts/{no}/fail")
         void fail(@PathVariable String no) {
+            // 나중에 누가 scope 에 입력값을 실어도 나가지 않는지 본다
+            Sentry.configureScope(scope -> {
+                scope.setTag("customer", no);
+                scope.setExtra("memo", no);
+                scope.setContexts("customer", Map.of("account", no));
+                scope.setFingerprint(List.of(no));
+            });
             throw new IllegalStateException(
                     "SELECT * FROM accounts WHERE account_number = '" + no + "'",
                     new SQLException("Detail: Key (account_number)=(" + no + ") already exists."));
