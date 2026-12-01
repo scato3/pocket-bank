@@ -53,6 +53,12 @@ class AccountControllerErrorTest {
                 .asString()
                 .isNotBlank();
         assertThat(result).bodyText().doesNotContain("sequence").doesNotContain("10000000000");
+        // 응답 헤더의 추적 ID 와 본문의 traceId 가 같은 값이다(레슨 10). 고객이 어느 쪽을 알려 줘도 같은 로그를 찾는다
+        assertThat(result.getResponse().getHeader("X-Trace-Id")).isNotBlank();
+        assertThat(result)
+                .bodyJson()
+                .extractingPath("$.data.traceId")
+                .isEqualTo(result.getResponse().getHeader("X-Trace-Id"));
     }
 
     // 계좌번호 입력이 틀리면 계정계를 부르지 않는다(DB 조회 전에 막는다). 계좌번호를 받는 모든 경로를 본다

@@ -1,10 +1,10 @@
 # 10. 입력 검증 · 에러 형식 완성 · Sentry
 
-- 진행: ①(`3742cd4`), ②-a(`739dab5`), ②-b(`6858a80`) 커밋. ②-c Tomcat 오류 JSON 완료(커밋 전). ③ traceId·거부 사유 로그, ④ Sentry가 남았다
-- 검증: `./gradlew check` 종료 코드 0, 테스트 445개 통과(②-c 기준)
+- 진행: ①(`3742cd4`), ②-a(`739dab5`), ②-b(`6858a80`), ②-c(`2246053`) 커밋. ③-a 요청 추적 ID 완료(커밋 전). ③-b traceId·거부 사유 로그, ④ Sentry가 남았다
+- 검증: `./gradlew check` 종료 코드 0, 테스트 449개 통과(③-a 기준)
 - 테스트 코드는 이 문서에 싣지 않는다. 무엇을 확인하는지만 적는다
 - 묶음별 diff는 `10-validation-errors-1.md`부터 있다
-- 사용자 결정: 계좌번호로 볼 수 없는 값은 400 `INVALID_ACCOUNT_NUMBER`, 모양이 맞으면 DB가 판단(없으면 404). 지금 발급 형식은 입구에서 강제하지 않는다(과거·새 형식, 다른 은행 계좌) / Tomcat이 막는 요청도 `ApiResponse`로 / 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 레슨 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함
+- 사용자 결정: 추적 ID는 모든 응답의 `X-Trace-Id` 헤더로, 거부 사유는 `BusinessException`의 내부 사유 문자열로 / 계좌번호로 볼 수 없는 값은 400 `INVALID_ACCOUNT_NUMBER`, 모양이 맞으면 DB가 판단(없으면 404). 지금 발급 형식은 입구에서 강제하지 않는다(과거·새 형식, 다른 은행 계좌) / Tomcat이 막는 요청도 `ApiResponse`로 / 검증 오류 코드는 제약의 `payload`로 / traceId는 직접 만든 필터 + MDC(분산 추적은 레슨 24) / Sentry는 SDK 도입, DSN이 없으면 전송 안 함
 
 ---
 
@@ -16,6 +16,7 @@
 | ②-a | 요청 검증 제약에 코드(`payload`): 금액 0·음수 → `INVALID_AMOUNT`, 이름 빈 값·길이 초과 → `INVALID_OWNER_NAME`, 없는 값 → `INVALID_REQUEST` | 같은 잘못된 값이면 어디서 거부하든 같은 코드 |
 | ②-b | 복합 제약 `@ValidAccountNumber`(`@Size(1~20)` + `@Pattern("[0-9]+(?:-[0-9]+)*")`, `@ReportAsSingleViolation`)를 경로 8곳·받는 계좌번호에, 아니면 400 `INVALID_ACCOUNT_NUMBER` | 쓰레기 값을 DB 전에 막되(계정계 미호출), 과거·새 형식과 다른 은행 번호는 막지 않는다 |
 | ②-c | Tomcat 호스트의 오류 밸브를 `JsonErrorReportValve`로: Tomcat이 먼저 거절한 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON. 상태 → 코드 매핑은 `HttpErrorCodeMapper`로 스프링과 공유 | 스프링에 오지 않는 오류도 같은 형식·같은 코드이고, 서버 이름·버전이 든 HTML이 나가지 않는다 |
+| ③-a | `TraceIdFilter`: 요청마다 추적 ID → MDC(로그 줄마다 `[traceId]`)·모든 응답 `X-Trace-Id`·500 본문 | 고객이 알려 준 ID로 그 요청의 로그를 모두 찾는다 |
 
 ---
 
@@ -49,6 +50,12 @@
 - **후:** 호스트의 오류 밸브 클래스를 바꿔 같은 `ApiResponse` JSON을 쓴다. 상태 → 코드 매핑은 스프링과 같은 `HttpErrorCodeMapper`.
 - **건드리지 않는 응답:** 정상 응답, 본문이 이미 쓰인 응답(스프링이 처리한 오류), `sendError` 없이 상태만 정한 응답, 이미 보고된 오류. 부모 밸브와 같은 조건이고 단위 테스트로 고정했다.
 
+### 2-5. 요청 추적 ID (③-a, 사용자 결정)
+
+- **전:** 500일 때만 그 자리에서 ID를 만들었다. 422나 정상 요청은 어느 로그 줄이 그 요청인지 찾을 수 없었다.
+- **후:** 필터가 요청 시작에 한 번 만들어 MDC에 넣는다. 로그 줄마다 찍히고, 모든 응답의 `X-Trace-Id` 헤더와 500 본문에 같은 값이 나간다.
+- **함정:** MDC는 스레드에 붙는다. 요청이 끝나면(예외로 끝나도) 지워야 풀로 돌아간 스레드가 다음 요청에 앞 ID를 남기지 않는다.
+
 ---
 
 ## 3. 재현 → 수정 기록
@@ -59,6 +66,7 @@
 | 금액 0·음수 → `INVALID_REQUEST`(소수는 `INVALID_AMOUNT`), 빈 이름 → `INVALID_REQUEST`(숨은 문자는 `INVALID_OWNER_NAME`) | 제약 `payload` → 코드 | 같은 값이면 같은 코드 |
 | 계좌번호로 볼 수 없는 값이 DB 조회 뒤 404 / 복합 제약 기본값 payload로 500(HV000075)·안쪽 payload가 상속으로 사라짐 | `@ValidAccountNumber(payload = …)`, `@ReportAsSingleViolation` | 400 `INVALID_ACCOUNT_NUMBER`(계정계 미호출), 모양이 맞으면 DB가 판단 |
 | 경로의 NUL·깨진 UTF-8 → Tomcat HTML 400 | `JsonErrorReportValve` | `ApiResponse` JSON `INVALID_REQUEST` |
+| 응답에 추적 ID 없음, 로그 줄과 요청을 이을 수 없음 | `TraceIdFilter` + `logging.pattern.correlation` | 모든 응답 `X-Trace-Id`, 로그 줄마다 같은 ID |
 
 ---
 
@@ -78,3 +86,6 @@
 
 **Q5. 스프링의 예외 처리기(@RestControllerAdvice)로 모든 오류 응답을 맞출 수 있나요?**
 아닙니다. 경로에 NUL이나 깨진 UTF-8이 있으면 Tomcat이 요청을 해석하는 단계에서 거절해 스프링까지 오지 않습니다. 이때 본문은 Tomcat의 오류 밸브가 쓰고, 기본은 서버 버전이 든 HTML입니다. 그래서 Tomcat 호스트의 오류 밸브 클래스를 JSON을 쓰는 것으로 바꿨고, 스프링이 이미 본문을 쓴 응답은 건드리지 않게 했습니다. 운영에서는 앞단 게이트웨이가 먼저 막는 경우가 많지만, 앱만으로도 오류 형식이 하나로 유지됩니다.
+
+**Q6. MDC에 넣은 값은 왜 요청이 끝날 때 지워야 하나요?**
+MDC는 스레드에 붙은 저장소입니다. 서블릿 컨테이너는 요청 스레드를 풀에서 꺼내 쓰고 다시 돌려놓기 때문에, 지우지 않으면 다음 요청이 같은 스레드를 받았을 때 앞 요청의 추적 ID가 로그에 찍힙니다. 그래서 필터에서 `finally`로 지우고, 다른 MDC 값을 건드리지 않게 `clear`가 아니라 자기 키만 `remove`합니다. 비동기로 다른 스레드에 일을 넘기면 MDC가 따라가지 않으므로 그때는 `TaskDecorator` 같은 것으로 복사해야 합니다.

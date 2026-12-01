@@ -15,6 +15,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -22,6 +23,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,6 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @AutoConfigureRestTestClient
+@ExtendWith(OutputCaptureExtension.class)
 class AccountControllerTest {
 
     private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
@@ -738,6 +742,41 @@ class AccountControllerTest {
             assertThat(json.get("message")).isInstanceOf(String.class);
             assertThat(json.get("data")).isNull();
         }
+    }
+
+    // 요청마다 추적 ID 를 만들어 응답 헤더(X-Trace-Id)로 준다(레슨 10 사용자 결정: 모든 응답). 고객 문의 때 로그를 찾는 열쇠다
+    @Test
+    void 성공과_실패_응답_모두_요청마다_다른_추적_ID_헤더가_있다() {
+        String account = openAccount();
+        String success = traceIdOf(restTestClient.get().uri("/api/accounts/" + account + "/transactions"));
+        String failure = traceIdOf(restTestClient.get().uri("/api/accounts/100-9999999999/transactions"));
+
+        assertThat(UUID.fromString(success)).isNotNull();
+        assertThat(UUID.fromString(failure)).isNotEqualTo(UUID.fromString(success));
+    }
+
+    @Test
+    void 요청_중_남긴_로그에_그_요청의_추적_ID가_찍힌다(CapturedOutput output) {
+        String account = openAccount();
+
+        String traceId = traceIdOf(restTestClient
+                .post()
+                .uri("/api/accounts/" + account + "/withdrawals")
+                .header(IDEMPOTENCY_KEY, newKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("amount", 1000)));
+
+        // 잔액 부족(업무 오류) 로그 줄에 이 요청의 추적 ID 가 있다
+        assertThat(output.getOut().lines())
+                .filteredOn(line -> line.contains("code=INSUFFICIENT_BALANCE"))
+                .anySatisfy(line -> assertThat(line).contains(traceId));
+    }
+
+    private String traceIdOf(RestTestClient.RequestHeadersSpec<?> request) {
+        return request.exchange()
+                .returnResult(String.class)
+                .getResponseHeaders()
+                .getFirst("X-Trace-Id");
     }
 
     private String latestTransactionId(String accountNumber) {

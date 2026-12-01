@@ -41,6 +41,11 @@ spring:
   config:
     import: optional:file:.env[.properties]
 
+logging:
+  pattern:
+    # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다. Spring Boot 기본 로그 형식의 상관 ID 자리에 들어간다
+    correlation: "[%X{traceId:-}] "
+
 pocketbank:
   transfer:
     # 계좌당 하루(한국 날짜 00:00~24:00)에 보낼 수 있는 이체 합계(원). 출금은 넣지 않는다(레슨 8 사용자 결정)

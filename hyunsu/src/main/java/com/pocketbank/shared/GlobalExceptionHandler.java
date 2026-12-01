@@ -5,9 +5,11 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
@@ -108,9 +110,11 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     // 응답에는 고정 문구만 싣는다. 예외 메시지에 SQL·내부 값이 들어 있을 수 있다
-    // traceId 는 고객 문의 때 로그를 찾는 열쇠다. 지금은 오류마다 새로 만들고, 요청 전체를 잇는 추적 ID 는 레슨 10·24 에서 바꾼다
+    // traceId 는 보통 요청 필터(TraceIdFilter)가 만든 값이라 응답 헤더와 같다. MDC 에 없을 때만(필터를 거치지 않은 호출) 새로 만들고,
+    // 그때는 헤더와 다르다
     private static ResponseEntity<Object> unexpected(Exception e, HttpStatusCode statusCode, HttpHeaders headers) {
-        String traceId = UUID.randomUUID().toString();
+        String traceId = Objects.requireNonNullElseGet(
+                MDC.get(TraceIdFilter.MDC_KEY), () -> UUID.randomUUID().toString());
         log.error("unexpected error traceId={}", traceId, e);
         return json(statusCode, headers, ApiResponse.failure(ErrorCode.INTERNAL_ERROR, Map.of("traceId", traceId)));
     }
