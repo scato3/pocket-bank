@@ -3,6 +3,7 @@ package com.pocketbank.account.domain;
 import com.pocketbank.account.AccountStatus;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
+import com.pocketbank.shared.RejectReason;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -67,22 +68,22 @@ class AccountEntity {
     // 공백만 있는 문자열은 DB 의 NOT NULL 로 못 막는다
     private static String normalizeOwnerName(String ownerName) {
         if (ownerName == null) {
-            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
+            throw new BusinessException(RejectReason.OWNER_NAME_MISSING);
         }
         // 앞뒤 공백·줄바꿈·탭은 지운다(복사·붙여넣기로 흔히 붙는다). 그 뒤 가운데 남은 숨은 문자는 거부한다
         String trimmed = stripUnicodeSpaces(ownerName);
         if (trimmed.isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
+            throw new BusinessException(RejectReason.OWNER_NAME_BLANK);
         }
         // 제어 문자(NUL 등)는 PostgreSQL 이 저장을 거부해 500 이 되고, 서식 문자(폭 없는 공백, ZWJ 등)·
         // 줄·문단 구분자·짝 없는 서로게이트는 보이지 않거나 깨진 글자로 저장된다
         // 서식 문자를 모두 거부하므로 ZWNJ 가 들어간 페르시아어 이름, 가족 이모지 시퀀스도 거부된다(의도한 결정)
         if (trimmed.codePoints().anyMatch(AccountEntity::isForbiddenChar)) {
-            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
+            throw new BusinessException(RejectReason.OWNER_NAME_FORBIDDEN_CHARACTER);
         }
         // length() 는 이모지·확장 한자를 2로 센다. VARCHAR 와 같은 글자 수 기준으로 센다
         if (trimmed.codePointCount(0, trimmed.length()) > OWNER_NAME_MAX_LENGTH) {
-            throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
+            throw new BusinessException(RejectReason.OWNER_NAME_TOO_LONG);
         }
         return trimmed;
     }
@@ -202,16 +203,16 @@ class AccountEntity {
     // deposit·withdraw 는 이 값을 돌려준다. 원장에는 이 값을 적어 잔액과 원장이 같은 금액을 쓰게 한다
     private static BigDecimal requireWholeWon(BigDecimal amount) {
         if (amount == null || amount.signum() <= 0) {
-            throw new BusinessException(ErrorCode.INVALID_AMOUNT);
+            throw new BusinessException(RejectReason.AMOUNT_NOT_POSITIVE);
         }
         // setScale 보다 먼저 본다. 지수가 큰 값은 setScale 이 10 의 거듭제곱을 실제로 계산한다
         // (확인: 1E+2147483647 은 ArithmeticException, 1E+100000000 은 약 33초). compareTo 는 바로 끝난다
         if (amount.compareTo(MAX_BALANCE) > 0) {
-            throw new BusinessException(ErrorCode.INVALID_AMOUNT);
+            throw new BusinessException(RejectReason.AMOUNT_OVER_MAXIMUM);
         }
         BigDecimal stripped = amount.stripTrailingZeros();
         if (stripped.scale() > 0) {
-            throw new BusinessException(ErrorCode.INVALID_AMOUNT);
+            throw new BusinessException(RejectReason.AMOUNT_HAS_FRACTION);
         }
         return stripped.setScale(0);
     }

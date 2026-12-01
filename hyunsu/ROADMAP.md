@@ -285,13 +285,14 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-b 계좌번호 입력 검증 (복합 제약 `@ValidAccountNumber`: `@Size(1~20, DB 컬럼 길이)` + `@Pattern("[0-9]+(?:-[0-9]+)*")` + `@ReportAsSingleViolation`, payload는 쓰는 곳에서. 경로 8곳·받는 계좌번호(`@NotNull`) 같은 정책, 아니면 400 `INVALID_ACCOUNT_NUMBER`, 계정계 미호출. 신규 발급 규칙은 `domain.AccountNumber`만 관리하고 조회 때 강제하지 않는다)
   - ✅ ②-c Tomcat이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON (호스트 오류 밸브를 `JsonErrorReportValve`로, 상태 → 코드 매핑은 `HttpErrorCodeMapper`로 스프링과 공유. 범위 밖: Boot `/error`, 인증·인가 오류, Tomcat 수준 traceId)
   - ✅ ③-a 요청 추적 ID (`TraceIdFilter`: MDC + 모든 응답 `X-Trace-Id` + 500 본문 같은 값, 로그 줄마다 `[traceId]`)
-  - ⬜ ③-b 거부 사유 로그 (`BusinessException` 내부 사유, 요청 검증 위반의 필드·제약 이름, 입력값 제외)
-  - ⬜ ④ Sentry(예상 못 한 오류만, 개인정보 제외, traceId)
+  - ✅ ③-b 거부 사유 로그 (`BusinessException` 내부 사유는 `RejectReason` enum(사유가 자기 `ErrorCode`를 가짐, 기본 `UNSPECIFIED`, 응답 미노출), 요청 검증 위반의 필드·제약 이름, 형식 오류는 예외 클래스 이름, 입력값 제외, 거부 한 건에 INFO 한 줄)
+  - ⬜ ④ Sentry(예상 못 한 오류만, 개인정보 제외, traceId). 개인정보 검토 범위(사용자 지정): 500 예외의 메시지, 원인 예외(cause 체인, SQL·바인딩 값), 요청 정보(URL 경로의 계좌번호·본문·헤더·쿠키·IP), Breadcrumb(로그·HTTP 기록)
+  - 구조화된 JSON 로그는 레슨 24에서 검토(사용자 결정)
 - 레슨 4 ①-d2에서 넘어온 것(사용자 결정):
   - 오류 코드 매핑 통일. 지금은 금액 null·0·음수가 `@Valid`에서 걸려 `INVALID_REQUEST`, 소수·최댓값 초과는 엔티티에서 걸려 `INVALID_AMOUNT`다. 목표: 필수값 누락·JSON 형식 오류는 `INVALID_REQUEST`, 0·음수·소수·최댓값 초과는 `INVALID_AMOUNT`, 거래 후 잔액 한도 초과는 `BALANCE_LIMIT_EXCEEDED`
   - 통일하려고 컨트롤러(`@NotNull`·`@Positive`)나 엔티티 검증을 지우지 않는다. 두 곳 모두 지키고, 검증 오류를 `code`로 옮기는 매핑만 바꾼다
   - ~~경로 변수 계좌번호 형식 검증(`100-` + 숫자 10자리)~~ → ②-b에서 처리. 발급 형식은 강제하지 않고 계좌번호 모양만 본다(사용자 결정). NUL·깨진 UTF-8은 Tomcat이 먼저 막는 걸 확인했다(DB까지 가지 않음). 그 응답이 HTML이라 ②-c에서 `ApiResponse`로 맞춘다
-  - 거부 사유(소수·0 이하·최댓값 초과, 이름의 빈 값·숨은 문자·길이 초과)는 지금 로그에 `code`만 남는다. 응답에 나가지 않는 고정 문자열 사유(입력값 제외)를 `traceId`와 함께 로그에 남기는 방식을 여기서 정한다
+  - ~~거부 사유를 `traceId`와 함께 로그에 남기는 방식~~ → ③-b에서 처리(`BusinessException`의 `RejectReason`)
 
 ### 11. 대사(reconciliation) ⬜
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)

@@ -7,6 +7,7 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.shared.RejectReason;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.client.EntityExchangeResult;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -766,10 +768,91 @@ class AccountControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("amount", 1000)));
 
-        // 잔액 부족(업무 오류) 로그 줄에 이 요청의 추적 ID 가 있다
-        assertThat(output.getOut().lines())
-                .filteredOn(line -> line.contains("code=INSUFFICIENT_BALANCE"))
-                .anySatisfy(line -> assertThat(line).contains(traceId));
+        // 잔액 부족(업무 오류) 로그 줄에 이 요청의 추적 ID 가 있다. 사유를 붙이지 않은 거부는 UNSPECIFIED 로 남는다
+        assertThat(lineWith(output, traceId, "code=")).contains("code=INSUFFICIENT_BALANCE", "reason=UNSPECIFIED");
+    }
+
+    // 거부 사유는 응답이 아니라 로그에 남긴다(레슨 10 사용자 결정). 응답은 code 와 고정 문구뿐이라 로그로 "왜"를 찾는다
+    // 입력값(금액·이름)은 로그에 남기지 않는다. 개인정보이고, 로그를 보는 사람이 고객 입력을 알 필요가 없다
+    @Test
+    void 엔티티가_거부한_사유가_로그에_추적_ID와_함께_남고_입력값은_남지_않는다(CapturedOutput output) {
+        String account = openAccount();
+
+        EntityExchangeResult<String> fraction = rejected(restTestClient
+                .post()
+                .uri("/api/accounts/" + account + "/deposits")
+                .header(IDEMPOTENCY_KEY, newKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"amount\": 1234.5}"));
+        // 보이는 글자는 다른 출력과 겹치지 않는 것으로 고른다. 로거가 폭 없는 공백을 지워도 이 글자는 남는다
+        EntityExchangeResult<String> hiddenChar = rejected(restTestClient
+                .post()
+                .uri("/api/accounts")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("ownerName", "검증\u200B전용이름")));
+
+        assertThat(lineWith(output, traceIdOf(fraction), "code="))
+                .contains("code=INVALID_AMOUNT", "reason=AMOUNT_HAS_FRACTION");
+        assertThat(lineWith(output, traceIdOf(hiddenChar), "code="))
+                .contains("code=INVALID_OWNER_NAME", "reason=OWNER_NAME_FORBIDDEN_CHARACTER");
+        // 내부 사유는 응답에 나가지 않는다. 클라이언트는 code 로만 분기한다
+        assertThat(fraction.getResponseBody())
+                .contains("INVALID_AMOUNT")
+                .doesNotContain("reason", RejectReason.AMOUNT_HAS_FRACTION.name());
+        assertThat(hiddenChar.getResponseBody())
+                .contains("INVALID_OWNER_NAME")
+                .doesNotContain("reason", RejectReason.OWNER_NAME_FORBIDDEN_CHARACTER.name());
+        assertThat(output.getOut()).doesNotContain("1234.5").doesNotContain("전용이름");
+    }
+
+    @Test
+    void 요청_검증이_거부하면_필드와_제약_이름이_로그에_남는다(CapturedOutput output) {
+        String account = openAccount();
+
+        // 입력값은 추적 ID(UUID)에 우연히 나올 수 없는 모양으로 고른다('.' 포함, 하이픈 연속)
+        String traceId = depositTraceId(account, "{\"amount\": -98765.4}");
+        String pathTraceId = traceIdOf(restTestClient.get().uri("/api/accounts/100--98765/transactions"));
+        String brokenJsonTraceId = depositTraceId(account, "{\"amount\": ");
+
+        assertThat(lineWith(output, traceId, "code=")).contains("code=INVALID_AMOUNT", "amount:Positive");
+        // 계좌번호(경로 변수)는 가장 민감한 입력이다. 필드·제약 이름만 남는다
+        assertThat(lineWith(output, pathTraceId, "code="))
+                .contains("code=INVALID_ACCOUNT_NUMBER", "accountNumber:ValidAccountNumber");
+        // 형식 오류는 예외 클래스 이름만(메시지에는 입력 조각이 들어 있을 수 있다)
+        assertThat(lineWith(output, brokenJsonTraceId, "request rejected"))
+                .contains("status=400", "exception=HttpMessageNotReadableException");
+        assertThat(output.getOut()).doesNotContain("-98765.4").doesNotContain("100--98765");
+    }
+
+    private String depositTraceId(String account, String body) {
+        return traceIdOf(restTestClient
+                .post()
+                .uri("/api/accounts/" + account + "/deposits")
+                .header(IDEMPOTENCY_KEY, newKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body));
+    }
+
+    // 그 요청의 거부 로그. 거부 한 건에 한 줄만 남아야 한다(중복 로그는 집계·알림을 부풀린다)
+    private static String lineWith(CapturedOutput output, String traceId, String keyword) {
+        List<String> lines = output.getOut()
+                .lines()
+                .filter(line -> line.contains(traceId) && line.contains(keyword))
+                .toList();
+        assertThat(lines).as("rejection log for %s", traceId).hasSize(1);
+        return lines.getFirst();
+    }
+
+    private static EntityExchangeResult<String> rejected(RestTestClient.RequestHeadersSpec<?> request) {
+        return request.exchange()
+                .expectStatus()
+                .isBadRequest()
+                .expectBody(String.class)
+                .returnResult();
+    }
+
+    private static String traceIdOf(EntityExchangeResult<String> result) {
+        return result.getResponseHeaders().getFirst("X-Trace-Id");
     }
 
     private String traceIdOf(RestTestClient.RequestHeadersSpec<?> request) {

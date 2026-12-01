@@ -16,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -34,7 +35,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     // 없으면 아래 Exception 처리기로 떨어져 500 이 된다(테스트로 확인)
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<Object> handleBusiness(BusinessException e) {
-        log.info("business error code={}", e.errorCode());
+        log.info("business error code={} reason={}", e.errorCode(), e.reason());
         return json(e.errorCode().status(), ApiResponse.failure(e.errorCode()));
     }
 
@@ -63,7 +64,10 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         List<ErrorCode> codes = ex.getBindingResult().getAllErrors().stream()
                 .map(GlobalExceptionHandler::codeOf)
                 .toList();
-        return json(status, headers, ApiResponse.failure(ValidationCode.combine(codes)));
+        List<String> violations = ex.getBindingResult().getAllErrors().stream()
+                .map(GlobalExceptionHandler::describe)
+                .toList();
+        return validationFailure(status, headers, codes, violations);
     }
 
     @Override
@@ -74,15 +78,45 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             return unexpected(ex, status, headers);
         }
         List<ErrorCode> codes = new ArrayList<>();
+        List<String> violations = new ArrayList<>();
         for (ParameterValidationResult result : ex.getParameterValidationResults()) {
             for (MessageSourceResolvable error : result.getResolvableErrors()) {
-                codes.add(
-                        error instanceof ObjectError objectError
-                                ? codeOf(objectError)
-                                : ValidationCode.of(result.unwrap(error, ConstraintViolation.class)));
+                if (error instanceof ObjectError objectError) {
+                    codes.add(codeOf(objectError));
+                    violations.add(describe(objectError));
+                } else {
+                    ConstraintViolation<?> violation = result.unwrap(error, ConstraintViolation.class);
+                    codes.add(ValidationCode.of(violation));
+                    violations.add(result.getMethodParameter().getParameterName() + ":" + constraintName(violation));
+                }
             }
         }
-        return json(status, headers, ApiResponse.failure(ValidationCode.combine(codes)));
+        return validationFailure(status, headers, codes, violations);
+    }
+
+    // 거부 사유를 로그에 남긴다(레슨 10 사용자 결정): 어느 필드가 어떤 제약을 어겼는지만. 거부된 값은 남기지 않는다(개인정보)
+    private static ResponseEntity<Object> validationFailure(
+            HttpStatusCode status, HttpHeaders headers, List<ErrorCode> codes, List<String> violations) {
+        ErrorCode code = ValidationCode.combine(codes);
+        log.info("validation rejected code={} violations={}", code, violations);
+        return json(status, headers, ApiResponse.failure(code));
+    }
+
+    // 예: amount:Positive. 제약 위반이 아닌 바인딩 오류는 Spring 이 붙인 오류 코드(typeMismatch 등)를 쓴다
+    private static String describe(ObjectError error) {
+        String target = error instanceof FieldError fieldError ? fieldError.getField() : error.getObjectName();
+        String constraint = error.contains(ConstraintViolation.class)
+                ? constraintName(error.unwrap(ConstraintViolation.class))
+                : error.getCode();
+        return target + ":" + constraint;
+    }
+
+    private static String constraintName(ConstraintViolation<?> violation) {
+        return violation
+                .getConstraintDescriptor()
+                .getAnnotation()
+                .annotationType()
+                .getSimpleName();
     }
 
     // 바인딩 오류에는 제약 위반이 아닌 것(타입 변환 실패 등)도 있다. 그건 형식 오류다. 제약 위반이 아닌데 꺼내면 예외가 나 500 이 된다
@@ -106,6 +140,11 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (statusCode.is5xxServerError()) {
             return unexpected(ex, statusCode, headers);
         }
+        // 형식 오류(JSON 깨짐, 헤더 누락 등)도 왜 거부했는지 남긴다. 예외 메시지는 입력값을 담을 수 있어 클래스 이름만
+        log.info(
+                "request rejected status={} exception={}",
+                statusCode.value(),
+                ex.getClass().getSimpleName());
         return json(statusCode, headers, ApiResponse.failure(HttpErrorCodeMapper.toErrorCode(statusCode)));
     }
 
