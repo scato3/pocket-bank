@@ -140,10 +140,16 @@ class AccountControllerTest {
                 .expectBody()
                 .jsonPath("$.code")
                 .isEqualTo("SUCCESS")
-                .jsonPath("$.data.accountNumber")
+                .jsonPath("$.data.account.accountNumber")
                 .isEqualTo(accountNumber)
-                .jsonPath("$.data.balance")
-                .isEqualTo(1234);
+                .jsonPath("$.data.account.balance")
+                .isEqualTo(1234)
+                .jsonPath("$.data.transactionId")
+                .isEqualTo(latestTransactionId(accountNumber))
+                .jsonPath("$.data.postedAt")
+                .exists()
+                .jsonPath("$.data")
+                .value(Map.class, data -> assertThat(data).containsEntry("originalTransactionId", null));
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
     }
 
@@ -222,10 +228,16 @@ class AccountControllerTest {
                 .expectBody()
                 .jsonPath("$.code")
                 .isEqualTo("SUCCESS")
-                .jsonPath("$.data.accountNumber")
+                .jsonPath("$.data.account.accountNumber")
                 .isEqualTo(accountNumber)
-                .jsonPath("$.data.balance")
-                .isEqualTo(700);
+                .jsonPath("$.data.account.balance")
+                .isEqualTo(700)
+                .jsonPath("$.data.transactionId")
+                .isEqualTo(latestTransactionId(accountNumber))
+                .jsonPath("$.data.postedAt")
+                .exists()
+                .jsonPath("$.data")
+                .value(Map.class, data -> assertThat(data).containsEntry("originalTransactionId", null));
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
     }
 
@@ -278,8 +290,11 @@ class AccountControllerTest {
 
         String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 300), 200, "SUCCESS");
 
-        assertThat(JsonPath.<String>read(body, "$.data.accountNumber")).isEqualTo(from);
-        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isEqualTo(700);
+        assertThat(JsonPath.<String>read(body, "$.data.account.accountNumber")).isEqualTo(from);
+        assertThat(JsonPath.<Integer>read(body, "$.data.account.balance")).isEqualTo(700);
+        assertThat(JsonPath.<String>read(body, "$.data.transactionId")).isEqualTo(latestTransactionId(from));
+        assertThat(JsonPath.<String>read(body, "$.data.postedAt")).isNotNull();
+        assertThat(JsonPath.<Object>read(body, "$.data.originalTransactionId")).isNull();
         assertThat(body).doesNotContain("김철수").doesNotContain(to);
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("700");
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("300");
@@ -536,10 +551,16 @@ class AccountControllerTest {
 
         String body = expectCancel(account, depositId, 200, "SUCCESS");
 
-        assertThat(JsonPath.<String>read(body, "$.data.accountNumber")).isEqualTo(account);
-        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isZero();
+        assertThat(JsonPath.<String>read(body, "$.data.account.accountNumber")).isEqualTo(account);
+        assertThat(JsonPath.<Integer>read(body, "$.data.account.balance")).isZero();
         assertThat(JsonPath.<List<String>>read(expectTransactions(account, "", 200, "SUCCESS"), "$.data.items[*].type"))
                 .containsExactly("DEPOSIT_CANCELED", "DEPOSIT");
+        // 취소도 새 거래다. 이번 거래번호(내역의 취소 줄)와 취소한 원거래 번호를 따로 돌려준다
+        assertThat(JsonPath.<String>read(body, "$.data.originalTransactionId")).isEqualTo(depositId);
+        assertThat(JsonPath.<String>read(body, "$.data.postedAt")).isNotNull();
+        assertThat(JsonPath.<String>read(body, "$.data.transactionId"))
+                .isEqualTo(latestTransactionId(account))
+                .isNotEqualTo(depositId);
     }
 
     @Test
@@ -551,7 +572,7 @@ class AccountControllerTest {
 
         String body = expectCancel(sender, latestTransactionId(sender), 200, "SUCCESS");
 
-        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isEqualTo(1000);
+        assertThat(JsonPath.<Integer>read(body, "$.data.account.balance")).isEqualTo(1000);
         // 받은 사람의 계좌번호·잔액은 보낸 사람에게 보여 줄 정보가 아니다
         assertThat(body).doesNotContain(receiver);
         assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("0");
@@ -875,6 +896,32 @@ class AccountControllerTest {
                         .header(IDEMPOTENCY_KEY, newKey()),
                 status,
                 code);
+    }
+
+    @Test
+    void 입금_응답의_거래번호로_내역을_보지_않고_바로_취소한다() {
+        String account = openAccount();
+        String depositBody = expectDeposit(account, "{\"amount\": 1000}", 200, "SUCCESS");
+        String depositId = JsonPath.read(depositBody, "$.data.transactionId");
+
+        String body = expectCancel(account, depositId, 200, "SUCCESS");
+
+        assertThat(JsonPath.<String>read(body, "$.data.originalTransactionId")).isEqualTo(depositId);
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
+    }
+
+    @Test
+    void 같은_멱등키로_취소를_다시_보내면_원거래_번호까지_같은_응답이다() {
+        String account = openAccount();
+        deposit(account, "1000");
+        String uri = "/api/accounts/" + account + "/transactions/" + latestTransactionId(account) + "/cancel";
+        String key = newKey();
+
+        String first = expectResponse(restTestClient.post().uri(uri).header(IDEMPOTENCY_KEY, key), 200, "SUCCESS");
+        String retry = expectResponse(restTestClient.post().uri(uri).header(IDEMPOTENCY_KEY, key), 200, "SUCCESS");
+
+        assertThat(retry).isEqualTo(first);
+        assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
     }
 
     @Test

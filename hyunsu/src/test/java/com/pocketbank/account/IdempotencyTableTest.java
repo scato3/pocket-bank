@@ -10,11 +10,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 멱등 기록 테이블(레슨 9). 앱 계정으로 접속해 앱이 쓰는 모양(INSERT 뒤 결과 UPDATE)이 권한 안에서 되는지도 함께 본다
+// 멱등 기록 테이블. 앱 계정으로 접속해 앱이 쓰는 모양(선점 INSERT 뒤 결과 컬럼 UPDATE)이 권한 안에서 되는지도 함께 본다
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
 class IdempotencyTableTest {
@@ -60,22 +61,44 @@ class IdempotencyTableTest {
     }
 
     @Test
-    void 처리한_뒤_결과를_JSON으로_채운다() {
+    void 앱은_예전_JSON_결과_칸을_쓸_수_없다() {
+        // 새 결과는 정형 컬럼으로만 쓴다(V14). result 는 V14 이전 기록을 읽기만 한다
         insert("TRANSFER", "key-3", HASH);
 
-        int updated = jdbcClient
-                .sql("UPDATE idempotency_records SET result = CAST(:result AS JSONB)"
-                        + " WHERE scope = 'TRANSFER' AND idempotency_key = 'key-3'")
-                .param("result", "{\"balance\": 1000}")
-                .update();
-
-        assertThat(updated).isEqualTo(1);
-        assertThat(jdbcClient
-                        .sql("SELECT result ->> 'balance' FROM idempotency_records"
+        assertThatThrownBy(() -> jdbcClient
+                        .sql("UPDATE idempotency_records SET result = CAST('{}' AS JSONB)"
                                 + " WHERE scope = 'TRANSFER' AND idempotency_key = 'key-3'")
-                        .query(String.class)
-                        .single())
-                .isEqualTo("1000");
+                        .update())
+                .isInstanceOf(DataAccessException.class)
+                .rootCause()
+                .hasMessageContaining("permission denied");
+    }
+
+    @Test
+    void 앱은_예전_JSON_결과_칸을_넣을_수도_없다() {
+        assertThatThrownBy(() -> jdbcClient
+                        .sql(
+                                "INSERT INTO idempotency_records (scope, idempotency_key, request_hash, result, created_at)"
+                                        + " VALUES ('DEPOSIT', 'key-6', :hash, CAST('{}' AS JSONB), now())")
+                        .param("hash", HASH)
+                        .update())
+                .isInstanceOf(DataAccessException.class)
+                .rootCause()
+                .hasMessageContaining("permission denied");
+    }
+
+    @Test
+    void 예전_JSON_결과와_새_결과_컬럼이_섞인_행은_DB가_거부한다() {
+        // 선점(둘 다 비어 있음), V14 이전 기록(JSON 만), 새 완료 기록(컬럼만) 셋 중 하나여야 한다
+        // 앱 계정은 result 를 넣을 수 없어 소유자 접속으로 넣어 본다(제약은 계정과 상관없이 걸린다)
+        assertThatThrownBy(() -> JdbcClient.create(TestcontainersConfiguration.ownerDataSource())
+                        .sql("INSERT INTO idempotency_records"
+                                + " (scope, idempotency_key, request_hash, result, owner_name, created_at)"
+                                + " VALUES ('DEPOSIT', 'key-5', :hash, CAST('{}' AS JSONB), '홍길동', now())")
+                        .param("hash", HASH)
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_idempotency_records_result_state");
     }
 
     private void insert(String scope, String key, String hash) {

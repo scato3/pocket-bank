@@ -6,7 +6,7 @@ import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.pocketbank.TestcontainersConfiguration;
-import com.pocketbank.account.AccountResult;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
@@ -62,10 +62,13 @@ class AccountCancelTest {
         String account = openWith("1000");
         UUID depositId = lastTransactionOf(account);
 
-        AccountResult result = accountService.cancel(newKey(), account, depositId);
+        TransactionResult result = accountService.cancel(newKey(), account, depositId);
         entityManager.flush();
 
-        assertThat(result.balance()).isEqualByComparingTo("0");
+        assertThat(result.account().balance()).isEqualByComparingTo("0");
+        // 취소도 새 거래(역분개 전표)다. 이번 거래번호와 취소한 원거래 번호를 따로 알려 준다
+        assertThat(result.originalTransactionId()).isEqualTo(depositId);
+        assertThat(result.transactionId()).isEqualTo(reversalOf(depositId)).isNotEqualTo(depositId);
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
         assertThat(statusOf(depositId)).isEqualTo("REVERSED");
         assertThat(reversalLinesOf(depositId)).containsExactly("CASH:CREDIT:1000", "CUSTOMER_DEPOSIT:DEBIT:1000");
@@ -77,10 +80,10 @@ class AccountCancelTest {
         String account = openWith("1000");
         accountService.withdraw(newKey(), account, new BigDecimal("300"));
 
-        AccountResult result = accountService.cancel(newKey(), account, lastTransactionOf(account));
+        TransactionResult result = accountService.cancel(newKey(), account, lastTransactionOf(account));
         entityManager.flush();
 
-        assertThat(result.balance()).isEqualByComparingTo("1000");
+        assertThat(result.account().balance()).isEqualByComparingTo("1000");
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(account);
     }
@@ -91,10 +94,10 @@ class AccountCancelTest {
         String receiver = openWith("0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
 
-        AccountResult result = accountService.cancel(newKey(), sender, lastTransactionOf(sender));
+        TransactionResult result = accountService.cancel(newKey(), sender, lastTransactionOf(sender));
         entityManager.flush();
 
-        assertThat(result.accountNumber()).isEqualTo(sender);
+        assertThat(result.account().accountNumber()).isEqualTo(sender);
         assertThat(balanceOf(jdbcClient, sender)).isEqualTo("1000");
         assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("0");
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(sender, receiver);
@@ -273,5 +276,14 @@ class AccountCancelTest {
                 .param("id", originalTransactionId)
                 .query(String.class)
                 .list();
+    }
+
+    private UUID reversalOf(UUID originalTransactionId) {
+        return jdbcClient
+                .sql("SELECT public_id FROM journal_entries"
+                        + " WHERE reversal_of = (SELECT id FROM journal_entries WHERE public_id = :original)")
+                .param("original", originalTransactionId)
+                .query(UUID.class)
+                .single();
     }
 }

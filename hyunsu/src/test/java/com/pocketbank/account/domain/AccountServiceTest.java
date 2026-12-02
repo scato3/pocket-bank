@@ -15,12 +15,14 @@ import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -151,11 +153,15 @@ class AccountServiceTest {
     void 입금하면_잔액이_늘고_차변_현금_대변_고객예금_전표가_남는다() {
         String accountNumber = accountService.open("홍길동").accountNumber();
 
-        AccountResult result = accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
+        TransactionResult result = accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(result.balance()).isEqualByComparingTo("1000");
+        assertThat(result.account().balance()).isEqualByComparingTo("1000");
+        // 이번 거래(방금 남긴 전표)를 거래번호로 알려 준다. 내역을 다시 조회하지 않아도 취소할 수 있다
+        assertThat(result.transactionId()).isEqualTo(latestTransactionId());
+        assertThat(result.originalTransactionId()).isNull();
+        assertThat(result.postedAt()).isNotNull();
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1000");
         assertThat(journalLinesOf(accountNumber)).containsExactly("CASH:DEBIT:1000", "CUSTOMER_DEPOSIT:CREDIT:1000");
     }
@@ -239,11 +245,12 @@ class AccountServiceTest {
         String accountNumber = accountService.open("홍길동").accountNumber();
         accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
 
-        AccountResult result = accountService.withdraw(newKey(), accountNumber, new BigDecimal("300"));
+        TransactionResult result = accountService.withdraw(newKey(), accountNumber, new BigDecimal("300"));
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(result.balance()).isEqualByComparingTo("700");
+        assertThat(result.account().balance()).isEqualByComparingTo("700");
+        assertThat(result.transactionId()).isEqualTo(latestTransactionId());
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
         assertThat(journalLinesOf(accountNumber))
                 .containsExactly(
@@ -312,12 +319,13 @@ class AccountServiceTest {
         String to = accountService.open("김철수").accountNumber();
         accountService.deposit(newKey(), from, new BigDecimal("1000"));
 
-        AccountResult result = accountService.transfer(newKey(), from, to, new BigDecimal("300"));
+        TransactionResult result = accountService.transfer(newKey(), from, to, new BigDecimal("300"));
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(result.accountNumber()).isEqualTo(from); // 보내는 계좌의 결과를 돌려준다
-        assertThat(result.balance()).isEqualByComparingTo("700");
+        assertThat(result.account().accountNumber()).isEqualTo(from); // 보내는 계좌의 결과를 돌려준다
+        assertThat(result.transactionId()).isEqualTo(latestTransactionId());
+        assertThat(result.account().balance()).isEqualByComparingTo("700");
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("700");
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("300");
         assertThat(journalLinesOf(to)).containsExactly("CUSTOMER_DEPOSIT:DEBIT:300", "CUSTOMER_DEPOSIT:CREDIT:300");
@@ -749,6 +757,13 @@ class AccountServiceTest {
         return jdbcClient
                 .sql("SELECT COUNT(*) FROM journal_lines")
                 .query(Long.class)
+                .single();
+    }
+
+    private UUID latestTransactionId() {
+        return jdbcClient
+                .sql("SELECT public_id FROM journal_entries ORDER BY id DESC LIMIT 1")
+                .query(UUID.class)
                 .single();
     }
 }

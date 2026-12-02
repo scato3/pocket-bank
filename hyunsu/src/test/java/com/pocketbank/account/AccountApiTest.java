@@ -58,10 +58,10 @@ class AccountApiTest {
     void 정문으로_입금하면_잔액과_원장이_함께_커밋된다() {
         String accountNumber = accountApi.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        AccountResult result = accountApi.deposit(newKey(), accountNumber, new BigDecimal("1234"));
+        TransactionResult result = accountApi.deposit(newKey(), accountNumber, new BigDecimal("1234"));
 
-        assertThat(result.accountNumber()).isEqualTo(accountNumber);
-        assertThat(result.balance()).isEqualByComparingTo("1234");
+        assertThat(result.account().accountNumber()).isEqualTo(accountNumber);
+        assertThat(result.account().balance()).isEqualByComparingTo("1234");
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
         assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(1L);
     }

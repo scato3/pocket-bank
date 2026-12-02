@@ -29,6 +29,16 @@ public final class TestAccounts {
                     .param("no", accountNumber)
                     .query(Long.class)
                     .list();
+            // 멱등 기록도 지운다. 앱 계정은 지울 권한이 없다(V13). 결과 컬럼(V14)이 가리키는 전표 번호를 서브쿼리로 찾으므로
+            // 전표보다 먼저 지운다. 나중에 지우면 전표가 없어 못 찾고 기록이 조용히 남는다(이 트랜잭션은 FK 검사가 꺼져 있다)
+            jdbcClient
+                    .sql(
+                            "DELETE FROM idempotency_records WHERE account_number = :no OR result ->> 'accountNumber' = :no"
+                                    + " OR transaction_id IN (SELECT public_id FROM journal_entries WHERE id IN (:ids))"
+                                    + " OR original_transaction_id IN (SELECT public_id FROM journal_entries WHERE id IN (:ids))")
+                    .param("no", accountNumber)
+                    .param("ids", entryIds.isEmpty() ? List.of(-1L) : entryIds)
+                    .update();
             if (!entryIds.isEmpty()) {
                 jdbcClient
                         .sql("DELETE FROM journal_lines WHERE journal_entry_id IN (:ids)")
@@ -39,11 +49,6 @@ public final class TestAccounts {
                         .param("ids", entryIds)
                         .update();
             }
-            // 멱등 기록(레슨 9)도 지운다. 결과에 요청한 계좌번호가 들어 있다. 앱 계정은 지울 권한이 없다(V13)
-            jdbcClient
-                    .sql("DELETE FROM idempotency_records WHERE result ->> 'accountNumber' = :no")
-                    .param("no", accountNumber)
-                    .update();
             // 트리거를 다시 켜고 계좌를 지운다. replica 에서는 외래 키도 꺼져, 남은 원장 줄이 있어도 계좌가 지워지고 고아 줄이 남는다
             jdbcClient.sql("SET LOCAL session_replication_role = origin").update();
             jdbcClient

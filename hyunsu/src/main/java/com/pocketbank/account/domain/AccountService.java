@@ -2,6 +2,7 @@ package com.pocketbank.account.domain;
 
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.IdempotencyKey;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.account.domain.IdempotencyStore.Scope;
 import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
@@ -49,7 +50,7 @@ public class AccountService {
     // 키 선점·처리·결과 저장이 한 트랜잭션이다. 업무 오류면 함께 롤백돼 같은 키로 다시 오면 새로 처리한다
     // 잠금 순서: 멱등 키(선점) → 계좌. 같은 키의 뒤 요청은 선점에서 기다려 계좌 락까지 가지 않는다
     @Transactional
-    public AccountResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+    public TransactionResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
         return once(
                 Scope.DEPOSIT,
                 key,
@@ -58,7 +59,7 @@ public class AccountService {
     }
 
     @Transactional
-    public AccountResult withdraw(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+    public TransactionResult withdraw(IdempotencyKey key, String accountNumber, BigDecimal amount) {
         return once(
                 Scope.WITHDRAWAL,
                 key,
@@ -67,7 +68,7 @@ public class AccountService {
     }
 
     @Transactional
-    public AccountResult transfer(
+    public TransactionResult transfer(
             IdempotencyKey key, String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
         return once(
                 Scope.TRANSFER,
@@ -77,7 +78,7 @@ public class AccountService {
     }
 
     @Transactional
-    public AccountResult cancel(IdempotencyKey key, String accountNumber, UUID transactionNumber) {
+    public TransactionResult cancel(IdempotencyKey key, String accountNumber, UUID transactionNumber) {
         return once(
                 Scope.CANCEL,
                 key,
@@ -87,12 +88,12 @@ public class AccountService {
 
     // perform… 은 위 키 있는 메서드의 트랜잭션 안에서만 불린다. 같은 클래스 안에서 부르면 프록시를 거치지 않아,
     // 거기에 @Transactional 속성(readOnly 등)을 붙여도 조용히 무시된다
-    private AccountResult once(Scope scope, IdempotencyKey key, Record request, Supplier<AccountResult> work) {
-        Optional<AccountResult> replay = idempotencyStore.claim(scope, key.value(), request);
+    private TransactionResult once(Scope scope, IdempotencyKey key, Record request, Supplier<TransactionResult> work) {
+        Optional<TransactionResult> replay = idempotencyStore.claim(scope, key.value(), request);
         if (replay.isPresent()) {
             return replay.get();
         }
-        AccountResult result = work.get();
+        TransactionResult result = work.get();
         idempotencyStore.complete(scope, key.value(), result);
         return result;
     }
@@ -127,26 +128,28 @@ public class AccountService {
     // 트랜잭션이 없으면 조회가 끝난 계좌는 영속성 컨텍스트에서 떨어져 잔액 변경이 저장되지 않고, 이를 save 로 메우면
     // 그 save 가 따로 커밋돼 원장 저장이 실패해도 잔액만 늘어난다 (AccountServiceTest 가 두 경우 모두 확인)
     // 잠그고 읽는다. 락 없이 읽으면 동시 입금이 같은 잔액에 더해 한쪽 변경이 사라진다(AccountConcurrencyTest)
-    private AccountResult performDeposit(String accountNumber, BigDecimal amount) {
+    private TransactionResult performDeposit(String accountNumber, BigDecimal amount) {
         AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.deposit(amount);
-        journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
-        return toResult(account);
+        JournalEntryEntity entry =
+                journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
+        return toTransactionResult(entry, null, account);
     }
 
     // 트랜잭션과 락이 필요한 이유는 performDeposit 과 같다
-    private AccountResult performWithdrawal(String accountNumber, BigDecimal amount) {
+    private TransactionResult performWithdrawal(String accountNumber, BigDecimal amount) {
         AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.withdraw(amount);
-        journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
-        return toResult(account);
+        JournalEntryEntity entry =
+                journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
+        return toTransactionResult(entry, null, account);
     }
 
     // 두 계좌를 요청 방향이 아니라 계좌번호 순서로 잠근다. 요청 방향대로 잠그면 A→B 와 B→A 가 서로 상대가 쥔 락을
     // 기다려 데드락이 난다(재현 기록: docs/changes/06-transfer-2.md, 양방향 100건 중 82건 40P01)
     // 순서는 모든 거래가 같기만 하면 된다. 잠그기 전에는 id 를 모르니 유일한 계좌번호를 쓴다
     // 함정: 여러 계좌를 잠그는 곳은 모두 계좌번호 순서를 쓴다. id 순서는 계좌번호 순서와 다를 수 있어 섞으면 다시 데드락이 난다
-    private AccountResult performTransfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+    private TransactionResult performTransfer(String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
         if (fromAccountNumber.equals(toAccountNumber)) {
             throw new BusinessException(ErrorCode.SAME_ACCOUNT_TRANSFER);
         }
@@ -167,15 +170,16 @@ public class AccountService {
         // (재현 기록: docs/changes/08-account-status-5.md)
         dailyTransferLimit.check(sender.getId(), won, postedAt);
         receiver.deposit(won);
-        journalEntryRepository.save(JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, postedAt));
-        return toResult(sender);
+        JournalEntryEntity entry = journalEntryRepository.save(
+                JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, postedAt));
+        return toTransactionResult(entry, null, sender);
     }
 
     // 거래 취소(사용자 결정): 한국 날짜로 당일만, 전액. 이체는 보낸 계좌만 취소한다(받은 쪽이 되돌리면 남이 보낸 돈을 돌려보내는 일이 된다)
     // 잠금 순서: 원전표 → 관련 계좌(계좌번호 순서, transfer 와 같다). 이체 취소는 상대 계좌를 원전표에서 알아야 해 전표를 먼저 잠근다
     // 동시 취소는 원전표 잠금에서 줄을 서고, 뒤 요청은 REVERSED 를 읽어 거부된다. 전표를 잠그는 건 취소뿐이라 다른 거래와
     // 잠금 순서가 엇갈리지 않는다
-    private AccountResult performCancel(String accountNumber, UUID transactionNumber) {
+    private TransactionResult performCancel(String accountNumber, UUID transactionNumber) {
         JournalEntryEntity original = journalEntryRepository
                 .findForUpdateByPublicId(transactionNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND));
@@ -210,8 +214,8 @@ public class AccountService {
                 accounts.get(entry.getKey()).deposit(entry.getValue().getAmount());
             }
         }
-        journalEntryRepository.save(original.reverse(postedAt));
-        return toResult(accounts.get(accountNumber));
+        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(postedAt));
+        return toTransactionResult(reversal, original.getPublicId(), accounts.get(accountNumber));
     }
 
     // 원장 줄에는 계좌 id 만 있어(JournalLineEntity) 잠글 순서를 정하려고 계좌번호만 따로 읽는다
@@ -281,6 +285,12 @@ public class AccountService {
     }
 
     // 엔티티 getter 가 이 패키지 안에서만 보이므로 결과 객체로의 변환은 여기서 한다
+    private static TransactionResult toTransactionResult(
+            JournalEntryEntity entry, UUID originalTransactionId, AccountEntity account) {
+        return new TransactionResult(
+                entry.getPublicId(), originalTransactionId, entry.getPostedAt(), toResult(account));
+    }
+
     private static AccountResult toResult(AccountEntity account) {
         return new AccountResult(
                 account.getAccountNumber(),

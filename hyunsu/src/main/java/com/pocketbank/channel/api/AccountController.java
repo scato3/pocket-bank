@@ -5,6 +5,7 @@ import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.account.TransactionPage;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ApiResponse;
 import com.pocketbank.shared.ValidationCode.InvalidAccountNumber;
 import com.pocketbank.shared.ValidationCode.InvalidAmount;
@@ -57,32 +58,32 @@ class AccountController {
     }
 
     @PostMapping("/{accountNumber}/deposits")
-    ApiResponse<AccountResponse> deposit(
+    ApiResponse<TransactionResponse> deposit(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
             @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @Valid @RequestBody DepositRequest request) {
-        return ApiResponse.success(AccountResponse.from(
+        return ApiResponse.success(TransactionResponse.from(
                 accountApi.deposit(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
     // 인증이 없어 계좌번호만 알면 누구나 출금한다(레슨 22)
     @PostMapping("/{accountNumber}/withdrawals")
-    ApiResponse<AccountResponse> withdraw(
+    ApiResponse<TransactionResponse> withdraw(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
             @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @Valid @RequestBody WithdrawalRequest request) {
-        return ApiResponse.success(AccountResponse.from(
+        return ApiResponse.success(TransactionResponse.from(
                 accountApi.withdraw(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
     // 응답은 보내는 계좌의 결과다. 받는 사람의 이름·잔액은 보내는 사람에게 보여 줄 정보가 아니다
     // 인증이 없어 계좌번호만 알면 남의 돈을 옮길 수 있다(레슨 22)
     @PostMapping("/{accountNumber}/transfers")
-    ApiResponse<AccountResponse> transfer(
+    ApiResponse<TransactionResponse> transfer(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
             @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @Valid @RequestBody TransferRequest request) {
-        return ApiResponse.success(AccountResponse.from(accountApi.transfer(
+        return ApiResponse.success(TransactionResponse.from(accountApi.transfer(
                 new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
     }
 
@@ -112,11 +113,11 @@ class AccountController {
     // 같은 멱등키로 다시 보내면 첫 결과를 받는다. 다른 키로 같은 거래를 다시 취소하면 TRANSACTION_ALREADY_CANCELED 다
     // 인증이 없어 계좌번호와 거래번호만 알면 누구나 취소한다(레슨 22)
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
-    ApiResponse<AccountResponse> cancel(
+    ApiResponse<TransactionResponse> cancel(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
             @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
             @PathVariable UUID transactionId) {
-        return ApiResponse.success(AccountResponse.from(
+        return ApiResponse.success(TransactionResponse.from(
                 accountApi.cancel(new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
     }
 
@@ -185,6 +186,21 @@ class AccountController {
                     case CLOSED -> CLOSED;
                 };
             }
+        }
+    }
+
+    // 돈이 움직인 거래의 응답. 이번 거래번호로 내역을 다시 조회하지 않고도 거래를 확인·취소할 수 있다
+    // originalTransactionId 는 취소일 때만 있다(취소한 원거래). 거래번호가 생기기 전에 처리된 요청을 같은 멱등키로 다시 보내면
+    // transactionId·postedAt 이 null 이다
+    record TransactionResponse(
+            UUID transactionId, UUID originalTransactionId, Instant postedAt, AccountResponse account) {
+
+        static TransactionResponse from(TransactionResult result) {
+            return new TransactionResponse(
+                    result.transactionId(),
+                    result.originalTransactionId(),
+                    result.postedAt(),
+                    AccountResponse.from(result.account()));
         }
     }
 

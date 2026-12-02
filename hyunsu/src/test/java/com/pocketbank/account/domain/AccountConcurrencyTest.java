@@ -7,8 +7,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestAccounts;
-import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.IdempotencyKey;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
@@ -245,14 +245,15 @@ class AccountConcurrencyTest {
         committedAccounts.add(accountNumber);
         accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
         IdempotencyKey key = newKey();
-        ConcurrentLinkedQueue<AccountResult> results = new ConcurrentLinkedQueue<>();
+        ConcurrentLinkedQueue<TransactionResult> results = new ConcurrentLinkedQueue<>();
 
         List<Throwable> errors =
                 runConcurrently(() -> results.add(accountService.withdraw(key, accountNumber, new BigDecimal("3000"))));
 
         assertThat(errors).isEmpty();
-        assertThat(results).hasSize(REQUESTS).allSatisfy(result -> assertThat(result.balance())
-                .isEqualByComparingTo("7000"));
+        assertThat(results)
+                .hasSize(REQUESTS)
+                .allSatisfy(result -> assertThat(result.account().balance()).isEqualByComparingTo("7000"));
         assertThat(balance()).isEqualTo("7000");
         assertThat(entryCount("WITHDRAWAL")).isEqualTo(1L);
     }
@@ -271,6 +272,7 @@ class AccountConcurrencyTest {
 
         assertThat(accountService
                         .withdraw(key, accountNumber, new BigDecimal("3000"))
+                        .account()
                         .balance())
                 .isEqualByComparingTo("7000");
         assertThat(balance()).isEqualTo("7000");

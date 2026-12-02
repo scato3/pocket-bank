@@ -2,12 +2,12 @@ package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.pocketbank.TestAccounts;
+import com.pocketbank.TestIdempotencyKeys;
 import com.pocketbank.TestcontainersConfiguration;
-import com.pocketbank.account.AccountResult;
-import com.pocketbank.account.AccountStatus;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.account.domain.IdempotencyStore.Scope;
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -17,6 +17,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,28 +37,35 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Timeout(30)
 class IdempotencyStoreConcurrencyTest {
 
-    private static final AccountResult RESULT = new AccountResult(
-            "100-0000000001",
-            "홍길동",
-            new BigDecimal("1000"),
-            AccountStatus.ACTIVE,
-            Instant.parse("2026-12-01T00:00:00Z"));
-
     @Autowired
     IdempotencyStore idempotencyStore;
+
+    @Autowired
+    AccountService accountService;
+
+    // 결과의 거래번호는 원장 전표를 가리켜야 해서(FK) 실제로 커밋한 입금의 결과를 쓴다
+    String account;
+    TransactionResult result;
 
     @Autowired
     PlatformTransactionManager transactionManager;
 
     final List<String> usedKeys = new ArrayList<>();
 
-    // 앱 계정은 멱등 기록을 지울 수 없어(V13) 소유자 접속으로 지운다
+    @BeforeEach
+    void 커밋된_입금_만들기() {
+        account = accountService.open("홍길동").accountNumber();
+        result = accountService.deposit(TestIdempotencyKeys.newKey(), account, new BigDecimal("1000"));
+    }
+
+    // 앱 계정은 멱등 기록을 지울 수 없어(V13) 소유자 접속으로 지운다. 기록이 전표를 가리키므로(V14) 기록을 먼저 지운다
     @AfterEach
     void 커밋된_기록_지우기() {
         JdbcClient owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
         usedKeys.forEach(key -> owner.sql("DELETE FROM idempotency_records WHERE idempotency_key = :key")
                 .param("key", key)
                 .update());
+        TestAccounts.deleteAll(List.of(account));
     }
 
     @Test
@@ -71,10 +79,10 @@ class IdempotencyStoreConcurrencyTest {
                     .isEmpty();
             claimed.countDown();
             await(finish);
-            idempotencyStore.complete(Scope.DEPOSIT, key, RESULT);
+            idempotencyStore.complete(Scope.DEPOSIT, key, result);
         }));
         assertThat(claimed.await(10, TimeUnit.SECONDS)).as("앞 요청이 선점함").isTrue();
-        CompletableFuture<Optional<AccountResult>> second = CompletableFuture.supplyAsync(() ->
+        CompletableFuture<Optional<TransactionResult>> second = CompletableFuture.supplyAsync(() ->
                 inTransaction(() -> idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000"))));
 
         // 뒤 요청은 앞 트랜잭션이 끝나기 전에는 돌아오지 않는다(같은 키 INSERT 가 기다린다)
@@ -83,7 +91,7 @@ class IdempotencyStoreConcurrencyTest {
         finish.countDown();
 
         first.get(10, TimeUnit.SECONDS);
-        assertThat(second.get(10, TimeUnit.SECONDS)).contains(RESULT);
+        assertThat(second.get(10, TimeUnit.SECONDS)).contains(result);
     }
 
     @Test
@@ -102,12 +110,13 @@ class IdempotencyStoreConcurrencyTest {
                     status.setRollbackOnly();
                 }));
         assertThat(claimed.await(10, TimeUnit.SECONDS)).as("앞 요청이 선점함").isTrue();
-        CompletableFuture<Optional<AccountResult>> second = CompletableFuture.supplyAsync(() -> inTransaction(() -> {
-            Optional<AccountResult> claim =
-                    idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000"));
-            idempotencyStore.complete(Scope.DEPOSIT, key, RESULT);
-            return claim;
-        }));
+        CompletableFuture<Optional<TransactionResult>> second =
+                CompletableFuture.supplyAsync(() -> inTransaction(() -> {
+                    Optional<TransactionResult> claim =
+                            idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000"));
+                    idempotencyStore.complete(Scope.DEPOSIT, key, result);
+                    return claim;
+                }));
 
         Thread.sleep(500);
         assertThat(second).isNotDone();

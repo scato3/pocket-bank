@@ -6,8 +6,8 @@ import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.IdempotencyKey;
+import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
@@ -41,10 +41,12 @@ class AccountIdempotencyTest {
         String account = accountService.open("홍길동").accountNumber();
         IdempotencyKey key = newKey();
 
-        AccountResult first = accountService.deposit(key, account, new BigDecimal("1000"));
-        AccountResult retry = accountService.deposit(key, account, new BigDecimal("1000"));
+        TransactionResult first = accountService.deposit(key, account, new BigDecimal("1000"));
+        TransactionResult retry = accountService.deposit(key, account, new BigDecimal("1000"));
 
+        // 다시 보낸 요청은 첫 거래의 번호를 그대로 받는다. 새 번호면 클라이언트는 거래가 두 번 된 줄 안다
         assertThat(retry).isEqualTo(first);
+        assertThat(retry.transactionId()).isNotNull().isEqualTo(lastTransactionOf(account));
         assertThat(balance(account)).isEqualTo("1000");
         assertThat(ledgerLineCount(jdbcClient, account)).isEqualTo(1L);
     }
@@ -55,9 +57,9 @@ class AccountIdempotencyTest {
         IdempotencyKey key = newKey();
 
         accountService.withdraw(key, account, new BigDecimal("3000"));
-        AccountResult retry = accountService.withdraw(key, account, new BigDecimal("3000"));
+        TransactionResult retry = accountService.withdraw(key, account, new BigDecimal("3000"));
 
-        assertThat(retry.balance()).isEqualByComparingTo("7000");
+        assertThat(retry.account().balance()).isEqualByComparingTo("7000");
         assertThat(balance(account)).isEqualTo("7000");
     }
 
@@ -81,10 +83,11 @@ class AccountIdempotencyTest {
         UUID deposit = lastTransactionOf(account);
         IdempotencyKey key = newKey();
 
-        AccountResult first = accountService.cancel(key, account, deposit);
-        AccountResult retry = accountService.cancel(key, account, deposit);
+        TransactionResult first = accountService.cancel(key, account, deposit);
+        TransactionResult retry = accountService.cancel(key, account, deposit);
 
         assertThat(retry).isEqualTo(first);
+        assertThat(retry.originalTransactionId()).isEqualTo(deposit);
         assertThat(balance(account)).isEqualTo("0");
     }
 
