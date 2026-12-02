@@ -141,7 +141,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
 - 진행 (묶음 단위):
   - ✅ ① 원장 테이블 (`V3__create_journal.sql`: 전표 헤더 `journal_entries` + 분개 줄 `journal_lines`)
   - ✅ ②-a 원장 엔티티 (`JournalEntryEntity`, `JournalLineEntity`)
-  - ✅ ②-b 원장 저장소와 저장 테스트 (`JournalEntryRepository`: 저장·조회만 열고 삭제는 막음)
+  - ✅ ②-b 유휴·풀 대기 상한 (`idle_in_transaction_session_timeout=10s`, Hikari `connection-timeout` 3초·`validation-timeout` 1초. ②-a의 Hibernate 문구 비교 분기 제거: Spring이 타입으로 주는 시간 초과만 503, 풀 고갈·flush 마감 초과는 500 + Sentry)
+  - ⬜ 덜어내기 (외부 비판 반영, 사용자 결정): ⓐ 멱등 예전 형식(`readLegacy`·`result`·세 상태 CHECK·컬럼 GRANT) 제거 ⓑ Tomcat 밸브 3파일 제거 ⓒ `RejectReason`·`ValidationCode` 단순화 ⓓ Sentry 설정 실수 방어·커서 키 지우기·커서 정규형·이름 검증 줄이기
   - ✅ ③-a 입금 금액 규칙 (`AccountEntity.deposit`: 양수, 원 단위 정수, 입금 후 잔액 ≤ `NUMERIC(19,0)` 최댓값)
   - ✅ ③-b 입금 서비스 (`AccountService.deposit`: 잔액 변경과 원장 저장을 한 트랜잭션에. 재현: 원장 저장 실패 시 잔액만 늘어남)
   - ✅ ④-a 계정계 정문 (`AccountApi.deposit`)
@@ -306,7 +307,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ①-b HTTP 응답 계약 (`data = {transactionId, postedAt, originalTransactionId, account}`, 같은 경로에서 바꿈: 호환되지 않는 변경, 사용자 결정)
   - ✅ ①-c 멱등 결과를 정형 컬럼으로 (V14: 원장 `public_id` FK, 처음 결과 스냅샷 `posted_at`·`original_transaction_id`·계좌 다섯 칸(`balance_after`), 선점·예전 JSON·새 완료 세 상태 CHECK, 취소만 원거래 번호. 앱 계정은 선점 칸만 INSERT·새 컬럼만 UPDATE, `result`는 읽기만. 예전 JSON 분기는 보존·만료 키 정책이 정해진 뒤 제거)
   - ✅ ②-a 문장·트랜잭션 타임아웃 (`lock_timeout=3s` 유지, 접속 파라미터에 `statement_timeout=5s`, `spring.transaction.default-timeout: 10s`. 시간 초과 세 경로(`QueryTimeoutException`·`TransactionTimedOutException`·Hibernate 마감 초과 `JpaSystemException`)를 503 `SERVICE_BUSY`로, Sentry 안 보냄. 잔액·원장·멱등 기록 롤백 테스트)
-  - ⬜ ②-b `idle_in_transaction_session_timeout`, Hikari `connection-timeout`, 풀 고갈 응답
+  - ✅ ②-b 유휴·풀 대기 상한 (`idle_in_transaction_session_timeout=10s`, Hikari `connection-timeout` 3초·`validation-timeout` 1초. 원인 없는 풀 대기 초과만 503 `SERVICE_BUSY`, DB 다운·인증 실패(원인 있음)는 500 + Sentry)
   - ⬜ ③ 동시성 테스트 개선 (`Thread.sleep(500)` 제거, DB 세션 PID와 `pg_stat_activity`·`pg_blocking_pids`로 실제 대기 확인)
   - ⬜ ④ 운영 코드의 레슨 번호·사용자 결정·진행 이력 주석을 문서로 옮김(업무 규칙·설계 근거·동시성 불변식은 유지)
 

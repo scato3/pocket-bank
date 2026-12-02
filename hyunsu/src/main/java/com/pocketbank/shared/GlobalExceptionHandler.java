@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import org.hibernate.TransactionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -18,7 +17,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.orm.jpa.JpaSystemException;
 import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
@@ -60,28 +58,16 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return json(code.status(), ApiResponse.failure(code));
     }
 
-    // DB 시간 초과는 세 모양으로 온다(DbTimeoutTest 가 확인). 처리기가 없으면 500 으로 Sentry 에 간다
+    // Spring 이 타입으로 알려 주는 DB 시간 초과만 503 으로 답한다(DbTimeoutTest 가 확인)
     //   문장 상한(statement_timeout)이나 마감까지 남은 시간으로 끊긴 문장: QueryTimeoutException(57014)
     //   마감이 지난 뒤 Spring 이 거는 문장(JdbcClient, 저장소 쿼리): TransactionTimedOutException
-    //   마감이 지난 뒤 Hibernate 가 직접 보내는 문장(커밋 flush 등): 아래 handleJpaSystem
-    // 한 번은 혼잡이라 WARN 이다. 계속 나면 DB 장애인데, 지금은 이 로그 말고 알림이 없다
+    // 마감이 지난 뒤 Hibernate 가 직접 보내는 문장(커밋 flush)과 커넥션 풀 대기 초과는 전용 타입이 없어 500 + Sentry 로 둔다.
+    // 라이브러리의 예외 문구나 내부 구현으로 가려내지 않는다
     @ExceptionHandler({QueryTimeoutException.class, TransactionTimedOutException.class})
     ResponseEntity<Object> handleDbTimeout(Exception e) {
         log.warn("db timeout: {}", e.getClass().getSimpleName());
         ErrorCode code = ErrorCode.SERVICE_BUSY;
         return json(code.status(), ApiResponse.failure(code));
-    }
-
-    // Hibernate 는 마감 초과에 전용 예외가 없어 범용 TransactionException 에 메시지로만 알린다(커밋 실패 등도 같은 타입이다)
-    // 그래서 메시지까지 본다. Hibernate 를 올려 문구가 바뀌면 DbTimeoutTest 가 실패한다
-    @ExceptionHandler(JpaSystemException.class)
-    ResponseEntity<Object> handleJpaSystem(JpaSystemException e) {
-        if (e.getCause() instanceof TransactionException cause
-                && cause.getMessage() != null
-                && cause.getMessage().contains("timeout expired")) {
-            return handleDbTimeout(e);
-        }
-        return handleUnexpected(e);
     }
 
     // 처리기가 없으면 예외가 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다

@@ -7,11 +7,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.IdempotencyKey;
+import com.zaxxer.hikari.HikariDataSource;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import org.hibernate.TransactionException;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +51,9 @@ class DbTimeoutTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    @Autowired
+    DataSource dataSource;
+
     // 트리거는 앱 계정 권한으로 만들 수 없어 소유자로 접속한다. 컨테이너가 뜬 뒤에 만든다
     JdbcClient owner;
 
@@ -75,6 +81,41 @@ class DbTimeoutTest {
     void 풀_커넥션에_문장_실행_상한이_걸려_있다() {
         assertThat(jdbcClient.sql("SHOW statement_timeout").query(String.class).single())
                 .isEqualTo("5s");
+    }
+
+    // 트랜잭션을 연 채 문장을 보내지 않으면(자바 코드가 멈춤) 트랜잭션 상한도 끊지 못한다. 그때는 DB 가 세션을 끊어 락을 푼다
+    @Test
+    void 풀_커넥션에_트랜잭션_중_유휴_상한이_걸려_있다() {
+        assertThat(jdbcClient
+                        .sql("SHOW idle_in_transaction_session_timeout")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("10s");
+    }
+
+    // 풀이 바닥나면 기본값(30초) 대신 상한(3초)만 기다리고 실패한다(응답은 500). 감싸는 예외는 첫 문장을 보내는 쪽에 따라 달라
+    // 원인으로 확인한다
+    @Test
+    void 커넥션_풀이_바닥나면_상한만큼만_기다리고_실패한다() throws Exception {
+        HikariDataSource pool = (HikariDataSource) dataSource;
+        List<Connection> held = new ArrayList<>();
+        try {
+            for (int i = 0; i < pool.getMaximumPoolSize(); i++) {
+                held.add(pool.getConnection());
+            }
+            long startedAt = System.nanoTime();
+
+            assertThatThrownBy(() -> accountService.deposit(newKey(), accountNumber, new BigDecimal("1000")))
+                    .rootCause()
+                    .isInstanceOf(SQLTransientConnectionException.class);
+
+            assertThat(Duration.ofNanos(System.nanoTime() - startedAt))
+                    .isBetween(Duration.ofMillis(2500), Duration.ofSeconds(8));
+        } finally {
+            for (Connection connection : held) {
+                connection.close();
+            }
+        }
     }
 
     @Test
@@ -120,8 +161,7 @@ class DbTimeoutTest {
     }
 
     // 커밋할 때 Hibernate 가 보내는 원장 INSERT 는 마감이 이미 지났으면 보내기 전에 Hibernate 가 막는다
-    // 전용 예외 타입이 없어 범용 예외에 메시지로만 구분된다. 처리기(GlobalExceptionHandler)가 이 모양을 503 으로 보낸다
-    // Hibernate 를 올려 모양이 바뀌면 이 테스트가 실패한다
+    // 전용 예외 타입이 없어 응답은 500 이다. 여기서는 롤백만 본다
     @Test
     void 커밋_전에_마감이_지나면_Hibernate가_막고_모두_롤백된다() {
         IdempotencyKey key = newKey();
@@ -132,10 +172,7 @@ class DbTimeoutTest {
                     accountService.withdraw(key, accountNumber, SLOW_AMOUNT);
                     pauseJava(Duration.ofMillis(1300));
                 }))
-                .isInstanceOf(JpaSystemException.class)
-                .cause()
-                .isInstanceOf(TransactionException.class)
-                .hasMessageContaining("timeout expired");
+                .isInstanceOf(JpaSystemException.class);
 
         assertRolledBack(key);
     }

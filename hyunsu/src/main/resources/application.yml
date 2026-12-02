@@ -18,12 +18,19 @@ spring:
       # SET 이 되돌아간다(확인: SHOW lock_timeout 이 0)
       # statement_timeout: 락이 아닌 이유(느린 디스크·인덱스)로 문장 하나가 멈추면 lock_timeout 이 걸리지 않아, 그 거래가 계좌 락과
       # 커넥션을 끝없이 쥔다. 락 대기도 문장 시간에 들어가 lock_timeout 보다 길게 둔다. 짧으면 락 대기가 409 대신 문장 초과로 끝난다
+      # idle_in_transaction_session_timeout: 트랜잭션을 연 채 문장을 보내지 않으면 트랜잭션 상한도 끊지 못한다(다음 문장에서만 잰다).
+      # 넘기면 DB 가 세션을 끊어 락을 푼다. 트랜잭션 상한(default-timeout)보다 짧으면 상한 안의 정상 거래도 끊겨 그 이상으로 둔다
       data-source-properties:
-        options: "-c lock_timeout=3s -c statement_timeout=5s"
+        options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s"
+      # 풀이 바닥났을 때 커넥션을 기다리는 상한(ms). 기본 30초면 요청이 30초를 묶여 있다가 실패한다
+      connection-timeout: 3000
+      # 빌려줄 커넥션이 살아 있는지 확인하는 상한(ms). 기본 5초가 위 상한보다 길면 네트워크가 반쯤 끊겼을 때 대기가 8초까지 는다
+      # (HikariCP 7.0.2 는 이 순서를 검사하지 않는다)
+      validation-timeout: 1000
 
   transaction:
     # 문장마다 상한 안이어도 문장이 여럿이면 트랜잭션이 길어진다. 마감까지 남은 시간을 다음 문장의 실행 상한으로 건다(DbTimeoutTest)
-    # 문장을 보내지 않는 동안(자바 코드에서 멈춤)은 끊지 못한다
+    # 문장을 보내지 않는 동안(자바 코드에서 멈춤)은 끊지 못한다. 그 빈자리는 위 idle_in_transaction_session_timeout
     default-timeout: 10s
 
   flyway:
