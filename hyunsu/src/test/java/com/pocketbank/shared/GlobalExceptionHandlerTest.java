@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.Map;
+import org.hibernate.TransactionException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
@@ -15,12 +17,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.jpa.JpaSystemException;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -97,6 +102,45 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void DB_시간_초과는_503_SERVICE_BUSY이고_다시_시도하라고_안내한다() {
+        for (String kind : new String[] {"query-timeout", "transaction-timeout", "hibernate-timeout"}) {
+            MvcTestResult result = mockMvc.get()
+                    .uri("/test/accounts/{no}/{kind}", ACCOUNT_NUMBER, kind)
+                    .exchange();
+
+            assertThat(result)
+                    .hasStatus(HttpStatus.SERVICE_UNAVAILABLE)
+                    .hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON);
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("SERVICE_BUSY");
+            assertThat(result).bodyJson().extractingPath("$.data").isNull();
+            assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
+        }
+    }
+
+    @Test
+    void DB_시간_초과는_Sentry로_보내지_않는다() {
+        ErrorReporter reporter = mock(ErrorReporter.class);
+        GlobalExceptionHandler handler = new GlobalExceptionHandler(reporter);
+
+        handler.handleDbTimeout(new QueryTimeoutException("SELECT 1"));
+        handler.handleDbTimeout(new TransactionTimedOutException("deadline"));
+        handler.handleJpaSystem(hibernateTimeoutException());
+
+        verifyNoInteractions(reporter);
+    }
+
+    // 같은 Hibernate 예외 타입이라도 시간 초과가 아니면 예상 못 한 오류다
+    @Test
+    void Hibernate_트랜잭션_오류가_시간_초과가_아니면_500이다() {
+        MvcTestResult result = mockMvc.get()
+                .uri("/test/accounts/{no}/hibernate-other", ACCOUNT_NUMBER)
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("INTERNAL_ERROR");
+    }
+
+    @Test
     void 요청_검증_오류는_400_INVALID_REQUEST() {
         MvcTestResult result = mockMvc.post()
                 .uri("/test/accounts/{no}", ACCOUNT_NUMBER)
@@ -155,6 +199,11 @@ class GlobalExceptionHandlerTest {
         assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("INTERNAL_ERROR");
     }
 
+    // 실제 커밋 전 마감 초과(DbTimeoutTest)에서 Spring 이 던지는 모양
+    static JpaSystemException hibernateTimeoutException() {
+        return new JpaSystemException(new TransactionException("Transaction timeout expired"));
+    }
+
     @RestController
     static class FailingController {
 
@@ -171,6 +220,27 @@ class GlobalExceptionHandlerTest {
         void lockTimeout(@PathVariable String no) {
             throw new CannotAcquireLockException(
                     "SELECT ... FROM accounts WHERE account_number = '" + no + "' for no key update");
+        }
+
+        // 실제 시간 초과(DbTimeoutTest)에서 Spring 이 던지는 예외와 같은 종류
+        @GetMapping("/test/accounts/{no}/query-timeout")
+        void queryTimeout(@PathVariable String no) {
+            throw new QueryTimeoutException("UPDATE accounts SET balance = ... WHERE account_number = '" + no + "'");
+        }
+
+        @GetMapping("/test/accounts/{no}/transaction-timeout")
+        void transactionTimeout(@PathVariable String no) {
+            throw new TransactionTimedOutException("Transaction timed out: deadline was " + no);
+        }
+
+        @GetMapping("/test/accounts/{no}/hibernate-timeout")
+        void hibernateTimeout(@PathVariable String no) {
+            throw hibernateTimeoutException();
+        }
+
+        @GetMapping("/test/accounts/{no}/hibernate-other")
+        void hibernateOther(@PathVariable String no) {
+            throw new JpaSystemException(new TransactionException("Unable to commit against JDBC Connection"));
         }
 
         @GetMapping("/test/accounts/{no}/business-error")

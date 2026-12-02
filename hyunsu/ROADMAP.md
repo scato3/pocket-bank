@@ -305,7 +305,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ①-a 거래 결과에 거래번호 (`TransactionResult`가 `AccountResult`를 감쌈, 취소는 역분개·원거래 번호 구분, 멱등 기록은 `TransactionResult` 그대로 저장(버전 칸 없음), 예전 형식은 거래번호 없이 + WARN. 예전 형식 분기는 멱등 기록 보존 기간과 만료된 키의 처리 정책이 정해진 뒤에 지운다. 멱등 기록은 금융 거래의 중복 실행을 막는 기록이다)
   - ✅ ①-b HTTP 응답 계약 (`data = {transactionId, postedAt, originalTransactionId, account}`, 같은 경로에서 바꿈: 호환되지 않는 변경, 사용자 결정)
   - ✅ ①-c 멱등 결과를 정형 컬럼으로 (V14: 원장 `public_id` FK, 처음 결과 스냅샷 `posted_at`·`original_transaction_id`·계좌 다섯 칸(`balance_after`), 선점·예전 JSON·새 완료 세 상태 CHECK, 취소만 원거래 번호. 앱 계정은 선점 칸만 INSERT·새 컬럼만 UPDATE, `result`는 읽기만. 예전 JSON 분기는 보존·만료 키 정책이 정해진 뒤 제거)
-  - ⬜ ② DB·트랜잭션 타임아웃 (`lock_timeout` 유지, `statement_timeout`·트랜잭션 타임아웃·`idle_in_transaction_session_timeout`·HikariCP, 타임아웃별 예외 매핑과 롤백 테스트)
+  - ✅ ②-a 문장·트랜잭션 타임아웃 (`lock_timeout=3s` 유지, 접속 파라미터에 `statement_timeout=5s`, `spring.transaction.default-timeout: 10s`. 시간 초과 세 경로(`QueryTimeoutException`·`TransactionTimedOutException`·Hibernate 마감 초과 `JpaSystemException`)를 503 `SERVICE_BUSY`로, Sentry 안 보냄. 잔액·원장·멱등 기록 롤백 테스트)
+  - ⬜ ②-b `idle_in_transaction_session_timeout`, Hikari `connection-timeout`, 풀 고갈 응답
   - ⬜ ③ 동시성 테스트 개선 (`Thread.sleep(500)` 제거, DB 세션 PID와 `pg_stat_activity`·`pg_blocking_pids`로 실제 대기 확인)
   - ⬜ ④ 운영 코드의 레슨 번호·사용자 결정·진행 이력 주석을 문서로 옮김(업무 규칙·설계 근거·동시성 불변식은 유지)
 

@@ -40,6 +40,9 @@ public enum ErrorCode {
     // 같은 계좌의 다른 거래와 겹쳐 처리하지 못했다. 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다
     // 여러 트랜잭션으로 나뉘는 흐름(지급 보류 → 송금 등)에서는 앞 단계가 커밋됐을 수 있어 이 코드로 재시도를 안내하지 않는다
     CONCURRENT_TRANSACTION(HttpStatus.CONFLICT, "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"),
+    // DB 가 정해 둔 시간 안에 답하지 못했다(문장·트랜잭션 상한). 다른 거래와 겹친 게 아니라 409 와 나눈다
+    // 트랜잭션 하나가 통째로 롤백돼 다시 보내도 된다. 이유는 CONCURRENT_TRANSACTION 과 같다
+    SERVICE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 발생했습니다");
 
     private final HttpStatus status;
