@@ -142,7 +142,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ① 원장 테이블 (`V3__create_journal.sql`: 전표 헤더 `journal_entries` + 분개 줄 `journal_lines`)
   - ✅ ②-a 원장 엔티티 (`JournalEntryEntity`, `JournalLineEntity`)
   - ✅ ②-b 유휴·풀 대기 상한 (`idle_in_transaction_session_timeout=10s`, Hikari `connection-timeout` 3초·`validation-timeout` 1초. ②-a의 Hibernate 문구 비교 분기 제거: Spring이 타입으로 주는 시간 초과만 503, 풀 고갈·flush 마감 초과는 500 + Sentry)
-  - ⬜ 덜어내기 (외부 비판 반영, 사용자 결정): ✅ⓐ 멱등 예전 형식 제거(V15: `result`·세 상태 CHECK → 두 상태, `readLegacy` 삭제. 열 단위 GRANT는 검토 후 유지) ⓑ Tomcat 밸브 3파일 제거 ⓒ `RejectReason`·`ValidationCode` 단순화 ⓓ Sentry 설정 실수 방어·커서 키 지우기·커서 정규형·이름 검증 줄이기
+  - ⬜ 덜어내기 (외부 비판 반영, 사용자 결정): ✅ⓐ 멱등 예전 형식 제거(V15: `result`·세 상태 CHECK → 두 상태, `readLegacy` 삭제. 열 단위 GRANT는 검토 후 유지) ✅ⓑ Tomcat 밸브 3파일 제거(`HttpErrorCodeMapper`는 처리기 안으로) ⓒ `RejectReason`·`ValidationCode` 단순화(+ 처리기 `failure(ErrorCode)`) ⓓ Sentry 설정 실수 방어·커서 키 지우기·커서 정규형·이름 검증 줄이기(+ 컨트롤러 `@Size(max = 50)` 제거) ⓔ 테스트 반복 정리 한 묶음(`10-repetition-survey.md` 1~7)
   - ✅ ③-a 입금 금액 규칙 (`AccountEntity.deposit`: 양수, 원 단위 정수, 입금 후 잔액 ≤ `NUMERIC(19,0)` 최댓값)
   - ✅ ③-b 입금 서비스 (`AccountService.deposit`: 잔액 변경과 원장 저장을 한 트랜잭션에. 재현: 원장 저장 실패 시 잔액만 늘어남)
   - ✅ ④-a 계정계 정문 (`AccountApi.deposit`)
@@ -284,7 +284,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ① JSON 타입 강제 변환 끄기 (`StrictJsonConfig`: 스칼라 변환 끄기 + 문자열 필드의 숫자·불리언 입력 실패, 400 `INVALID_REQUEST`)
   - ✅ ②-a 검증 오류 코드 통일 (`ValidationCode` payload: 금액 0·음수 → `INVALID_AMOUNT`, 이름 빈 값·길이 초과 → `INVALID_OWNER_NAME`, 없는 값·섞임 → `INVALID_REQUEST`)
   - ✅ ②-b 계좌번호 입력 검증 (복합 제약 `@ValidAccountNumber`: `@Size(1~20, DB 컬럼 길이)` + `@Pattern("[0-9]+(?:-[0-9]+)*")` + `@ReportAsSingleViolation`, payload는 쓰는 곳에서. 경로 8곳·받는 계좌번호(`@NotNull`) 같은 정책, 아니면 400 `INVALID_ACCOUNT_NUMBER`, 계정계 미호출. 신규 발급 규칙은 `domain.AccountNumber`만 관리하고 조회 때 강제하지 않는다)
-  - ✅ ②-c Tomcat이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON (호스트 오류 밸브를 `JsonErrorReportValve`로, 상태 → 코드 매핑은 `HttpErrorCodeMapper`로 스프링과 공유. 범위 밖: Boot `/error`, 인증·인가 오류, Tomcat 수준 traceId)
+  - ~~②-c Tomcat이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 `ApiResponse` JSON~~ → 덜어내기 ⓑ에서 철회(정상 클라이언트가 보내지 않는 요청이고 Tomcat 내부 구현에 묶였다. 기본 400 HTML로 둔다)
   - ✅ ③-a 요청 추적 ID (`TraceIdFilter`: MDC + 모든 응답 `X-Trace-Id` + 500 본문 같은 값, 로그 줄마다 `[traceId]`)
   - ✅ ③-b 거부 사유 로그 (`BusinessException` 내부 사유는 `RejectReason` enum(사유가 자기 `ErrorCode`를 가짐, 기본 `UNSPECIFIED`, 응답 미노출), 요청 검증 위반의 필드·제약 이름, 형식 오류는 예외 클래스 이름, 입력값 제외, 거부 한 건에 INFO 한 줄)
   - ✅ ④-a Sentry 도입 (`sentry-spring-boot-4-starter` 8.64.0, DSN이 없으면 전송 안 함. 예상 못 한 오류만 `GlobalExceptionHandler`가 직접 보냄. `SentryEventScrubber`: 예외 메시지·원인 체인 메시지 제거, 요청은 메서드·경로 패턴만, Breadcrumb·user 제거, 성능 추적 트랜잭션 차단. 추적 ID 태그. 검토 범위(사용자 지정): 500 예외의 메시지, 원인 예외, 요청 정보, Breadcrumb)

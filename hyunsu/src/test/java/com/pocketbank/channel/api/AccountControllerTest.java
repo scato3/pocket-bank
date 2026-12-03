@@ -8,7 +8,6 @@ import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.shared.RejectReason;
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -721,50 +720,6 @@ class AccountControllerTest {
                     account, Map.of("toAccountNumber", toAccountNumber, "amount", 100), 400, "INVALID_ACCOUNT_NUMBER");
         }
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
-    }
-
-    // 스프링까지 오지 않고 Tomcat 이 먼저 막는 요청(경로의 NUL·깨진 UTF-8)도 같은 ApiResponse 형식이다(레슨 10 통과 기준)
-    // 전에는 Tomcat 의 HTML 오류 페이지(서버 이름·버전이 든)가 나갔다
-    @ParameterizedTest
-    @ValueSource(strings = {"/api/accounts/100-%00/transactions", "/api/accounts/100-%FF%FE/transactions"})
-    void Tomcat이_막는_잘못된_경로도_400_INVALID_REQUEST_JSON이다(String rawPath) {
-        String body = restTestClient
-                .get()
-                .uri(URI.create(rawPath))
-                .exchange()
-                .expectStatus()
-                .isBadRequest()
-                .expectHeader()
-                .contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
-                .expectBody(String.class)
-                .returnResult()
-                .getResponseBody();
-
-        assertThat(JsonPath.<String>read(body, "$.code")).isEqualTo("INVALID_REQUEST");
-        assertThat(body).doesNotContainIgnoringCase("tomcat");
-    }
-
-    @Test
-    void Tomcat_오류와_스프링_MVC_오류의_응답_구조가_같다() {
-        // 클라이언트는 어디서 거절됐는지 몰라도 같은 모양으로 읽는다
-        String tomcat = restTestClient
-                .get()
-                .uri(URI.create("/api/accounts/100-%00/transactions"))
-                .exchange()
-                .expectBody(String.class)
-                .returnResult()
-                .getResponseBody();
-        String spring = expectTransactions("abc", "", 400, "INVALID_ACCOUNT_NUMBER");
-
-        Map<String, Object> tomcatJson = JsonPath.read(tomcat, "$");
-        Map<String, Object> springJson = JsonPath.read(spring, "$");
-        // JSON 키 순서는 계약이 아니라 집합으로 본다
-        assertThat(tomcatJson.keySet()).containsExactlyInAnyOrderElementsOf(springJson.keySet());
-        for (Map<String, Object> json : List.of(tomcatJson, springJson)) {
-            assertThat(json.get("code")).isInstanceOf(String.class);
-            assertThat(json.get("message")).isInstanceOf(String.class);
-            assertThat(json.get("data")).isNull();
-        }
     }
 
     // 요청마다 추적 ID 를 만들어 응답 헤더(X-Trace-Id)로 준다(레슨 10 사용자 결정: 모든 응답). 고객 문의 때 로그를 찾는 열쇠다

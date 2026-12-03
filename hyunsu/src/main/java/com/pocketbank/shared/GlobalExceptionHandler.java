@@ -165,7 +165,16 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "request rejected status={} exception={}",
                 statusCode.value(),
                 ex.getClass().getSimpleName());
-        return json(statusCode, headers, ApiResponse.failure(HttpErrorCodeMapper.toErrorCode(statusCode)));
+        return json(statusCode, headers, ApiResponse.failure(codeOfStatus(statusCode)));
+    }
+
+    // 따로 코드를 정하지 않은 4xx(415·406 등)는 HTTP 상태는 그대로 두고 code 만 INVALID_REQUEST 로 묶는다
+    private static ErrorCode codeOfStatus(HttpStatusCode statusCode) {
+        return switch (statusCode.value()) {
+            case 404 -> ErrorCode.NOT_FOUND;
+            case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
+            default -> ErrorCode.INVALID_REQUEST;
+        };
     }
 
     // 응답에는 고정 문구만 싣는다. 예외 메시지에 SQL·내부 값이 들어 있을 수 있다
