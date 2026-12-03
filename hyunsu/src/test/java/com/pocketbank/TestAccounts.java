@@ -33,7 +33,7 @@ public final class TestAccounts {
             // 전표보다 먼저 지운다. 나중에 지우면 전표가 없어 못 찾고 기록이 조용히 남는다(이 트랜잭션은 FK 검사가 꺼져 있다)
             jdbcClient
                     .sql(
-                            "DELETE FROM idempotency_records WHERE account_number = :no OR result ->> 'accountNumber' = :no"
+                            "DELETE FROM idempotency_records WHERE account_number = :no"
                                     + " OR transaction_id IN (SELECT public_id FROM journal_entries WHERE id IN (:ids))"
                                     + " OR original_transaction_id IN (SELECT public_id FROM journal_entries WHERE id IN (:ids))")
                     .param("no", accountNumber)

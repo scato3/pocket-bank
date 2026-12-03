@@ -5,24 +5,16 @@ import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.pocketbank.TestcontainersConfiguration;
-import com.pocketbank.account.AccountResult;
-import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.account.domain.IdempotencyStore.Scope;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
@@ -50,9 +42,6 @@ class IdempotencyStoreTest {
     TransactionResult transfer;
     TransactionResult cancel;
 
-    // V14 이전 모양으로 넣은 행. 앱 계정은 result 를 넣을 수 없어 소유자 접속으로 넣고, 그래서 커밋돼 따로 지운다
-    final List<String> legacyKeys = new ArrayList<>();
-
     @BeforeEach
     void 원장에_입금_이체_취소를_남긴다() {
         String account = accountService.open("홍길동").accountNumber();
@@ -61,13 +50,6 @@ class IdempotencyStoreTest {
         transfer = accountService.transfer(newKey(), account, receiver, new BigDecimal("300"));
         TransactionResult second = accountService.deposit(newKey(), account, new BigDecimal("700"));
         cancel = accountService.cancel(newKey(), account, second.transactionId());
-    }
-
-    @AfterEach
-    void 넣은_예전_기록_지우기() {
-        legacyKeys.forEach(key -> owner().sql("DELETE FROM idempotency_records WHERE idempotency_key = :key")
-                .param("key", key)
-                .update());
     }
 
     @Test
@@ -87,13 +69,13 @@ class IdempotencyStoreTest {
     }
 
     @Test
-    void 결과는_정형_컬럼에만_저장하고_JSON_칸은_비워_둔다() {
+    void 결과는_정형_컬럼에_저장한다() {
         idempotencyStore.claim(Scope.DEPOSIT, "key-3", REQUEST);
         idempotencyStore.complete(Scope.DEPOSIT, "key-3", deposit);
 
         assertThat(jdbcClient
                         .sql(
-                                "SELECT result IS NULL AND transaction_id = :id AND balance_after = 1000"
+                                "SELECT transaction_id = :id AND balance_after = 1000"
                                         + " AND account_status = 'ACTIVE' FROM idempotency_records WHERE idempotency_key = 'key-3'")
                         .param("id", deposit.transactionId())
                         .query(Boolean.class)
@@ -156,7 +138,11 @@ class IdempotencyStoreTest {
     @Test
     void 결과_없이_남은_기록은_서버_오류다() {
         // 선점과 결과 채우기는 같은 트랜잭션이라 정상이면 생기지 않는다. 생겼다면 버그라 처리하지도 재생하지도 않는다
-        insertLegacy(Scope.DEPOSIT, "key-7", null);
+        jdbcClient
+                .sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, created_at)"
+                        + " VALUES ('DEPOSIT', 'key-7', :hash, now())")
+                .param("hash", IdempotencyStore.hash(REQUEST))
+                .update();
 
         assertThatThrownBy(() -> idempotencyStore.claim(Scope.DEPOSIT, "key-7", REQUEST))
                 .isInstanceOf(IllegalStateException.class);
@@ -196,51 +182,12 @@ class IdempotencyStoreTest {
     }
 
     @Test
-    void 거래번호나_거래_시각이_없는_결과는_DB가_거부한다() {
-        idempotencyStore.claim(Scope.DEPOSIT, "key-11", REQUEST);
-
-        assertThatThrownBy(() -> idempotencyStore.complete(
-                        Scope.DEPOSIT,
-                        "key-11",
-                        new TransactionResult(deposit.transactionId(), null, null, deposit.account())))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
-
-    @Test
-    void V14_이전_JSON_기록은_계좌_결과만_돌려준다() {
-        // V14 이전에는 계좌 결과(AccountResult)만 JSON 으로 저장했다. 같은 키로 다시 온 요청이 500 이 되면 안 된다
-        insertLegacy(
-                Scope.DEPOSIT,
-                "key-12",
-                "{\"accountNumber\":\"100-0000000001\",\"ownerName\":\"홍길동\",\"balance\":1000,"
-                        + "\"status\":\"ACTIVE\",\"openedAt\":\"2026-12-01T00:00:00Z\"}");
-
-        assertThat(idempotencyStore.claim(Scope.DEPOSIT, "key-12", REQUEST))
-                .contains(new TransactionResult(
-                        null,
-                        null,
-                        null,
-                        new AccountResult(
-                                "100-0000000001",
-                                "홍길동",
-                                new BigDecimal("1000"),
-                                AccountStatus.ACTIVE,
-                                Instant.parse("2026-12-01T00:00:00Z"))));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"[]", "\"x\"", "{\"unknown\":1}", "{\"accountNumber\":\"100-0000000001\"}"})
-    void 알아볼_수_없는_예전_JSON_기록은_돌려주지_않고_서버_오류다(String stored) {
-        // 모르는 필드를 무시하는 mapper 라 그냥 읽으면 빈 결과가 조용히 응답으로 나간다
-        insertLegacy(Scope.DEPOSIT, "key-13", stored);
-
-        assertThatThrownBy(() -> idempotencyStore.claim(Scope.DEPOSIT, "key-13", REQUEST))
-                .isInstanceOf(IllegalStateException.class);
-    }
-
-    @Test
-    void 거래_결과에는_계좌가_반드시_있다() {
+    void 거래_결과에는_거래번호_거래_시각_계좌가_반드시_있다() {
         assertThatThrownBy(() -> new TransactionResult(deposit.transactionId(), null, deposit.postedAt(), null))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new TransactionResult(null, null, deposit.postedAt(), deposit.account()))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new TransactionResult(deposit.transactionId(), null, null, deposit.account()))
                 .isInstanceOf(NullPointerException.class);
     }
 
@@ -257,22 +204,6 @@ class IdempotencyStoreTest {
         // 값을 더하고 ck_idempotency_records_scope 마이그레이션을 빠뜨리면 여기서 잡힌다
         assertThat(idempotencyStore.claim(scope, "key-14", new Deposit("100-0000000001", "1")))
                 .isEmpty();
-    }
-
-    private void insertLegacy(Scope scope, String key, String result) {
-        legacyKeys.add(key);
-        owner().sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, result, created_at)"
-                        + " VALUES (:scope, :key, :hash, CAST(:result AS JSONB), :createdAt)")
-                .param("scope", scope.name())
-                .param("key", key)
-                .param("hash", IdempotencyStore.hash(REQUEST))
-                .param("result", result)
-                .param("createdAt", OffsetDateTime.now())
-                .update();
-    }
-
-    private static JdbcClient owner() {
-        return JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
     }
 
     // 테스트용 요청 내용. 실제 작업별 record 는 서비스에 둔다

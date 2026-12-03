@@ -190,8 +190,7 @@ class AccountController {
     }
 
     // 돈이 움직인 거래의 응답. 이번 거래번호로 내역을 다시 조회하지 않고도 거래를 확인·취소할 수 있다
-    // originalTransactionId 는 취소일 때만 있다(취소한 원거래). 거래번호가 생기기 전에 처리된 요청을 같은 멱등키로 다시 보내면
-    // transactionId·postedAt 이 null 이다
+    // originalTransactionId 는 취소일 때만 있다(취소한 원거래)
     record TransactionResponse(
             UUID transactionId, UUID originalTransactionId, Instant postedAt, AccountResponse account) {
 
