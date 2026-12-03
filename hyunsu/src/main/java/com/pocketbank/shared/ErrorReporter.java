@@ -40,4 +40,12 @@ public class ErrorReporter {
             scope.setFingerprint(List.of("ledger-balance-mismatch"));
         });
     }
+
+    // 어느 전표인지는 로그에 전표 id 로 남긴다
+    public void reportUnbalancedJournalEntries(int count) {
+        scopes.captureMessage("journal entries unbalanced", SentryLevel.ERROR, scope -> {
+            scope.setTag("unbalancedCount", String.valueOf(count));
+            scope.setFingerprint(List.of("journal-entry-unbalanced"));
+        });
+    }
 }

@@ -139,6 +139,18 @@ class SentryReportingTest {
     }
 
     @Test
+    void 불균형_전표는_건수만_ERROR_로_보내고_한_이슈로_묶는다() {
+        errorReporter.reportUnbalancedJournalEntries(2);
+
+        assertThat(transport.events).hasSize(1);
+        String event = transport.events.getFirst();
+        assertThat(JsonPath.<String>read(event, "$.level")).isEqualTo("error");
+        assertThat(JsonPath.<String>read(event, "$.message.formatted")).isEqualTo("journal entries unbalanced");
+        assertThat(JsonPath.<String>read(event, "$.tags.unbalancedCount")).isEqualTo("2");
+        assertThat(JsonPath.<List<String>>read(event, "$.fingerprint")).containsExactly("journal-entry-unbalanced");
+    }
+
+    @Test
     void 업무_오류_요청_검증_오류_락_충돌은_보내지_않는다() {
         // 응답 code 까지 본다. 경로가 틀려 404 가 나도 이벤트는 0건이라, 상태만 보면 아무것도 검증하지 않고 통과한다
         expectCode(restTestClient.get().uri("/test/accounts/{no}/business-error", ACCOUNT_NUMBER), "ACCOUNT_NOT_FOUND");

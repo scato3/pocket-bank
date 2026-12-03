@@ -7,9 +7,12 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.pocketbank.shared.ErrorReporter;
 import jakarta.persistence.EntityManager;
+import java.math.BigDecimal;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +35,9 @@ class ReconciliationJobTest {
     LedgerReconciliation ledgerReconciliation;
 
     @Autowired
+    TrialBalance trialBalance;
+
+    @Autowired
     EntityManager entityManager;
 
     @Autowired
@@ -48,7 +54,7 @@ class ReconciliationJobTest {
                 .param("no", accountNumber)
                 .update();
 
-        new ReconciliationJob(ledgerReconciliation, errorReporter).run();
+        new ReconciliationJob(trialBalance, ledgerReconciliation, errorReporter).run();
 
         verify(errorReporter).reportLedgerMismatch(1);
         assertThat(output.getOut())
@@ -61,8 +67,38 @@ class ReconciliationJobTest {
         open(accountService);
         entityManager.flush();
 
-        new ReconciliationJob(ledgerReconciliation, errorReporter).run();
+        new ReconciliationJob(trialBalance, ledgerReconciliation, errorReporter).run();
 
         verify(errorReporter, never()).reportLedgerMismatch(anyInt());
+        verify(errorReporter, never()).reportUnbalancedJournalEntries(anyInt());
+    }
+
+    // 불균형 전표는 트리거가 막아 DB 에 만들기 어렵다. 시산표 쿼리 자체는 TrialBalanceTest 가 본다
+    @Test
+    void 시산표가_맞지_않으면_불균형_전표_건수를_알리고_로그에는_전표_id만_남긴다(CapturedOutput output) {
+        TrialBalance unbalanced = mock(TrialBalance.class);
+        when(unbalanced.compute())
+                .thenReturn(new TrialBalance.Sheet(List.of(
+                        new TrialBalance.Row("CASH", new BigDecimal("100"), BigDecimal.ZERO, new BigDecimal("100")))));
+        when(unbalanced.findUnbalancedEntryIds()).thenReturn(List.of(41L, 42L));
+
+        new ReconciliationJob(unbalanced, ledgerReconciliation, errorReporter).run();
+
+        verify(errorReporter).reportUnbalancedJournalEntries(2);
+        assertThat(output.getOut())
+                .contains(
+                        "trial balance mismatch totalDebit=100 totalCredit=0 unbalancedEntryCount=2 entryIds=[41, 42]")
+                .contains("ledger reconciliation ok");
+    }
+
+    @Test
+    void 시산표_전체_합계가_맞아도_불균형_전표가_있으면_알린다() {
+        TrialBalance offsetting = mock(TrialBalance.class);
+        when(offsetting.compute()).thenReturn(new TrialBalance.Sheet(List.of()));
+        when(offsetting.findUnbalancedEntryIds()).thenReturn(List.of(41L, 42L));
+
+        new ReconciliationJob(offsetting, ledgerReconciliation, errorReporter).run();
+
+        verify(errorReporter).reportUnbalancedJournalEntries(2);
     }
 }
