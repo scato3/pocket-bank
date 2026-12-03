@@ -28,13 +28,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+// 계좌 REST API. 아직 인증이 없어 계좌번호만 알면 누구나 거래·조회·정지·해지한다(알려진 보안 구멍)
 @RestController
 @RequestMapping("/api/accounts")
 class AccountController {
 
-    // 돈이 움직이는 요청(입금·출금·이체·취소)의 멱등키 헤더(레슨 9). 없거나 형식이 틀리면 400 INVALID_REQUEST 다
-    // 영문·숫자·하이픈·밑줄 1~255자(UUID 가 들어간다). 255 는 저장 컬럼(V13) 길이다
-    // IETF 초안은 따옴표로 감싼 문자열("uuid")을 쓰지만 따옴표 없는 값만 받는다(Stripe 등 실무 API 와 같다). 따옴표를 보내면 400
+    // 돈이 움직이는 요청의 멱등키 헤더. 255 는 저장 컬럼 길이와 같아야 한다. 따옴표로 감싼 값은 받지 않는다
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     static final String IDEMPOTENCY_KEY_FORMAT = "[A-Za-z0-9_-]{1,255}";
 
@@ -61,7 +60,6 @@ class AccountController {
                 accountApi.deposit(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
-    // 인증이 없어 계좌번호만 알면 누구나 출금한다(레슨 22)
     @PostMapping("/{accountNumber}/withdrawals")
     ApiResponse<TransactionResponse> withdraw(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
@@ -71,8 +69,7 @@ class AccountController {
                 accountApi.withdraw(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
-    // 응답은 보내는 계좌의 결과다. 받는 사람의 이름·잔액은 보내는 사람에게 보여 줄 정보가 아니다
-    // 인증이 없어 계좌번호만 알면 남의 돈을 옮길 수 있다(레슨 22)
+    // 응답은 보내는 계좌의 결과다. 받는 사람의 이름·잔액은 보내는 사람에게 보여 주지 않는다
     @PostMapping("/{accountNumber}/transfers")
     ApiResponse<TransactionResponse> transfer(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
@@ -82,9 +79,6 @@ class AccountController {
                 new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
     }
 
-    // 상태 변경은 동작마다 경로를 둔다. 전이마다 규칙이 달라(해지는 잔액 0원) PATCH {status} 로 값만 바꾸는 모양이 맞지 않고,
-    // DELETE /accounts/{no} 는 계좌 행을 지우는 것으로 읽히는데 해지는 원장을 남긴다
-    // 인증이 없어 계좌번호만 알면 누구나 정지·해지한다. 실제로는 정지는 은행 직원·사고 신고, 해지는 본인 인증 뒤에 한다(레슨 22)
     @PostMapping("/{accountNumber}/suspend")
     ApiResponse<AccountResponse> suspend(@PathVariable @ValidAccountNumber String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.suspend(accountNumber)));
@@ -100,10 +94,7 @@ class AccountController {
         return ApiResponse.success(AccountResponse.from(accountApi.close(accountNumber)));
     }
 
-    // 거래 취소. 거래번호는 내역 응답의 transactionId 다. UUID 로 받아 형식이 틀리면 400 INVALID_REQUEST 가 된다
-    // 응답은 요청한 계좌의 결과다(이체 취소에서 상대 계좌의 잔액은 보여 주지 않는다)
-    // 같은 멱등키로 다시 보내면 첫 결과를 받는다. 다른 키로 같은 거래를 다시 취소하면 TRANSACTION_ALREADY_CANCELED 다
-    // 인증이 없어 계좌번호와 거래번호만 알면 누구나 취소한다(레슨 22)
+    // 응답은 요청한 계좌의 결과다. 이체 취소에서 상대 계좌의 잔액은 보여 주지 않는다
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
     ApiResponse<TransactionResponse> cancel(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
@@ -113,9 +104,7 @@ class AccountController {
                 accountApi.cancel(new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
     }
 
-    // 커서가 없으면 최근 거래부터. 다음 쪽은 응답의 nextCursor 를 그대로 보낸다
-    // size 를 여기서 거르지 않으면 계정계 검사(IllegalArgumentException)가 500 으로 나간다(재현 기록: 07-transaction-history-3b.md)
-    // 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22)
+    // size 를 여기서 거르지 않으면 계정계 검사(IllegalArgumentException)가 500 으로 나간다
     @GetMapping("/{accountNumber}/transactions")
     ApiResponse<TransactionsResponse> transactions(
             @PathVariable @ValidAccountNumber String accountNumber,
@@ -127,12 +116,10 @@ class AccountController {
         return ApiResponse.success(TransactionsResponse.from(page, nextCursor));
     }
 
-    // 빠진 값만 형식 오류(INVALID_REQUEST)로 여기서 거부한다. 공백·길이·숨은 문자는 계정계 엔티티 규칙이 거부한다(INVALID_OWNER_NAME)
+    // 빠진 값만 여기서 거부한다. 나머지 이름 규칙은 AccountEntity 한 곳에 있다
     record OpenAccountRequest(@NotNull String ownerName) {}
 
-    // 아래 요청 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
-    // 0 이하는 DB 를 보기 전에 여기서 거부하고, 코드는 엔티티와 같게 제약의 message 에 코드 이름을 단다
-    // 입금·출금은 모양이 같아도 따로 둔다. 한쪽에 필드를 더할 때 다른 API 계약이 함께 바뀌지 않는다
+    // 소수·최댓값은 AccountEntity 가 거부한다. 여기서는 0 이하만 막고 message 에 엔티티와 같은 코드 이름을 단다
     record DepositRequest(
             @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
 
@@ -144,9 +131,7 @@ class AccountController {
 
             @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
 
-    // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다
-    // enum 도 API 전용을 둔다. 계정계 enum 을 그대로 실으면 계정계에서 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다
-    // 매핑은 default 없는 switch 식이라 계정계에 값이 늘면 여기서 컴파일 오류가 난다(API 값을 정하라는 신호)
+    // API 전용 enum 을 둔다. 계정계 enum 을 그대로 실으면 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다
     record AccountResponse(
             String accountNumber, String ownerName, BigDecimal balance, Status status, Instant openedAt) {
 
@@ -174,8 +159,7 @@ class AccountController {
         }
     }
 
-    // 돈이 움직인 거래의 응답. 이번 거래번호로 내역을 다시 조회하지 않고도 거래를 확인·취소할 수 있다
-    // originalTransactionId 는 취소일 때만 있다(취소한 원거래)
+    // 돈이 움직인 거래의 응답. originalTransactionId 는 취소일 때만 있다
     record TransactionResponse(
             UUID transactionId, UUID originalTransactionId, Instant postedAt, AccountResponse account) {
 
@@ -199,7 +183,6 @@ class AccountController {
                     nextCursor);
         }
 
-        // 거래번호는 transactionId 로 내보낸다(레슨 8a ⑤ 사용자 결정, 취소 API 의 경로 변수). 커서(nextCursor)와 달리 거래마다 고정된 값이다
         record Item(UUID transactionId, Type type, BigDecimal amount, Instant postedAt) {}
 
         enum Type {

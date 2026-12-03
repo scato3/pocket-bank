@@ -31,8 +31,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 락이 아닌 이유로 DB 가 멈출 때(느린 디스크·인덱스 등) 거래가 끝없이 커넥션과 계좌 락을 쥐지 않는지 본다
-// 느린 문장은 테스트에서만 원장 줄 INSERT 에 거는 트리거로 만든다. 정해 둔 금액의 줄만 느리게 해 다른 테스트에 걸리지 않는다
+// 락이 아닌 이유로 DB 가 멈출 때 거래가 커넥션과 계좌 락을 끝없이 쥐지 않는지 본다
+// 느린 문장은 테스트 전용 원장 줄 INSERT 트리거로 만든다. 정해 둔 금액의 줄만 느리게 해 다른 테스트에 걸리지 않는다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -83,7 +83,6 @@ class DbTimeoutTest {
                 .isEqualTo("5s");
     }
 
-    // 트랜잭션을 연 채 문장을 보내지 않으면(자바 코드가 멈춤) 트랜잭션 상한도 끊지 못한다. 그때는 DB 가 세션을 끊어 락을 푼다
     @Test
     void 풀_커넥션에_트랜잭션_중_유휴_상한이_걸려_있다() {
         assertThat(jdbcClient
@@ -93,8 +92,7 @@ class DbTimeoutTest {
                 .isEqualTo("10s");
     }
 
-    // 풀이 바닥나면 기본값(30초) 대신 상한(3초)만 기다리고 실패한다(응답은 500). 감싸는 예외는 첫 문장을 보내는 쪽에 따라 달라
-    // 원인으로 확인한다
+    // 감싸는 예외는 첫 문장을 보내는 쪽에 따라 달라 원인으로 확인한다
     @Test
     void 커넥션_풀이_바닥나면_상한만큼만_기다리고_실패한다() throws Exception {
         HikariDataSource pool = (HikariDataSource) dataSource;
@@ -143,7 +141,7 @@ class DbTimeoutTest {
     }
 
     // 문장마다 마감까지 남은 시간(초 단위 내림, 최소 1초)을 JDBC 실행 상한으로 걸어, 문장이 5초 안이어도 마감에서 끊긴다
-    // 기본값(10초)으로 재면 오래 걸려 2초짜리 트랜잭션 안에서 서비스를 부른다(서비스의 @Transactional 은 바깥 트랜잭션에 합류해 그 마감을 따른다)
+    // 기본값(10초)으로 재면 오래 걸려, 2초짜리 트랜잭션 안에서 서비스를 부른다(서비스는 바깥 트랜잭션에 합류해 그 마감을 따른다)
     @Test
     void 트랜잭션이_상한을_넘으면_실패하고_잔액_원장_멱등기록이_모두_롤백된다() {
         slowJournalLines(Duration.ofMillis(1500));
@@ -161,7 +159,7 @@ class DbTimeoutTest {
     }
 
     // 커밋할 때 Hibernate 가 보내는 원장 INSERT 는 마감이 이미 지났으면 보내기 전에 Hibernate 가 막는다
-    // 전용 예외 타입이 없어 응답은 500 이다. 여기서는 롤백만 본다
+    // 전용 예외 타입이 없어 응답은 500 이라 롤백만 본다
     @Test
     void 커밋_전에_마감이_지나면_Hibernate가_막고_모두_롤백된다() {
         IdempotencyKey key = newKey();

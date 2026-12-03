@@ -13,7 +13,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 엔티티를 거치지 않고 SQL 로 넣는다: 앱 코드 검사는 배치·수동 SQL 을 못 막고, DB 제약은 어떤 경로든 막는다
+// 엔티티를 거치지 않고 SQL 로 넣어 DB 제약만 본다
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
 class AccountTableConstraintTest {
@@ -58,7 +58,6 @@ class AccountTableConstraintTest {
 
     @Test
     void 정의되지_않은_상태값은_DB가_거부한다() {
-        // 수동 SQL 로 들어온 오타 값은 나중에 JPA 가 읽을 때 터진다
         assertThatThrownBy(() -> insertAccount("T-0000000003", "0", "ACTIV"))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("ck_accounts_status");

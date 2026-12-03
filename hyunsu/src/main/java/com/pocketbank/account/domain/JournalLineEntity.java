@@ -76,7 +76,7 @@ class JournalLineEntity {
         return amount;
     }
 
-    // 값을 추가하면 ledger_accounts 에 행을 넣는 마이그레이션도 함께 만든다 (JournalEntryRepositoryTest 가 둘을 비교한다)
+    // 값을 추가하면 ledger_accounts 에 행을 넣는 마이그레이션도 함께 만든다
     enum LedgerAccount {
         CASH,
         CUSTOMER_DEPOSIT

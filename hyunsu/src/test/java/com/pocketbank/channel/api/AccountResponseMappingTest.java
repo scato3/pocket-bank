@@ -12,7 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.json.JsonMapper;
 
-// 정지·해지 계좌는 아직 HTTP 로 만들 수 없어(레슨 8 ④) JSON 값을 여기서 직렬화까지 해서 고정한다
+// 상태·거래 종류의 JSON 값을 직렬화까지 해서 고정한다
 // name() 만 비교하면 누가 @JsonValue 를 붙여 JSON 값이 바뀌어도 통과한다
 class AccountResponseMappingTest {
 

@@ -14,7 +14,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 멱등 기록 테이블. 앱 계정으로 접속해 앱이 쓰는 모양(선점 INSERT 뒤 결과 컬럼 UPDATE)이 권한 안에서 되는지도 함께 본다
+// 멱등 기록 테이블 제약. 앱 계정으로 접속해 선점 INSERT 뒤 결과 컬럼 UPDATE 가 권한 안에서 되는지도 본다
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
 class IdempotencyTableTest {
@@ -26,7 +26,6 @@ class IdempotencyTableTest {
 
     @Test
     void 같은_작업에_같은_키로_두_번_넣으면_DB가_거부한다() {
-        // "먼저 조회하고 없으면 저장"은 동시 요청이 둘 다 "없음"을 본다. 마지막 방어선은 이 유니크 제약이다
         insert("DEPOSIT", "key-1", HASH);
 
         assertThatThrownBy(() -> insert("DEPOSIT", "key-1", HASH))
@@ -36,7 +35,6 @@ class IdempotencyTableTest {
 
     @Test
     void 작업이_다르면_같은_키도_따로_기록된다() {
-        // 키의 범위는 작업(API 경로)이다. 입금에 쓴 키를 출금에 다시 써도 남의 결과를 받지 않는다
         insert("DEPOSIT", "key-2", HASH);
         insert("WITHDRAWAL", "key-2", HASH);
 
@@ -61,7 +59,6 @@ class IdempotencyTableTest {
 
     @Test
     void 결과_칸이_일부만_찬_행은_DB가_거부한다() {
-        // 선점(모두 비어 있음)과 완료(필수값 모두 있음) 둘 중 하나여야 한다
         insert("DEPOSIT", "key-5", HASH);
 
         assertThatThrownBy(() -> jdbcClient

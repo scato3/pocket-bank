@@ -27,8 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 원장 차대 검사(V4 지연 트리거)가 운영처럼 커밋할 때 실제로 걸리는지 본다. 테스트 트랜잭션 없이 직접 커밋한다
-// 함정: 커밋 경로 테스트를 @BeforeEach 로 데이터를 넣는 클래스에 두지 않는다. 그 준비가 트랜잭션 밖에서 돌아, 지금은
-// auto-commit 이 꺼져 있어 우연히 버려질 뿐이다(재현 기록: docs/changes/08-review-fixes-6.md). 그래서 @BeforeEach 가 없다
+// 함정: 커밋 경로 테스트를 @BeforeEach 로 데이터를 넣는 클래스에 두지 않는다. 그 준비는 트랜잭션 밖에서 돌아
+// auto-commit 이 꺼져 있어 우연히 버려질 뿐이다. 그래서 @BeforeEach 가 없다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -48,7 +48,7 @@ class JournalCommitTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
-    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    // 커밋된 데이터라 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너)
     final List<String> committedAccounts = new ArrayList<>();
 
     @AfterEach
@@ -85,8 +85,7 @@ class JournalCommitTest {
 
     @Test
     void JPA_트랜잭션에서_DB_차대_검사에_걸리면_커밋할_때_예외가_난다() {
-        // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 줄을 하나 더 넣어 DB 차대 트리거만 걸리게 한다
-        // (원장은 추가만 할 수 있어 금액을 고치는 방법은 쓸 수 없다)
+        // Java 검증을 거친 전표는 맞으므로, 저장 뒤 SQL 로 줄을 하나 더 넣어 DB 차대 트리거만 걸리게 한다(원장은 고칠 수 없다)
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         String accountNumber = "T-0000000202";
         // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
@@ -110,13 +109,11 @@ class JournalCommitTest {
                             .executeUpdate();
                 }))
                 // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
-                // (확인: 메시지 "Unable to commit against JDBC Connection")
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .satisfies(e -> assertThat(NestedExceptionUtils.getMostSpecificCause(e))
                         .isInstanceOfSatisfying(SQLException.class, sql -> assertThat(sql.getSQLState())
                                 .isEqualTo("23514"))); // check_violation. V4 가 내는 오류 코드
 
-        // 계좌·전표·줄이 모두 롤백됐다
         assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
     }
 

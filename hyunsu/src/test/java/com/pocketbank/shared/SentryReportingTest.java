@@ -37,8 +37,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-// 실제로 보내지 않고 가짜 전송기에 모은다. 전송기에 닿는 건 beforeSend(SentryEventScrubber)까지 거친 최종 이벤트다
-// 추적·Breadcrumb 를 일부러 켠다. 운영에서 환경변수로 켜져도 막히는지 본다
+// 가짜 DSN 으로 SDK 를 켜고 이벤트는 가짜 전송기에 모은다. 전송기에는 beforeSend 를 거친 최종 이벤트가 닿는다
+// 추적·Breadcrumb 를 일부러 켠다. 운영에서 환경변수로 켜져도 개인정보가 막히는지 본다
 @SpringBootTest(
         webEnvironment = RANDOM_PORT,
         properties = {
@@ -77,7 +77,6 @@ class SentryReportingTest {
         assertThat(transport.events).hasSize(1);
         String event = transport.events.getFirst();
         assertThat(JsonPath.<String>read(event, "$.tags.traceId")).isEqualTo(traceId);
-        // 원인 체인까지 예외 종류와 스택은 남는다. 무엇이 터졌는지는 알 수 있다
         assertThat(JsonPath.<List<String>>read(event, "$.exception.values[*].type"))
                 .contains("IllegalStateException", "SQLException");
     }
@@ -87,13 +86,11 @@ class SentryReportingTest {
         failTraceId();
 
         String event = transport.events.getFirst();
-        // 계좌번호(경로)·쿼리·헤더 값·예외 메시지(원인의 SQL 포함)가 어디에도 없다
         assertThat(event)
                 .doesNotContain(ACCOUNT_NUMBER)
                 .doesNotContain(MEMO)
                 .doesNotContain(HEADER_VALUE)
                 .doesNotContain("SELECT");
-        // 요청은 메서드와 경로 패턴만
         assertThat(JsonPath.<Map<String, Object>>read(event, "$.request"))
                 .containsOnly(Map.entry("method", "GET"), Map.entry("url", "/test/accounts/{no}/fail"));
         assertThat(JsonPath.<String>read(event, "$.transaction")).isEqualTo("GET /test/accounts/{no}/fail");
@@ -126,7 +123,6 @@ class SentryReportingTest {
 
     @Test
     void 업무_오류_요청_검증_오류_락_충돌은_보내지_않는다() {
-        // 정상 거절·혼잡이다. 보내면 진짜 장애 알림을 뒤덮는다
         // 응답 code 까지 본다. 경로가 틀려 404 가 나도 이벤트는 0건이라, 상태만 보면 아무것도 검증하지 않고 통과한다
         expectCode(restTestClient.get().uri("/test/accounts/{no}/business-error", ACCOUNT_NUMBER), "ACCOUNT_NOT_FOUND");
         expectCode(

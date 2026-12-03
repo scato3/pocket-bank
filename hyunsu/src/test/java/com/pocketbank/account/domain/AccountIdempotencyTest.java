@@ -21,7 +21,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 같은 멱등키로 다시 온 요청(레슨 9): 처리하지 않고 첫 결과를 그대로 돌려준다. 한 트랜잭션 안에서 본다
+// 같은 멱등키로 다시 온 요청은 처리하지 않고 첫 결과를 그대로 돌려준다(한 트랜잭션 안에서 본다)
 // 동시 요청과 업무 오류 뒤 재시도는 실제 커밋이 필요해 AccountConcurrencyTest 에 있다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
@@ -44,7 +44,6 @@ class AccountIdempotencyTest {
         TransactionResult first = accountService.deposit(key, account, new BigDecimal("1000"));
         TransactionResult retry = accountService.deposit(key, account, new BigDecimal("1000"));
 
-        // 다시 보낸 요청은 첫 거래의 번호를 그대로 받는다. 새 번호면 클라이언트는 거래가 두 번 된 줄 안다
         assertThat(retry).isEqualTo(first);
         assertThat(retry.transactionId()).isNotNull().isEqualTo(lastTransactionOf(account));
         assertThat(balance(account)).isEqualTo("1000");
@@ -78,7 +77,6 @@ class AccountIdempotencyTest {
 
     @Test
     void 같은_키로_취소를_다시_보내면_422가_아니라_첫_결과를_받는다() {
-        // 레슨 8a 에서 남긴 문제: 응답을 못 받고 다시 보낸 클라이언트가 TRANSACTION_ALREADY_CANCELED 를 받아 실패로 오해했다
         String account = openWith("1000");
         UUID deposit = lastTransactionOf(account);
         IdempotencyKey key = newKey();
@@ -104,7 +102,6 @@ class AccountIdempotencyTest {
 
     @Test
     void 같은_키에_계좌가_다르면_IDEMPOTENCY_KEY_REUSED() {
-        // 키의 범위는 작업이다. 계좌번호는 요청 내용이라, 같은 키로 다른 계좌에 보내면 내용이 다르다
         String mine = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
         IdempotencyKey key = newKey();
@@ -116,7 +113,6 @@ class AccountIdempotencyTest {
 
     @Test
     void 금액_표기만_다르면_같은_요청이다() {
-        // 1000 과 1000.00 은 같은 금액이다. 요청 해시가 다르면 정상 재시도를 다른 요청으로 보고 거부한다
         String account = accountService.open("홍길동").accountNumber();
         IdempotencyKey key = newKey();
 
@@ -126,7 +122,6 @@ class AccountIdempotencyTest {
         assertThat(balance(account)).isEqualTo("1000");
     }
 
-    // 지수가 큰 금액도 요청 해시를 만드는 데서 멈추지 않고 금액 검증까지 가서 INVALID_AMOUNT 가 된다
     // 해시는 금액 검증보다 먼저 만든다. 지수를 풀어 쓰면(toPlainString) 1E+100000000 은 1억 자 문자열이 된다
     @ParameterizedTest
     @ValueSource(strings = {"1E+100000000", "1E+2147483647"})

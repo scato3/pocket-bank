@@ -19,9 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-// 정문이 서비스에 제대로 연결되고, 정문에 트랜잭션 설정을 잘못 얹지 않았는지 확인한다
-// (확인: AccountApi 에 @Transactional(readOnly = true)를 걸면 개설은 "cannot execute nextval() in a read-only transaction",
-// 입금은 "cannot execute INSERT in a read-only transaction"으로 실패한다)
+// 정문이 서비스에 연결되고, 정문에 트랜잭션 설정(readOnly 등)을 잘못 얹지 않았는지 본다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 class AccountApiTest {
@@ -32,7 +30,7 @@ class AccountApiTest {
     @Autowired
     JdbcClient jdbcClient;
 
-    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    // 커밋된 데이터라 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너)
     final List<String> committedAccounts = new ArrayList<>();
 
     @AfterEach

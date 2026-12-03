@@ -6,9 +6,8 @@ import java.math.BigDecimal;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
-// 계정계의 정문
-// 트랜잭션 경계는 서비스 메서드가 갖고 여기서는 전달만 한다. 여기에 readOnly 를 걸면 서비스가 읽기 전용
-// 트랜잭션에 합류해 개설·입금·출금·이체의 쓰기가 실패한다 (AccountApiTest 가 개설·입금으로 확인)
+// 계정계의 정문. 다른 모듈은 이것만 부른다
+// 함정: 여기에 readOnly 트랜잭션을 걸면 서비스가 거기에 합류해 쓰기가 실패한다. 트랜잭션 경계는 서비스에 둔다
 @Component
 public class AccountApi {
 
@@ -24,7 +23,7 @@ public class AccountApi {
         return accountService.open(ownerName);
     }
 
-    // 돈이 움직이는 거래는 멱등키가 있어야만 부를 수 있다(레슨 9 사용자 결정). 같은 키로 다시 오면 첫 결과를 돌려준다
+    // 돈이 움직이는 거래는 멱등키가 있어야만 부를 수 있다. 같은 키로 다시 오면 첫 결과를 돌려준다
     public TransactionResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
         return accountService.deposit(key, accountNumber, amount);
     }

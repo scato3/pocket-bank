@@ -54,8 +54,7 @@ class JournalTableConstraintTest {
                 .isEqualTo(2L);
     }
 
-    // 테스트 하나에 거부되는 INSERT 는 하나만 둔다. PostgreSQL 은 오류가 난 트랜잭션의 이후 SQL 을 모두 거부해서
-    // 두 번째 단언이 엉뚱한 오류(current transaction is aborted)로 실패한다
+    // 테스트 하나에 거부되는 INSERT 는 하나만 둔다. PostgreSQL 은 오류 난 트랜잭션의 이후 SQL 을 모두 거부한다(current transaction is aborted)
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1000"})
     void 금액이_0_이하인_분개_줄은_DB가_거부한다(String amount) {
@@ -66,7 +65,6 @@ class JournalTableConstraintTest {
 
     @Test
     void 고객예금_줄에_계좌가_없으면_DB가_거부한다() {
-        // 계좌 없는 고객예금 줄은 어느 고객 돈인지 몰라 계좌별 대사(11번)를 할 수 없다
         assertThatThrownBy(() -> insertLine(entryId, "CUSTOMER_DEPOSIT", null, "CREDIT", "1000"))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("ck_journal_lines_customer_deposit_account");
@@ -74,7 +72,6 @@ class JournalTableConstraintTest {
 
     @Test
     void 현금_줄에_계좌가_있으면_DB가_거부한다() {
-        // 현금 줄이 계좌를 가리키면 계좌별 거래 내역·대사에 고객 돈이 아닌 줄이 섞인다
         assertThatThrownBy(() -> insertLine(entryId, "CASH", accountId, "DEBIT", "1000"))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("ck_journal_lines_customer_deposit_account");
@@ -113,7 +110,6 @@ class JournalTableConstraintTest {
 
     @Test
     void 자산이지만_대변이_정상인_차감_계정도_만들_수_있다() {
-        // 대손충당금처럼 자산을 깎는 계정은 대변이 정상이다. 종류로 방향을 강제하면 이런 계정을 못 만든다
         insertLedgerAccount("TEST_ALLOWANCE", "ASSET", "CREDIT");
 
         assertThat(jdbcClient
@@ -153,7 +149,7 @@ class JournalTableConstraintTest {
                 .hasMessageContaining("fk_journal_lines_account");
     }
 
-    // 차대 일치는 커밋 직전에 검사한다(지연 제약). 테스트 트랜잭션은 커밋하지 않고 롤백되므로 검사 시점을 지금으로 당겨 본다
+    // 차대 일치는 커밋 직전에 검사하는데(지연 제약) 테스트 트랜잭션은 롤백되므로 검사 시점을 지금으로 당긴다
     @Test
     void 차변과_대변_합계가_같은_전표는_차대_검사를_통과한다() {
         insertLine(entryId, "CASH", null, "DEBIT", "1000");
@@ -183,14 +179,11 @@ class JournalTableConstraintTest {
 
     @Test
     void 줄이_없는_전표_헤더는_DB가_거부한다() {
-        // 줄이 없으면 차변·대변이 둘 다 0 이라 합계만 비교하면 통과한다
         assertThatThrownBy(this::checkDeferredConstraintsNow)
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("ck_journal_entry_balanced");
     }
 
-    // 원장은 추가만 한다(append-only). 잘못된 거래는 고치지 않고 역분개 전표를 새로 쓴다(레슨 8a)
-    // 전에는 이 자리에서 "금액을 고치면 차대 검사에 걸린다", "줄과 전표를 함께 지우면 통과한다"를 확인했다. 이제 고치기·지우기 자체가 막힌다
     @Test
     void 원장_줄은_고칠_수_없다() {
         insertBalancedLines();
@@ -221,7 +214,6 @@ class JournalTableConstraintTest {
                 .update());
     }
 
-    // PostgreSQL 은 트랜잭션 안에서 문장 하나가 실패하면 나머지를 거부해, 실패 확인은 테스트마다 하나씩 한다
     @ParameterizedTest
     @ValueSource(strings = {"posted_at = posted_at - INTERVAL '1 day'", "entry_type = 'WITHDRAWAL'"})
     void 전표의_종류와_시각은_고칠_수_없다(String change) {
@@ -233,7 +225,7 @@ class JournalTableConstraintTest {
                 .update());
     }
 
-    // journal_entries 를 비우는 경우는 JournalCommitTest 에 있다(@BeforeEach 가 넣은 전표의 지연 트리거가 남아 여기서는 다른 이유로 실패한다)
+    // journal_entries 를 비우는 경우는 JournalCommitTest 에 둔다. 여기서는 @BeforeEach 전표의 지연 트리거 때문에 다른 이유로 실패한다
     @Test
     void 원장_줄은_통째로_비울_수_없다() {
         assertAppendOnly(() -> jdbcClient.sql("TRUNCATE journal_lines").update());

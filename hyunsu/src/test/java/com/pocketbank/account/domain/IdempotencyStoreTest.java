@@ -85,8 +85,7 @@ class IdempotencyStoreTest {
 
     @Test
     void 저장된_스냅샷은_원장의_값과_같다() {
-        // FK 는 거래번호가 원장에 있다는 것만 보장한다. 서비스가 입금·이체·취소하며 남긴 기록을 원장과 맞춰 본다
-        // 기장 시각, 원거래 번호, 작업과 전표 종류, 그 전표에 스냅샷 계좌의 줄이 있는지(이체는 보낸 계좌)
+        // FK 는 거래번호가 원장에 있다는 것만 보장해, 기록을 원장(기장 시각·원거래 번호·전표 종류·스냅샷 계좌의 줄)과 맞춰 본다
         assertThat(jdbcClient
                         .sql(
                                 "SELECT COUNT(*) FROM idempotency_records r JOIN journal_entries e ON e.public_id = r.transaction_id"
@@ -108,7 +107,6 @@ class IdempotencyStoreTest {
 
     @Test
     void 같은_키에_내용이_다르면_IDEMPOTENCY_KEY_REUSED() {
-        // 금액이나 계좌가 다른 요청에 앞 결과를 돌려주면 클라이언트는 처리된 줄 안다
         idempotencyStore.claim(Scope.DEPOSIT, "key-4", REQUEST);
         idempotencyStore.complete(Scope.DEPOSIT, "key-4", deposit);
 
@@ -127,7 +125,6 @@ class IdempotencyStoreTest {
 
     @Test
     void 이미_채운_결과는_다시_채울_수_없다() {
-        // 컬럼 UPDATE 권한만으로는 덮어쓰기를 못 막는다. 채울 때 비어 있는 행만 고른다
         idempotencyStore.claim(Scope.DEPOSIT, "key-6", REQUEST);
         idempotencyStore.complete(Scope.DEPOSIT, "key-6", deposit);
 
@@ -137,7 +134,6 @@ class IdempotencyStoreTest {
 
     @Test
     void 결과_없이_남은_기록은_서버_오류다() {
-        // 선점과 결과 채우기는 같은 트랜잭션이라 정상이면 생기지 않는다. 생겼다면 버그라 처리하지도 재생하지도 않는다
         jdbcClient
                 .sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, created_at)"
                         + " VALUES ('DEPOSIT', 'key-7', :hash, now())")
@@ -201,11 +197,9 @@ class IdempotencyStoreTest {
     @ParameterizedTest
     @EnumSource(Scope.class)
     void 코드의_작업은_모두_DB가_허용한다(Scope scope) {
-        // 값을 더하고 ck_idempotency_records_scope 마이그레이션을 빠뜨리면 여기서 잡힌다
         assertThat(idempotencyStore.claim(scope, "key-14", new Deposit("100-0000000001", "1")))
                 .isEmpty();
     }
 
-    // 테스트용 요청 내용. 실제 작업별 record 는 서비스에 둔다
     private record Deposit(String accountNumber, String amount) {}
 }

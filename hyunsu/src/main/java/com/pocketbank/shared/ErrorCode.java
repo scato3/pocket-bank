@@ -31,17 +31,15 @@ public enum ErrorCode {
     // 거래 취소. 422 인 이유는 INVALID_STATUS_TRANSITION 과 같다
     TRANSACTION_ALREADY_CANCELED(HttpStatus.UNPROCESSABLE_CONTENT, "이미 취소된 거래입니다"),
     TRANSACTION_NOT_CANCELABLE(HttpStatus.UNPROCESSABLE_CONTENT, "취소할 수 없는 거래입니다"),
-    // 한국 날짜로 거래한 날만 취소할 수 있다(사용자 결정)
+    // 한국 날짜로 거래한 날만 취소할 수 있다
     CANCEL_PERIOD_EXPIRED(HttpStatus.UNPROCESSABLE_CONTENT, "거래한 날에만 취소할 수 있습니다"),
     // 이체 취소가 받은 계좌 때문에(잔액 부족, 정지·해지) 거부됐다. 이유를 나누지 않는다. 상대 계좌의 잔액·상태가 새어 나간다
     TRANSFER_CANCEL_REJECTED_BY_RECEIVER(HttpStatus.UNPROCESSABLE_CONTENT, "받은 계좌 사정으로 이체를 취소할 수 없습니다"),
     // 같은 멱등키로 내용(계좌·금액 등)이 다른 요청이 왔다. 앞 결과를 돌려주면 클라이언트는 이 요청이 처리된 줄 안다
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "같은 멱등키로 다른 요청을 보낼 수 없습니다"),
-    // 같은 계좌의 다른 거래와 겹쳐 처리하지 못했다. 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다
-    // 여러 트랜잭션으로 나뉘는 흐름(지급 보류 → 송금 등)에서는 앞 단계가 커밋됐을 수 있어 이 코드로 재시도를 안내하지 않는다
+    // 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다. 여러 트랜잭션으로 나뉘는 흐름에는 쓰지 않는다
     CONCURRENT_TRANSACTION(HttpStatus.CONFLICT, "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"),
-    // DB 가 정해 둔 시간 안에 답하지 못했다(문장·트랜잭션 상한). 다른 거래와 겹친 게 아니라 409 와 나눈다
-    // 트랜잭션 하나가 통째로 롤백돼 다시 보내도 된다. 이유는 CONCURRENT_TRANSACTION 과 같다
+    // DB 시간 상한(문장·트랜잭션)을 넘겼다. 트랜잭션이 통째로 롤백돼 다시 보내도 된다
     SERVICE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 발생했습니다");
 

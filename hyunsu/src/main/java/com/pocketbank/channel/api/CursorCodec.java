@@ -16,15 +16,14 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Component;
 
 // 거래 내역 커서(계정계의 원장 줄 id)를 밖에 내보낼 불투명한 문자열로 바꾼다
-// 줄 id 는 은행 전체에서 늘어나는 번호라 그대로 내보내면 쪽 사이 간격으로 전체 거래량을 짐작할 수 있다
+// 줄 id 를 그대로 내보내면 쪽 사이 간격으로 은행 전체 거래량을 짐작할 수 있다
 // 모양: Base64URL(버전 1바이트 | nonce 12바이트 | AES-256-GCM(줄 id 8바이트) + 인증 태그 16바이트)
-// AAD 에 버전과 계좌번호를 넣어, 다른 계좌에서 받은 커서는 복호화(태그 검사)에서 실패한다
-// 암호화는 커서를 읽거나 고치지 못하게 할 뿐 인증·인가를 대신하지 않는다. 남의 계좌 내역을 막는 일은 레슨 22
+// AAD 에 버전과 계좌번호를 넣어 다른 계좌의 커서는 태그 검사에서 실패한다. 인증·인가를 대신하지는 않는다
 @Component
 @EnableConfigurationProperties(CursorProperties.class)
 class CursorCodec {
 
-    // 키를 바꿀 때 이 값을 올리고 이전 키를 잠시 함께 두어 이전 커서도 읽는다(레슨 7 문서의 키 교체 절차)
+    // 키를 바꿀 때 이 값을 올리고 이전 키를 잠시 함께 두어 이전 커서도 읽는다
     private static final byte VERSION = 1;
     private static final int NONCE_BYTES = 12;
     private static final int TAG_BITS = 128;
@@ -73,7 +72,7 @@ class CursorCodec {
                 || !ENCODER.encodeToString(raw).equals(cursor)) {
             throw new BusinessException(ErrorCode.INVALID_CURSOR);
         }
-        // 지금은 VERSION 과 같지만 AAD 에는 상수 대신 커서에서 읽은 값을 넣는다. 키를 교체해 두 버전을 받게 되면 이 값으로 키를 고른다
+        // AAD 에는 상수 대신 커서에서 읽은 버전을 넣는다. 키 교체 때 이 값으로 키를 고른다
         byte version = raw[0];
         byte[] nonce = Arrays.copyOfRange(raw, 1, 1 + NONCE_BYTES);
         byte[] sealed = Arrays.copyOfRange(raw, 1 + NONCE_BYTES, raw.length);
@@ -88,7 +87,7 @@ class CursorCodec {
         }
     }
 
-    // Cipher 는 스레드에 안전하지 않아 호출마다 만든다. AES/GCM 은 모든 JDK 가 지원해야 해서 만들기 실패는 서버 오류다
+    // Cipher 는 스레드에 안전하지 않아 호출마다 만든다
     private Cipher cipher(int mode, byte version, byte[] nonce, String accountNumber) throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, key, new GCMParameterSpec(TAG_BITS, nonce));

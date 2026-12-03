@@ -10,8 +10,7 @@ import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
-// 요청이 끝나면(예외로 끝나도) 추적 ID 를 MDC 에서 지우는지 본다. 스레드는 풀로 돌아가 다음 요청을 처리한다
-// 지우지 않으면 다음 요청의 로그(필터를 거치기 전 로그 등)에 앞 요청의 ID 가 찍힌다
+// 요청이 끝나면(예외여도) MDC 의 추적 ID 를 지우는지 본다. 안 지우면 풀로 돌아간 스레드가 다음 요청 로그에 앞 ID 를 찍는다
 class TraceIdFilterTest {
 
     private final TraceIdFilter filter = new TraceIdFilter();

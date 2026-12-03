@@ -56,7 +56,6 @@ class TransactionHistoryQueryTest {
                         tuple(Type.WITHDRAWAL, "100"),
                         tuple(Type.DEPOSIT, "1000"));
         assertThat(page.items()).allSatisfy(item -> assertThat(item.postedAt()).isNotNull());
-        // 같은 이체 전표가 상대 계좌에는 반대 방향으로 보인다
         assertThat(firstPage(other, 10).items())
                 .extracting(Item::type, item -> item.amount().toPlainString())
                 .containsExactly(tuple(Type.TRANSFER_OUT, "50"), tuple(Type.TRANSFER_IN, "200"));
@@ -64,7 +63,6 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 취소된_거래는_그대로_보이고_취소_줄이_원거래_종류별로_따로_보인다() {
-        // 사용자 결정: 원거래는 그대로 두고 취소 줄을 따로 보인다(은행 앱의 "입금취소"). 잔액은 이 테스트가 보지 않는다
         String mine = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
         accountService.deposit(newKey(), mine, new BigDecimal("1000"));
@@ -87,7 +85,6 @@ class TransactionHistoryQueryTest {
                         tuple(Type.WITHDRAWAL, "100"),
                         tuple(Type.DEPOSIT_CANCELED, "1000"),
                         tuple(Type.DEPOSIT, "1000"));
-        // 이체 취소도 상대 계좌에는 반대 방향으로 보인다
         assertThat(firstPage(other, 10).items())
                 .extracting(Item::type)
                 .containsExactly(
@@ -96,7 +93,6 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 내역의_거래번호로_그_거래를_취소할_수_있다() {
-        // 고객은 내역에서 거래를 골라 취소한다. 이체는 전표 하나라 두 계좌에 같은 번호가 보인다
         String mine = accountService.open("홍길동").accountNumber();
         String other = accountService.open("김철수").accountNumber();
         accountService.deposit(newKey(), mine, new BigDecimal("1000"));
@@ -113,7 +109,6 @@ class TransactionHistoryQueryTest {
         accountService.cancel(newKey(), mine, transferNumber);
         Item canceled = firstPage(mine, 10).items().getFirst();
         assertThat(canceled.type()).isEqualTo(Type.TRANSFER_OUT_CANCELED);
-        // 취소 줄은 역분개 전표 자신의 번호다. 그 번호로는 다시 취소할 수 없다
         assertThat(canceled.transactionNumber()).isNotEqualTo(transferNumber);
         assertRejected(
                 () -> accountService.cancel(newKey(), mine, canceled.transactionNumber()),
@@ -128,7 +123,6 @@ class TransactionHistoryQueryTest {
         }
 
         TransactionPage first = firstPage(account, 2);
-        // 고객이 첫 쪽을 보는 사이 새 입금이 들어온다
         accountService.deposit(newKey(), account, new BigDecimal("400"));
         TransactionPage second = nextPage(account, first, 2);
 
@@ -136,7 +130,6 @@ class TransactionHistoryQueryTest {
         for (TransactionPage page : List.of(first, second)) {
             page.items().forEach(item -> seen.add(item.amount().toPlainString()));
         }
-        // 첫 쪽을 볼 때 있던 거래 세 건이 한 번씩만 나온다(새 거래는 처음 쪽을 다시 볼 때 보인다)
         assertThat(seen).containsExactly("300", "200", "100");
     }
 
@@ -159,7 +152,7 @@ class TransactionHistoryQueryTest {
         assertThat(second.items())
                 .extracting(item -> item.amount().toPlainString())
                 .containsExactly("100");
-        assertThat(second.nextCursor()).isNull(); // 남은 거래가 쪽 크기와 같아도 빈 쪽을 한 번 더 부르지 않는다
+        assertThat(second.nextCursor()).isNull();
     }
 
     @Test
@@ -182,7 +175,6 @@ class TransactionHistoryQueryTest {
         assertThat(page.nextCursor()).isNull();
     }
 
-    // 취소 서비스가 아직 없어(레슨 8a ④) 가장 최근 전표를 엔티티로 직접 역분개한다
     private void reverseLatestEntry() {
         JournalEntryEntity latest = entityManager
                 .createQuery("SELECT e FROM JournalEntryEntity e ORDER BY e.id DESC", JournalEntryEntity.class)

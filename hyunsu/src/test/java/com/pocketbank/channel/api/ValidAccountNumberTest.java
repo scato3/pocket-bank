@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-// 계좌번호 묶은 제약을 Validator 로 직접 본다. HTTP 테스트는 응답 코드만 보여 줘서, 위반이 하나로 보고되는지와
-// 그 message 가 오류 코드 이름(→ INVALID_ACCOUNT_NUMBER)인지는 여기서 확인한다
+// 계좌번호 묶은 제약을 Validator 로 직접 본다. HTTP 테스트로는 위반이 하나로 보고되는지,
+// message 가 오류 코드 이름인지 볼 수 없다
 class ValidAccountNumberTest {
 
     private static final Validator VALIDATOR =
@@ -40,7 +40,6 @@ class ValidAccountNumberTest {
 
         assertThat(violations).singleElement().satisfies(violation -> {
             ConstraintDescriptor<?> descriptor = violation.getConstraintDescriptor();
-            // @ReportAsSingleViolation: 안쪽 @Size·@Pattern 이 아니라 묶은 제약으로 보고된다
             assertThat(descriptor.getAnnotation().annotationType()).isEqualTo(ValidAccountNumber.class);
             assertThat(violation.getMessageTemplate()).isEqualTo("INVALID_ACCOUNT_NUMBER");
         });

@@ -96,7 +96,6 @@ class JournalEntryEntityTest {
 
     @Test
     void 밖에서_줄_목록을_바꿀_수_없다() {
-        // 원장은 추가만 한다. 받은 목록으로 줄을 빼거나 넣을 수 있으면 저장 전 전표가 몰래 바뀐다
         JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
 
         assertThatThrownBy(() -> entry.getLines().clear()).isInstanceOf(UnsupportedOperationException.class);
@@ -133,7 +132,6 @@ class JournalEntryEntityTest {
 
     @Test
     void 금액이_0_이하인_줄로는_차대를_맞춰도_전표를_만들_수_없다() {
-        // 음수 줄을 섞으면 합계는 맞출 수 있다
         assertThatThrownBy(() -> JournalEntryEntity.of(
                         EntryType.DEPOSIT,
                         NOW,
@@ -159,7 +157,6 @@ class JournalEntryEntityTest {
 
     @Test
     void 원_단위가_아닌_금액은_차대를_맞춰도_전표를_만들_수_없다() {
-        // 그대로 두면 DB 가 두 줄을 모두 101 로 반올림해 저장하고, 차대가 맞아 V4 트리거도 못 잡는다
         assertThatThrownBy(() -> JournalEntryEntity.of(
                         EntryType.DEPOSIT,
                         NOW,
@@ -171,7 +168,6 @@ class JournalEntryEntityTest {
 
     @Test
     void 고객예금_줄에만_계좌가_있어야_한다() {
-        // DB 의 ck_journal_lines_customer_deposit_account 와 같은 규칙. flush 때 DB 예외가 되기 전에 막는다
         assertThatThrownBy(() -> new Line(LedgerAccount.CUSTOMER_DEPOSIT, null, Side.CREDIT, new BigDecimal("1000")))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Line(LedgerAccount.CASH, 7L, Side.DEBIT, new BigDecimal("1000")))
@@ -285,7 +281,6 @@ class JournalEntryEntityTest {
 
     @Test
     void 저장하지_않은_전표는_역분개할_수_없다() {
-        // 원전표 번호(reversal_of)가 없어 DB 제약에 걸린다. 서버 순서 오류라 업무 오류가 아니다
         JournalEntryEntity unsaved = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
 
         assertThatThrownBy(() -> unsaved.reverse(LATER)).isInstanceOf(IllegalStateException.class);
@@ -316,7 +311,6 @@ class JournalEntryEntityTest {
 
     @Test
     void 전표마다_밖에_내보낼_거래번호가_따로_생긴다() {
-        // 역분개도 원전표와 다른 자기 번호를 받는다
         JournalEntryEntity first = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
         JournalEntryEntity second = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
         JournalEntryEntity reversal = first.reverse(LATER);

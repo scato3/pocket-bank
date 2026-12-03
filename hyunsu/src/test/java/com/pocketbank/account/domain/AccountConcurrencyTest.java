@@ -38,8 +38,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 요청을 하나씩 보내는 테스트로는 락 버그가 드러나지 않는다. 같은 계좌에 동시에 보내고 불변식(성공 건수·잔액·대사)을 본다
-// 테스트 트랜잭션을 끈다. 켜 두면 준비한 계좌·입금이 커밋되지 않아 다른 스레드에서 보이지 않는다. 그래서 만든 데이터는 직접 지운다
+// 같은 계좌에 동시에 요청을 보내고 불변식(성공 건수·잔액·대사)을 본다
+// 준비한 데이터가 다른 스레드에 보이도록 테스트 트랜잭션을 끈다. 커밋되므로 만든 데이터는 직접 지운다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -65,7 +65,7 @@ class AccountConcurrencyTest {
     String accountNumber;
     String otherAccountNumber;
 
-    // 커밋 경로 테스트가 만든 계좌. 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너 규칙)
+    // 커밋된 데이터라 테스트가 실패해도 @AfterEach 에서 원장과 함께 지운다(공유 컨테이너)
     final List<String> committedAccounts = new ArrayList<>();
 
     @AfterEach
@@ -170,17 +170,15 @@ class AccountConcurrencyTest {
         committedAccounts.add(otherAccountNumber);
         accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
         accountService.deposit(newKey(), otherAccountNumber, new BigDecimal("10000"));
-        int transfers = 100; // 스레드 REQUESTS(8)개가 나눠 처리한다
+        int transfers = 100;
 
         List<Throwable> errors = runConcurrently(transfers, Duration.ofSeconds(90), i -> {
-            // 절반은 A→B, 절반은 B→A
             String from = i % 2 == 0 ? accountNumber : otherAccountNumber;
             String to = i % 2 == 0 ? otherAccountNumber : accountNumber;
             accountService.transfer(newKey(), from, to, new BigDecimal("100"));
         });
 
         assertThat(errors).extracting(AccountConcurrencyTest::describe).isEmpty();
-        // 양방향 50건씩이라 두 계좌 모두 처음 잔액으로 돌아온다
         assertThat(balance()).isEqualTo("10000");
         assertThat(balanceOf(jdbcClient, otherAccountNumber)).isEqualTo("10000");
         assertThat(entryCount("TRANSFER")).isEqualTo(transfers);
@@ -190,7 +188,7 @@ class AccountConcurrencyTest {
 
     @Test
     void 해지와_입금이_동시에_와도_입금이_사라지거나_해지_계좌에_돈이_남지_않는다() throws Exception {
-        // 잔액 0 계좌에 해지 1건과 입금 1건을 동시에 보낸다. 끼어드는 순간이 짧아 여러 계좌로 되풀이한다
+        // 끼어드는 순간이 짧아 여러 계좌로 되풀이한다
         for (int round = 0; round < 30; round++) {
             String number = accountService.open("홍길동").accountNumber();
             committedAccounts.add(number);
@@ -203,13 +201,11 @@ class AccountConcurrencyTest {
                 }
             });
 
-            // 정확히 한쪽만 거부된다: 해지가 먼저면 입금이 ACCOUNT_CLOSED, 입금이 먼저면 해지가 ACCOUNT_BALANCE_REMAINING
             assertThat(errors)
                     .as("%d번째 계좌 오류", round)
                     .singleElement()
                     .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode())
                             .isIn(ErrorCode.ACCOUNT_CLOSED, ErrorCode.ACCOUNT_BALANCE_REMAINING));
-            // 입금이 반영됐으면 잔액·원장 줄이 있고 계좌는 열려 있다. 해지됐으면 둘 다 없다. 잔액만 0 이면 입금이 사라진 것이다
             long lines = ledgerLineCount(jdbcClient, number);
             assertThat(balanceOf(jdbcClient, number))
                     .as("%d번째 계좌 잔액(원장 줄 %d개)", round, lines)
@@ -221,7 +217,7 @@ class AccountConcurrencyTest {
 
     @Test
     void 동시에_이체해도_하루_한도를_넘지_않는다() throws Exception {
-        // 100만 원 이체 8건을 동시에 보낸다. 한도 500만 원이라 정확히 5건만 성공해야 한다
+        // 한도 500만 원(application.yml)
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         otherAccountNumber = accountService.open("김철수").accountNumber();
@@ -240,7 +236,6 @@ class AccountConcurrencyTest {
 
     @Test
     void 같은_키로_출금을_동시에_보내도_한_번만_출금되고_모두_같은_결과를_받는다() throws Exception {
-        // 레슨 9 통과 기준. 뒤 요청들은 멱등 기록 선점에서 앞 트랜잭션을 기다렸다가 커밋된 결과를 받는다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
@@ -260,7 +255,6 @@ class AccountConcurrencyTest {
 
     @Test
     void 업무_오류로_끝난_요청은_같은_키로_다시_보내면_새로_처리된다() {
-        // 사용자 결정: 실패는 기록하지 않는다. 잔액 부족으로 거부된 뒤 입금이 들어오면 같은 키의 재시도가 성공한다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         IdempotencyKey key = newKey();
@@ -280,8 +274,7 @@ class AccountConcurrencyTest {
 
     @Test
     void 같은_거래를_동시에_여러_번_취소해도_한_번만_취소된다() throws Exception {
-        // 원전표를 잠가 줄을 세운다. 뒤 요청은 커밋된 REVERSED 를 읽고 TRANSACTION_ALREADY_CANCELED 가 된다
-        // 잠그지 않으면 뒤 요청이 옛 POSTED 를 읽고 진행해, 이미 0 이 된 잔액에서 INSUFFICIENT_BALANCE 로 끝난다
+        // 원전표를 잠그지 않으면 뒤 요청이 옛 POSTED 를 읽고 진행해 INSUFFICIENT_BALANCE 로 끝난다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
@@ -305,7 +298,6 @@ class AccountConcurrencyTest {
 
     @Test
     void 출금을_동시에_여러_번_취소해도_한_번만_돌려받는다() throws Exception {
-        // 돈이 들어오는 취소라 잔액 검사가 막아 주지 않는다. 원전표 잠금이 1차, reversal_of UNIQUE(V10)가 2차 방어선이다
         accountNumber = accountService.open("홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         accountService.deposit(newKey(), accountNumber, new BigDecimal("10000"));
@@ -324,8 +316,8 @@ class AccountConcurrencyTest {
 
     @Test
     void 이체_취소와_받은_계좌_입금이_동시에_와도_입금이_사라지지_않는다() throws Exception {
-        // 취소는 원장 줄의 계좌 id 로 잠글 순서(계좌번호)를 정한다. 이때 계좌 엔티티를 락 없이 읽으면, 잠근 뒤에도 그 오래된
-        // 엔티티(입금 전 잔액)로 계산해 덮어써 입금이 사라진다(lock-first-query). 끼어드는 순간이 짧아 여러 쌍으로 되풀이한다
+        // 계좌를 락 없이 먼저 읽으면 잠근 뒤에도 오래된 잔액으로 덮어써 입금이 사라진다(lock-first-query)
+        // 끼어드는 순간이 짧아 여러 쌍으로 되풀이한다
         for (int round = 0; round < 20; round++) {
             String sender = accountService.open("홍길동").accountNumber();
             committedAccounts.add(sender);
@@ -361,8 +353,7 @@ class AccountConcurrencyTest {
         return runConcurrently(REQUESTS, Duration.ofSeconds(30), i -> request.run());
     }
 
-    // 작업 tasks 개를 스레드 REQUESTS 개로 돌린다. 스레드마다 첫 작업을 준비시킨 뒤 한 번에 출발시킨다
-    // 요청 안에서 난 예외를 모아 돌려준다
+    // tasks 개 작업을 스레드 REQUESTS 개로 한 번에 출발시키고, 요청 안에서 난 예외를 모아 돌려준다
     private List<Throwable> runConcurrently(int tasks, Duration limit, IntConsumer task) throws InterruptedException {
         ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
         // 작업이 스레드보다 많으면 먼저 잡힌 스레드 수만큼만 준비를 기다린다(나머지는 줄에서 기다린다)
@@ -397,7 +388,7 @@ class AccountConcurrencyTest {
         return List.copyOf(errors);
     }
 
-    // 계좌의 가장 최근 거래번호(밖에 내보내는 public_id)
+    // 계좌의 가장 최근 거래번호(public_id)
     private UUID lastTransactionOf(String number) {
         return jdbcClient
                 .sql("SELECT public_id FROM journal_entries WHERE id = (SELECT MAX(journal_entry_id) FROM journal_lines"

@@ -10,7 +10,6 @@ class AccountNumberTest {
 
     @Test
     void 일련번호를_지점코드와_10자리_번호로_만든다() {
-        // 0으로 안 채우면 문자열 정렬에서 "100-12"가 "100-7"보다 앞에 온다
         assertThat(AccountNumber.format(7)).isEqualTo("100-0000000007");
         assertThat(AccountNumber.format(1)).isEqualTo("100-0000000001");
         assertThat(AccountNumber.format(9_999_999_999L)).isEqualTo("100-9999999999");
@@ -38,10 +37,8 @@ class AccountNumberTest {
 
     @Test
     void 범위를_벗어난_일련번호는_거부한다() {
-        // 그대로 쓰면 "100--000000001" 같은 번호가 생긴다
         assertThatThrownBy(() -> AccountNumber.format(0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AccountNumber.format(-1)).isInstanceOf(IllegalArgumentException.class);
-        // 시퀀스 MAXVALUE 가 막지만 형식 규칙도 스스로 지킨다
         assertThatThrownBy(() -> AccountNumber.format(10_000_000_000L)).isInstanceOf(IllegalArgumentException.class);
     }
 }

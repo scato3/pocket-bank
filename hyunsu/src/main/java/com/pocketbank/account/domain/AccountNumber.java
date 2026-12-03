@@ -6,7 +6,7 @@ import java.util.Locale;
 final class AccountNumber {
 
     private static final String BRANCH_CODE = "100";
-    static final long MAX_SEQUENCE = 9_999_999_999L; // V2 시퀀스의 MAXVALUE 와 같아야 한다 (AccountRepositoryTest 가 확인)
+    static final long MAX_SEQUENCE = 9_999_999_999L; // V2 시퀀스의 MAXVALUE 와 같아야 한다
 
     private AccountNumber() {}
 

@@ -20,9 +20,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 거래 취소(레슨 8a 사용자 결정): 입금·출금·이체를 한국 날짜로 당일만 전액 취소한다. 이체는 보낸 계좌만 취소한다
-// 취소로 돈이 나가거나 들어오는 계좌에는 보통 거래와 같은 상태·잔액 규칙을 쓴다
-// AccountServiceTest 와 같은 시계 구성을 쓴다. 그 클래스가 이미 커서 취소만 여기에 모았다(스파이 빈이 없어 컨텍스트는 따로 뜬다)
+// 거래 취소: 입금·출금·이체를 한국 날짜로 당일만 전액 취소한다(이체는 보낸 계좌만)
 @DataJpaTest
 @Import({
     TestcontainersConfiguration.class,
@@ -66,7 +64,6 @@ class AccountCancelTest {
         entityManager.flush();
 
         assertThat(result.account().balance()).isEqualByComparingTo("0");
-        // 취소도 새 거래(역분개 전표)다. 이번 거래번호와 취소한 원거래 번호를 따로 알려 준다
         assertThat(result.originalTransactionId()).isEqualTo(depositId);
         assertThat(result.transactionId()).isEqualTo(reversalOf(depositId)).isNotEqualTo(depositId);
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
@@ -105,7 +102,7 @@ class AccountCancelTest {
 
     @Test
     void 취소한_이체는_그날_한도에서_빠진다() {
-        // 사용자 결정: 이체를 취소하면 그날 한도를 돌려준다. 한도는 500만 원(application.yml)
+        // 한도 500만 원(application.yml)
         String sender = openWith("10000000");
         String receiver = openWith("0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("5000000"));
@@ -120,7 +117,6 @@ class AccountCancelTest {
 
     @Test
     void 받은_계좌는_이체를_취소할_수_없다() {
-        // 받은 쪽이 되돌리면 남이 보낸 돈을 돌려보내는 일이 된다(사용자 결정: 보낸 계좌만)
         String sender = openWith("1000");
         String receiver = openWith("0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
@@ -133,7 +129,6 @@ class AccountCancelTest {
 
     @Test
     void 받은_계좌가_돈을_이미_썼으면_받은_계좌_사정이라고만_알리고_두_계좌는_그대로다() {
-        // 받은 계좌의 오류(잔액 부족)를 그대로 내보내면 보낸 사람은 자기 계좌 문제로 읽고, 상대 잔액도 새어 나간다(사용자 결정)
         String sender = openWith("1000");
         String receiver = openWith("0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
@@ -163,7 +158,6 @@ class AccountCancelTest {
 
     @Test
     void 해지된_계좌의_출금은_취소할_수_없다() {
-        // 출금 취소는 돈이 들어오는 거래다. 해지 계좌는 입금도 막는다
         String account = openWith("100");
         accountService.withdraw(newKey(), account, new BigDecimal("100"));
         UUID withdrawalId = lastTransactionOf(account);
@@ -174,7 +168,6 @@ class AccountCancelTest {
 
     @Test
     void 다른_계좌의_거래나_없는_거래는_TRANSACTION_NOT_FOUND() {
-        // 남의 거래가 있는지도 알려 주지 않는다
         String mine = openWith("1000");
         String other = openWith("1000");
         UUID othersDeposit = lastTransactionOf(other);
@@ -218,7 +211,6 @@ class AccountCancelTest {
 
     @Test
     void 정지_계좌의_입금은_취소할_수_없다() {
-        // 입금 취소는 돈이 나가는 거래다. 정지 계좌는 나가는 돈을 막는다(사용자 결정: 보통 거래와 같은 규칙)
         String account = openWith("1000");
         UUID depositId = lastTransactionOf(account);
         accountService.suspend(account);
@@ -248,7 +240,7 @@ class AccountCancelTest {
         return account;
     }
 
-    // 계좌의 가장 최근 거래번호(밖에 내보내는 public_id)
+    // 계좌의 가장 최근 거래번호(public_id)
     private UUID lastTransactionOf(String accountNumber) {
         entityManager.flush();
         return jdbcClient

@@ -31,7 +31,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 // 실제 API 로는 예상 못 한 오류를 일으키기 어려워, 일부러 예외를 던지는 테스트 전용 컨트롤러로 확인한다
-// 테스트 클래스 안의 클래스는 컴포넌트 스캔에서 빠지므로 @Import 로 넣는다
 @WebMvcTest(GlobalExceptionHandlerTest.FailingController.class)
 @Import({GlobalExceptionHandlerTest.FailingController.class, ErrorReporter.class})
 class GlobalExceptionHandlerTest {
@@ -56,7 +55,6 @@ class GlobalExceptionHandlerTest {
                 .extractingPath("$.data.traceId")
                 .asString()
                 .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-        // 예외 메시지(SQL·내부 값)와 요청 경로의 계좌번호가 응답에 나가지 않는다
         assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
     }
 

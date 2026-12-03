@@ -32,7 +32,6 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// HealthControllerTest 와 같은 설정이라 스프링 컨텍스트를 함께 쓴다
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @AutoConfigureRestTestClient
@@ -51,7 +50,7 @@ class AccountControllerTest {
     PlatformTransactionManager transactionManager;
 
     // 실제 HTTP 요청이라 계좌가 커밋된다. 이 테스트가 만든 계좌만 원장과 함께 지운다
-    // (전부 지우면 다른 테스트 클래스의 데이터도 건드리고, 원장이 남은 계좌에서 외래 키 위반이 난다)
+    // (전부 지우면 다른 테스트 클래스 데이터를 건드리고, 원장이 남은 계좌에서 외래 키 위반이 난다)
     final List<String> createdAccountNumbers = new ArrayList<>();
 
     @AfterEach
@@ -86,13 +85,12 @@ class AccountControllerTest {
                 .jsonPath("$.data.openedAt")
                 .value(String.class, at -> assertThat(at).endsWith("Z"))
                 .jsonPath("$.data.id")
-                .doesNotExist(); // 내부 id 가 응답에 나가지 않는다
+                .doesNotExist();
     }
 
     @ParameterizedTest
     @MethodSource("blankOrTooLongNames")
     void 예금주_이름이_비었거나_너무_길면_400_INVALID_OWNER_NAME을_돌려준다(String ownerName) {
-        // 엔티티가 숨은 문자 이름을 거부할 때와 같은 코드다. 없는 값만 형식 오류(INVALID_REQUEST)
         expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_OWNER_NAME");
     }
 
@@ -117,7 +115,7 @@ class AccountControllerTest {
 
     @Test
     void 전각_공백만_있는_이름도_400을_돌려준다() {
-        // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다
+        // 엔티티는 전각 공백(U+3000)도 앞뒤 공백으로 지운 뒤 빈 값으로 거부한다
         expectOpen(Map.of("ownerName", "　　"), 400, "INVALID_OWNER_NAME");
     }
 
@@ -127,7 +125,6 @@ class AccountControllerTest {
     void 엔티티가_거부하는_숨은_문자_이름은_400_INVALID_OWNER_NAME을_돌려준다(String ownerName) {
         String body = expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_OWNER_NAME");
 
-        // 입력값이 응답에 섞이지 않고 고정 문구만 나간다
         assertThat(JsonPath.<String>read(body, "$.message")).isEqualTo("예금주 이름을 확인해 주세요");
     }
 
@@ -160,8 +157,7 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
     }
 
-    // 금액이 없으면 형식 오류(INVALID_REQUEST), 있지만 0 이하면 소수·최댓값 초과와 같은 INVALID_AMOUNT 다
-    // 0 이하는 요청 검증(@Positive)이, 소수·최댓값은 엔티티가 거부한다. 거부하는 곳이 달라도 코드는 같다
+    // 0 이하는 요청 검증(@Positive), 소수·최댓값은 엔티티가 거부하지만 코드는 모두 INVALID_AMOUNT 다(없으면 INVALID_REQUEST)
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',
@@ -214,7 +210,7 @@ class AccountControllerTest {
 
         assertThat(JsonPath.<String>read(body, "$.code")).isEqualTo("ACCOUNT_NOT_FOUND");
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
-        // 전에는 오류 응답의 instance 에 요청 경로(계좌번호)가 실렸다(레슨 3 ④-b)
+        // 오류 응답의 instance 등에 요청 경로(계좌번호)가 실리지 않아야 한다
         assertThat(body).doesNotContain("100-9999999999");
     }
 
@@ -261,7 +257,6 @@ class AccountControllerTest {
     }
 
     @ParameterizedTest
-    // 빈 값은 형식 오류, 0·음수는 요청 검증이·소수와 최댓값은 엔티티가 거부하지만 모두 INVALID_AMOUNT 다
     @CsvSource(
             delimiter = '|',
             value = {
@@ -359,7 +354,6 @@ class AccountControllerTest {
     }
 
     @ParameterizedTest
-    // 빈 값은 형식 오류, 그 밖의 잘못된 금액은 거부하는 곳(요청 검증·엔티티)과 상관없이 INVALID_AMOUNT 다
     @CsvSource(
             delimiter = '|',
             value = {
@@ -415,7 +409,7 @@ class AccountControllerTest {
                 .containsExactly(100, 200, 300);
         assertThat(JsonPath.<List<String>>read(first, "$.data.items[*].postedAt"))
                 .allSatisfy(at -> assertThat(at).endsWith("Z"));
-        // 거래번호는 내부 id 가 아니라 무작위 UUID 다(레슨 8a ⑤). 이체는 두 계좌에 같은 번호로 보인다
+        // 거래번호는 내부 id 가 아니라 무작위 UUID 다. 이체는 두 계좌에 같은 번호로 보인다
         List<String> transactionIds = JsonPath.read(first, "$.data.items[*].transactionId");
         assertThat(transactionIds).doesNotHaveDuplicates().allSatisfy(id -> assertThat(UUID.fromString(id))
                 .isNotNull());
@@ -424,7 +418,6 @@ class AccountControllerTest {
                 .isEqualTo(transactionIds.getFirst());
         String cursor = JsonPath.read(first, "$.data.nextCursor");
         assertThat(cursor).matches("[A-Za-z0-9_-]{50}");
-        // 원장 줄 id·상대 계좌가 응답에 나가지 않는다
         assertThat(first).doesNotContain("\"id\"").doesNotContain(other);
 
         // 쪽을 넘기는 사이 새 거래가 들어와도 앞 쪽 거래가 다시 나오지 않는다
@@ -624,8 +617,7 @@ class AccountControllerTest {
         expectCancel(openAccount(), transactionId, 400, "INVALID_REQUEST");
     }
 
-    // JSON 값의 타입을 바꿔 받지 않는다(레슨 10). 전에는 숫자 123 이 예금주 이름 "123" 으로, 문자열 "1000" 이 금액으로 들어갔다
-    // 타입이 틀린 JSON 은 형식 오류라 INVALID_REQUEST 다
+    // JSON 타입을 바꿔 받지 않는다. 숫자 123 을 이름 "123" 으로, 문자열 "1000" 을 금액으로 받으면 안 된다
     @ParameterizedTest
     @ValueSource(strings = {"{\"ownerName\": 123}", "{\"ownerName\": true}", "{\"ownerName\": 1.5}"})
     void 예금주_이름이_문자열이_아니면_400_INVALID_REQUEST이고_개설하지_않는다(String body) {
@@ -651,7 +643,6 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
 
-    // 계좌번호로 볼 수 없는 값(규칙: ValidAccountNumber)은 DB 를 보기 전에 400 INVALID_ACCOUNT_NUMBER
     // 검증은 메서드마다 붙어 있어 한 곳만 빠져도 다른 곳으로는 안 잡힌다. 계좌번호를 받는 경로를 모두 본다
     // 아라비아-인도 숫자: 정규식 [0-9] 는 ASCII 숫자만 받는다
     @ParameterizedTest
@@ -682,8 +673,7 @@ class AccountControllerTest {
         expectCancel(accountNumber, UUID.randomUUID().toString(), 400, "INVALID_ACCOUNT_NUMBER");
     }
 
-    // 지금 발급 형식(100- + 10자리)과 달라도 계좌번호 모양이면 입구가 막지 않는다. 과거 형식·다른 은행 번호일 수 있다
-    // 있는지는 계정계(DB)가 판단한다
+    // 발급 형식(100- + 10자리)과 달라도 계좌번호 모양이면 입구가 막지 않는다(과거 형식·다른 은행 번호). 있는지는 DB 가 판단한다
     @ParameterizedTest
     @ValueSource(strings = {"100-123", "1000000000001", "3333-01-1234567"})
     void 발급_형식과_달라도_계좌번호_모양이면_DB가_판단해_없으면_404_ACCOUNT_NOT_FOUND(String accountNumber) {
@@ -722,7 +712,6 @@ class AccountControllerTest {
         String account = openAccount();
         deposit(account, "1000");
 
-        // 경로 계좌번호와 같은 정책이다
         for (String toAccountNumber : List.of("", " ", "abc", "100--0000000001", "1".repeat(21))) {
             expectTransfer(
                     account, Map.of("toAccountNumber", toAccountNumber, "amount", 100), 400, "INVALID_ACCOUNT_NUMBER");
@@ -730,7 +719,6 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
 
-    // 요청마다 추적 ID 를 만들어 응답 헤더(X-Trace-Id)로 준다(레슨 10 사용자 결정: 모든 응답). 고객 문의 때 로그를 찾는 열쇠다
     @Test
     void 성공과_실패_응답_모두_요청마다_다른_추적_ID_헤더가_있다() {
         String account = openAccount();
@@ -752,12 +740,10 @@ class AccountControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("amount", 1000)));
 
-        // 잔액 부족(업무 오류) 로그 줄에 이 요청의 추적 ID 가 있다
         assertThat(lineWith(output, traceId, "code=")).contains("code=INSUFFICIENT_BALANCE");
     }
 
-    // 응답은 code 와 고정 문구뿐이라 로그의 추적 ID 로 어느 요청이 왜 거부됐는지 찾는다
-    // 입력값(금액·이름)은 로그에 남기지 않는다. 개인정보이고, 로그를 보는 사람이 고객 입력을 알 필요가 없다
+    // 거부 원인은 추적 ID 로 로그에서 찾는다. 입력값(금액·이름·계좌번호)은 개인정보라 로그에 남기지 않는다
     @Test
     void 엔티티가_거부한_코드가_로그에_추적_ID와_함께_남고_입력값은_남지_않는다(CapturedOutput output) {
         String account = openAccount();
@@ -790,7 +776,6 @@ class AccountControllerTest {
         String brokenJsonTraceId = depositTraceId(account, "{\"amount\": ");
 
         assertThat(lineWith(output, traceId, "code=")).contains("code=INVALID_AMOUNT", "amount:Positive");
-        // 계좌번호(경로 변수)는 가장 민감한 입력이다. 필드·제약 이름만 남는다
         assertThat(lineWith(output, pathTraceId, "code="))
                 .contains("code=INVALID_ACCOUNT_NUMBER", "accountNumber:ValidAccountNumber");
         // 형식 오류는 예외 클래스 이름만(메시지에는 입력 조각이 들어 있을 수 있다)
@@ -880,7 +865,6 @@ class AccountControllerTest {
 
     @Test
     void 같은_멱등키로_입금을_다시_보내면_같은_응답이고_한_번만_입금된다() {
-        // 응답을 못 받은 클라이언트가 같은 요청을 다시 보내는 상황(레슨 9)
         String account = openAccount();
         String key = newKey();
         String uri = "/api/accounts/" + account + "/deposits";
@@ -950,7 +934,7 @@ class AccountControllerTest {
         return List.of(" ", "a b", "a:b", "a".repeat(256));
     }
 
-    // 계좌 개설 API 는 지금 형식으로만 발급해, 다른 형식의 기존 계좌는 SQL 로 넣는다. 앱 계정은 계좌 INSERT 권한이 있다(V11)
+    // 개설 API 는 지금 형식으로만 발급해 다른 형식의 기존 계좌는 SQL 로 넣는다
     // 테스트 트랜잭션 밖이라 커밋해야 HTTP 요청에서 보인다
     private String insertCommittedAccount(String accountNumber) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> jdbcClient
@@ -1005,8 +989,7 @@ class AccountControllerTest {
         return expectResponse(restTestClient.post().uri("/api/accounts/" + accountNumber + "/" + action), status, code);
     }
 
-    // body 는 Map 이나 JSON 문자열을 받는다(null 금액은 Map.of 로 만들 수 없다)
-    // 돈이 움직이는 요청은 멱등키가 필수다(레슨 9). 요청마다 새 키를 붙인다(개설에는 쓰이지 않는다)
+    // body 는 Map 이나 JSON 문자열(null 금액은 Map.of 로 만들 수 없다). 멱등키는 요청마다 새로 붙인다
     private String expectPost(String uri, Object body, int status, String code) {
         return expectPost(uri, newKey(), body, status, code);
     }

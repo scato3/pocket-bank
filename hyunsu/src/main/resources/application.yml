@@ -2,47 +2,37 @@ spring:
   application:
     name: pocket-bank
 
-  # 앱은 권한이 좁은 앱 계정, Flyway 는 테이블 소유자 계정으로 접속한다(레슨 8a ②). 원장을 고치거나 지울 권한이 앱에 없다
-  # docker compose 자동 접속 정보는 계정을 하나만 줘서 끄고(compose.yaml 의 ignore 라벨) 여기 적는다. 운영도 같은 키를 환경변수로 준다
+  # 앱은 권한이 좁은 앱 계정, Flyway 는 테이블 소유자 계정으로 접속한다. 원장을 고치거나 지울 권한이 앱에 없다
+  # docker compose 자동 접속 정보는 계정을 하나만 줘서 끄고 여기 적는다
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:55432}/${POSTGRES_DB}
     username: pocketbank_app
     password: ${POSTGRES_APP_PASSWORD}
     hikari:
-      # 아래 provider_disables_autocommit 과 짝: 트랜잭션마다 setAutoCommit(false) 호출을 건너뛰고 커넥션을 늦게 잡는다
+      # 아래 provider_disables_autocommit 과 짝이다
       auto-commit: false
-      # PostgreSQL 은 기본으로 락을 무한정 기다린다(lock_timeout = 0). 한 거래가 계좌를 오래 잠그면 같은 계좌 요청이
-      # 커넥션을 쥔 채 줄을 서 풀이 바닥난다. 3초를 넘기면 실패시킨다(AccountConcurrencyTest)
-      # 커넥션을 만들 때 접속 파라미터로 건다. connection-init-sql 은 쓰지 않는다. Hikari 는 isolate-internal-queries 가
-      # 꺼져 있으면 init SQL 을 커밋하지 않아(HikariCP 7.0.2 PoolBase.executeSql), auto-commit: false 에서는 롤백 때
-      # SET 이 되돌아간다(확인: SHOW lock_timeout 이 0)
-      # statement_timeout: 락이 아닌 이유(느린 디스크·인덱스)로 문장 하나가 멈추면 lock_timeout 이 걸리지 않아, 그 거래가 계좌 락과
-      # 커넥션을 끝없이 쥔다. 락 대기도 문장 시간에 들어가 lock_timeout 보다 길게 둔다. 짧으면 락 대기가 409 대신 문장 초과로 끝난다
-      # idle_in_transaction_session_timeout: 트랜잭션을 연 채 문장을 보내지 않으면 트랜잭션 상한도 끊지 못한다(다음 문장에서만 잰다).
-      # 넘기면 DB 가 세션을 끊어 락을 푼다. 트랜잭션 상한(default-timeout)보다 짧으면 상한 안의 정상 거래도 끊겨 그 이상으로 둔다
+      # lock_timeout: 기본은 무한 대기라, 계좌를 오래 잠그면 같은 계좌 요청이 커넥션을 쥔 채 줄을 서 풀이 바닥난다
+      # 함정: connection-init-sql 로 걸면 Hikari 가 커밋하지 않아 auto-commit: false 에서 롤백 때 SET 이 되돌아간다. 접속 파라미터로 건다
+      # statement_timeout: 락이 아닌 이유로 멈춘 문장을 끊는다. 락 대기도 포함돼 lock_timeout 보다 길게 둔다(짧으면 409 대신 문장 초과)
+      # idle_in_transaction_session_timeout: 트랜잭션을 연 채 쉬는 세션을 끊어 락을 푼다. 트랜잭션 상한(default-timeout) 이상으로 둔다
       data-source-properties:
         options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s"
-      # 풀이 바닥났을 때 커넥션을 기다리는 상한(ms). 기본 30초면 요청이 30초를 묶여 있다가 실패한다
+      # 풀이 바닥났을 때 커넥션을 기다리는 상한(ms). 기본 30초는 너무 길다
       connection-timeout: 3000
-      # 빌려줄 커넥션이 살아 있는지 확인하는 상한(ms). 기본 5초가 위 상한보다 길면 네트워크가 반쯤 끊겼을 때 대기가 8초까지 는다
-      # (HikariCP 7.0.2 는 이 순서를 검사하지 않는다)
+      # 커넥션 생존 확인 상한(ms). connection-timeout 보다 짧아야 한다(Hikari 가 검사하지 않는다)
       validation-timeout: 1000
 
   transaction:
-    # 문장마다 상한 안이어도 문장이 여럿이면 트랜잭션이 길어진다. 마감까지 남은 시간을 다음 문장의 실행 상한으로 건다(DbTimeoutTest)
-    # 문장을 보내지 않는 동안(자바 코드에서 멈춤)은 끊지 못한다. 그 빈자리는 위 idle_in_transaction_session_timeout
+    # 트랜잭션 전체 상한. 마감까지 남은 시간을 다음 문장의 실행 상한으로 건다. 문장 사이의 멈춤은 못 끊는다(idle_in_transaction 이 맡는다)
     default-timeout: 10s
 
   flyway:
-    # url 을 비우면 위 datasource url 에 이 계정으로 따로 접속한다. 앱 커넥션 풀은 쓰지 않는다
     user: ${POSTGRES_USER}
     password: ${POSTGRES_PASSWORD}
 
   jpa:
-    # 켜 두면 HTTP 요청이 끝날 때까지 DB 커넥션을 붙잡아, 트래픽이 몰리면 커넥션 풀이 바닥난다
     open-in-view: false
     hibernate:
-      # 테이블은 Flyway 만 만든다. Hibernate 는 엔티티와 테이블이 맞는지 검사만 한다
       ddl-auto: validate
     properties:
       hibernate:
@@ -51,19 +41,18 @@ spring:
         connection:
           provider_disables_autocommit: true
 
-  # .env(커밋하지 않음)를 설정으로 읽는다. 없으면 환경변수만 본다. bootRun 이 docker compose 와 같은 .env 를 쓰게 한다
+  # bootRun 이 docker compose 와 같은 .env 를 읽는다. 없으면 환경변수만 본다
   config:
     import: optional:file:.env[.properties]
 
 logging:
   pattern:
-    # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다. Spring Boot 기본 로그 형식의 상관 ID 자리에 들어간다
+    # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다
     correlation: "[%X{traceId:-}] "
 
-# HTTP 5xx 는 ErrorReporter 가, 요청 밖 스레드가 처리하지 못한 예외는 SDK 가 보낸다. 둘 다 SentryEventScrubber 를 거친다
-# SDK 의 자동 수집기(SentryExceptionResolver, 순서 1)는 우리 처리기(순서 0)가 모든 예외를 먼저 받아 아무것도 못 받는다(확인: 소스)
+# HTTP 5xx 는 ErrorReporter 가, 요청 밖 예외는 SDK 가 보낸다. 둘 다 SentryEventScrubber 를 거친다
 sentry:
-  # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다(확인: sentry 8.64.0 Sentry.preInitConfigurations)
+  # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다
   dsn: ${SENTRY_DSN:}
   environment: ${SENTRY_ENVIRONMENT:local}
   # 이것만으로는 개인정보가 다 막히지 않는다. 나머지는 SentryEventScrubber
@@ -72,8 +61,8 @@ sentry:
 
 pocketbank:
   transfer:
-    # 계좌당 하루(한국 날짜 00:00~24:00)에 보낼 수 있는 이체 합계(원). 출금은 넣지 않는다(레슨 8 사용자 결정)
+    # 계좌당 하루(한국 날짜)에 보낼 수 있는 이체 합계(원). 출금은 넣지 않는다
     daily-limit: 5000000
   cursor:
-    # 거래 내역 커서 암호화 키(Base64, 32바이트). 값은 환경변수로만 준다. 없거나 틀리면 앱이 시작하지 않는다
+    # 거래 내역 커서 암호화 키(Base64, 32바이트). 환경변수로만 준다
     key: ${POCKETBANK_CURSOR_KEY:}

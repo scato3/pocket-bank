@@ -21,7 +21,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 // 서버 버그는 실제 요청으로 일으키기 어려워 정문을 가짜로 바꿔 던지게 한다
-// 웹 슬라이스는 @Component 를 띄우지 않는다. 컨트롤러가 쓰는 커서 코덱은 진짜를 넣는다(키는 Gradle 이 테스트마다 넣는다)
+// 커서 코덱은 웹 슬라이스에 뜨지 않아 진짜를 넣는다(키는 Gradle 이 테스트마다 넣는다)
 @WebMvcTest(AccountController.class)
 @Import({CursorCodec.class, ErrorReporter.class})
 class AccountControllerErrorTest {
@@ -54,7 +54,7 @@ class AccountControllerErrorTest {
                 .asString()
                 .isNotBlank();
         assertThat(result).bodyText().doesNotContain("sequence").doesNotContain("10000000000");
-        // 응답 헤더의 추적 ID 와 본문의 traceId 가 같은 값이다(레슨 10). 고객이 어느 쪽을 알려 줘도 같은 로그를 찾는다
+        // 헤더와 본문의 추적 ID 가 같아야 고객이 어느 쪽을 알려 줘도 같은 로그를 찾는다
         assertThat(result.getResponse().getHeader("X-Trace-Id")).isNotBlank();
         assertThat(result)
                 .bodyJson()
@@ -62,7 +62,6 @@ class AccountControllerErrorTest {
                 .isEqualTo(result.getResponse().getHeader("X-Trace-Id"));
     }
 
-    // 계좌번호 입력이 틀리면 계정계를 부르지 않는다(DB 조회 전에 막는다). 계좌번호를 받는 모든 경로를 본다
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',
@@ -89,7 +88,6 @@ class AccountControllerErrorTest {
         verifyNoInteractions(accountApi);
     }
 
-    // 받는 계좌번호도 경로와 같은 정책이다(누락만 형식 오류)
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',

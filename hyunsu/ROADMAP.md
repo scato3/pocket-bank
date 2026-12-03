@@ -309,7 +309,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-a 문장·트랜잭션 타임아웃 (`lock_timeout=3s` 유지, 접속 파라미터에 `statement_timeout=5s`, `spring.transaction.default-timeout: 10s`. 시간 초과 세 경로(`QueryTimeoutException`·`TransactionTimedOutException`·Hibernate 마감 초과 `JpaSystemException`)를 503 `SERVICE_BUSY`로, Sentry 안 보냄. 잔액·원장·멱등 기록 롤백 테스트)
   - ✅ ②-b 유휴·풀 대기 상한 (`idle_in_transaction_session_timeout=10s`, Hikari `connection-timeout` 3초·`validation-timeout` 1초. 원인 없는 풀 대기 초과만 503 `SERVICE_BUSY`, DB 다운·인증 실패(원인 있음)는 500 + Sentry)
   - ⬜ ③ 동시성 테스트 개선 (`Thread.sleep(500)` 제거, DB 세션 PID와 `pg_stat_activity`·`pg_blocking_pids`로 실제 대기 확인)
-  - ⬜ ④ 운영 코드의 레슨 번호·사용자 결정·진행 이력 주석을 문서로 옮김(업무 규칙·설계 근거·동시성 불변식은 유지)
+  - ✅ ④ 주석 정리: 레슨 번호·사용자 결정·이력·코드 반복 주석 제거, 클래스·함수 한 줄 설명과 돈·동시성·정합성·보안 함정만 유지(운영·테스트·설정, 마이그레이션 제외. `10-comment-cleanup.md`)
 
 ### 11. 대사(reconciliation) ⬜
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)

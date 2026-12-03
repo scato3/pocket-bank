@@ -41,7 +41,7 @@ final class StepClock extends Clock {
         return ZoneOffset.UTC;
     }
 
-    // Clock 이 요구하는 메서드다. 운영 코드가 시간대를 바꿔 읽어도(clock.withZone) 같은 순서로 시각을 꺼내도록 이 시계에 맡긴다
+    // 운영 코드가 시간대를 바꿔 읽어도(clock.withZone) 같은 순서로 시각을 꺼내도록 이 시계에 맡긴다
     @Override
     public Clock withZone(ZoneId zone) {
         StepClock self = this;

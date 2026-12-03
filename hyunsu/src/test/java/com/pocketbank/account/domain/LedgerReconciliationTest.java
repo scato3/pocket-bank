@@ -50,7 +50,6 @@ class LedgerReconciliationTest {
 
     @Test
     void 원장_없이_잔액만_바뀐_계좌를_찾는다() {
-        // 원장 줄이 하나도 없는 계좌도 비교 대상이어야 한다
         String accountNumber = accountService.open("홍길동").accountNumber();
         entityManager.flush();
         jdbcClient
@@ -76,7 +75,6 @@ class LedgerReconciliationTest {
 
     @Test
     void 고객예금_차변_줄은_잔액에서_뺀다() {
-        // 출금(레슨 4)처럼 고객예금이 차변에 오는 전표. 계정과목표의 정상 방향(대변)과 반대라 뺀다
         String accountNumber = accountService.open("홍길동").accountNumber();
         accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
         entityManager.flush();

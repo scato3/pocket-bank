@@ -11,14 +11,13 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.HandlerMapping;
 
-// Sentry 로 나가기 직전의 정제. send-default-pii 를 꺼도 URL 전체(경로의 계좌번호)·쿼리·민감 목록 밖의 헤더·
-// 예외 메시지가 실리고, 환경변수로 Breadcrumb·추적을 켜면 요청 URI 가 실린다(확인: SDK 8.64.0). 실제로 실린 것만 막는다
+// Sentry 로 나가기 직전의 정제. send-default-pii 를 꺼도 URL(경로의 계좌번호)·쿼리·헤더·예외 메시지가 실린다
 @Component
 class SentryEventScrubber implements SentryOptions.BeforeSendCallback, SentryOptions.BeforeSendTransactionCallback {
 
     @Override
     public SentryEvent execute(SentryEvent event, Hint hint) {
-        // 예외 종류와 스택만 남긴다. 메시지는 SQL 오류의 "Key (account_number)=(...)"처럼 입력값을 담는다. 전체 내용은 traceId 로 로그에서 본다
+        // 예외 종류와 스택만 남긴다. 메시지는 SQL 오류의 "Key (account_number)=(...)"처럼 입력값을 담는다
         if (event.getExceptions() != null) {
             event.getExceptions().forEach(exception -> exception.setValue(null));
         }
@@ -30,13 +29,13 @@ class SentryEventScrubber implements SentryOptions.BeforeSendCallback, SentryOpt
             event.setTransaction(null);
             return event;
         }
-        // 경로 패턴(/api/accounts/{accountNumber}/deposits)만. 어느 API 인지는 알고 계좌번호는 남지 않는다
+        // 경로 패턴(/api/accounts/{accountNumber}/deposits)만 남겨 계좌번호가 나가지 않게 한다
         String pattern = (String) current.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         Request request = new Request();
         request.setMethod(current.getMethod());
         request.setUrl(pattern);
         event.setRequest(request);
-        // 패턴이 없을 때 비우지 않으면 SDK 가 실제 URI(계좌번호)로 이름을 짓는다(확인: sentry-spring-7 SpringServletTransactionNameProvider)
+        // 패턴이 없을 때 비우지 않으면 SDK 가 실제 URI(계좌번호)로 이름을 짓는다
         event.setTransaction(pattern == null ? null : current.getMethod() + " " + pattern);
         return event;
     }

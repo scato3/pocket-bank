@@ -29,8 +29,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 같은 키로 두 요청이 동시에 올 때(레슨 9 사용자 결정): 뒤 요청은 앞 트랜잭션이 끝날 때까지 기다렸다가
-// 앞이 커밋했으면 그 결과를, 롤백했으면(업무 오류) 자기가 새로 선점한다. 실제로 커밋해야 보여 테스트 트랜잭션을 끈다
+// 같은 키 동시 요청: 뒤 요청은 앞 트랜잭션을 기다렸다가, 앞이 커밋했으면 그 결과를 받고 롤백했으면 새로 선점한다
+// 실제로 커밋해야 다른 트랜잭션에 보여 테스트 트랜잭션을 끈다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -58,7 +58,7 @@ class IdempotencyStoreConcurrencyTest {
         result = accountService.deposit(TestIdempotencyKeys.newKey(), account, new BigDecimal("1000"));
     }
 
-    // 앱 계정은 멱등 기록을 지울 수 없어(V13) 소유자 접속으로 지운다. 기록이 전표를 가리키므로(V14) 기록을 먼저 지운다
+    // 앱 계정은 멱등 기록을 지울 수 없어 소유자로 접속해 지운다. 기록이 전표를 가리키므로 기록을 먼저 지운다
     @AfterEach
     void 커밋된_기록_지우기() {
         JdbcClient owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
@@ -96,7 +96,6 @@ class IdempotencyStoreConcurrencyTest {
 
     @Test
     void 앞_요청이_롤백하면_기다리던_같은_키_요청이_새로_선점한다() throws Exception {
-        // 업무 오류로 끝난 요청은 기록도 남지 않는다(사용자 결정: 실패는 저장하지 않고 다시 처리)
         String key = newKey();
         CountDownLatch claimed = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
@@ -149,6 +148,5 @@ class IdempotencyStoreConcurrencyTest {
         }
     }
 
-    // 테스트용 요청 내용. 실제 작업별 record 는 서비스에 둔다(③)
     private record Deposit(String accountNumber, String amount) {}
 }

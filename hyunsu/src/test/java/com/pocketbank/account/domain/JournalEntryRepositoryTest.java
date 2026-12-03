@@ -108,9 +108,8 @@ class JournalEntryRepositoryTest {
     @ParameterizedTest
     @EnumSource(JournalEntryEntity.EntryType.class)
     void 코드의_전표_종류는_모두_DB가_허용한다(JournalEntryEntity.EntryType type) {
-        // enum 에 값을 넣고 ck_journal_entries_entry_type 마이그레이션을 빠뜨리면 여기서 잡힌다
         // 줄 없는 전표라 커밋하면 V4 트리거가 거부하지만, 이 테스트는 롤백해 트리거가 돌지 않는다
-        // 역분개는 원전표를 가리켜야 해서(V10) 원전표를 하나 만들어 가리킨다
+        // 역분개는 원전표를 가리켜야 해서 원전표를 하나 만들어 가리킨다
         Long reversalOf = type == JournalEntryEntity.EntryType.REVERSAL ? insertDepositEntry() : null;
         int inserted = entityManager
                 .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, reversal_of)"
@@ -163,7 +162,6 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 코드의_계정과목과_DB_계정과목표가_같다() {
-        // 한쪽에만 추가하면 저장 때 외래 키 위반(코드에만) 또는 쓰이지 않는 계정(DB 에만)이 생긴다
         List<String> codes = entityManager
                 .createNativeQuery("SELECT code FROM ledger_accounts", String.class)
                 .getResultList();
@@ -176,7 +174,7 @@ class JournalEntryRepositoryTest {
     @Test
     void 원장_저장소는_저장과_조회만_연다() {
         // 금지 이름을 고르는 대신 허용 목록으로 본다. remove… 나 @Modifying 쿼리처럼 다른 이름으로 생긴 길도 잡는다
-        // findForUpdateByPublicId 는 취소할 원전표를 거래번호로 잠그는 조회다(레슨 8a ④·⑤)
+        // findForUpdateByPublicId 는 취소할 원전표를 거래번호로 잠그는 조회다
         assertThat(Arrays.stream(JournalEntryRepository.class.getMethods()).map(Method::getName))
                 .containsExactlyInAnyOrder("save", "findById", "findForUpdateByPublicId");
     }
@@ -190,7 +188,6 @@ class JournalEntryRepositoryTest {
 
         assertThat(journalEntryRepository.findById(saved.getId()).orElseThrow().getPublicId())
                 .isEqualTo(saved.getPublicId());
-        // 운영 수작업·테스트처럼 SQL 로 바로 넣는 전표도 번호가 비지 않는다(DB 기본값)
         long sqlEntryId = insertDepositEntry();
         assertThat(jdbcClient
                         .sql("SELECT public_id IS NOT NULL FROM journal_entries WHERE id = :id")
