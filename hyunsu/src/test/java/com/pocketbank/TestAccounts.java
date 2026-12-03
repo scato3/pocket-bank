@@ -74,6 +74,14 @@ public final class TestAccounts {
                 .single();
     }
 
+    public static long idOf(JdbcClient jdbcClient, String accountNumber) {
+        return jdbcClient
+                .sql("SELECT id FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(Long.class)
+                .single();
+    }
+
     // 문자열로 읽어 scale 까지 고정한다. compareTo 비교는 컬럼 scale 이 바뀌어 "1000.00" 이 돼도 놓친다
     public static String balanceOf(JdbcClient jdbcClient, String accountNumber) {
         return jdbcClient

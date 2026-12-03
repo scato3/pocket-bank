@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.idOf;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.account.domain.AccountFixtures.openWith;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
@@ -71,7 +72,7 @@ class AccountCancelTest {
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("0");
         assertThat(statusOf(depositId)).isEqualTo("REVERSED");
         assertThat(reversalLinesOf(depositId)).containsExactly("CASH:CREDIT:1000", "CUSTOMER_DEPOSIT:DEBIT:1000");
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(account);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, account));
     }
 
     @Test
@@ -84,7 +85,7 @@ class AccountCancelTest {
 
         assertThat(result.account().balance()).isEqualByComparingTo("1000");
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(account);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, account));
     }
 
     @Test
@@ -99,7 +100,8 @@ class AccountCancelTest {
         assertThat(result.account().accountNumber()).isEqualTo(sender);
         assertThat(balanceOf(jdbcClient, sender)).isEqualTo("1000");
         assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("0");
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(sender, receiver);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds())
+                .doesNotContain(idOf(jdbcClient, sender), idOf(jdbcClient, receiver));
     }
 
     @Test

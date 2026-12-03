@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.idOf;
 import static com.pocketbank.TestAccounts.lastTransactionOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
 import static com.pocketbank.TestAccounts.statusOf;
@@ -103,7 +104,7 @@ class AccountConcurrencyTest {
         assertThat(insufficient.get()).isEqualTo(REQUESTS - 1);
         assertThat(balance()).isEqualTo("0");
         assertThat(entryCount("WITHDRAWAL")).isEqualTo(1L);
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
     }
 
     @Test
@@ -116,7 +117,7 @@ class AccountConcurrencyTest {
         assertThat(unexpected).isEmpty();
         assertThat(balance()).isEqualTo(String.valueOf(1000 * REQUESTS));
         assertThat(entryCount("DEPOSIT")).isEqualTo(REQUESTS);
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
     }
 
     @Test
@@ -183,8 +184,8 @@ class AccountConcurrencyTest {
         assertThat(balance()).isEqualTo("10000");
         assertThat(balanceOf(jdbcClient, otherAccountNumber)).isEqualTo("10000");
         assertThat(entryCount("TRANSFER")).isEqualTo(transfers);
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch())
-                .doesNotContain(accountNumber, otherAccountNumber);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds())
+                .doesNotContain(idOf(jdbcClient, accountNumber), idOf(jdbcClient, otherAccountNumber));
     }
 
     @Test
@@ -212,7 +213,7 @@ class AccountConcurrencyTest {
             assertThat(statusOf(jdbcClient, number))
                     .as("%d번째 계좌 상태", round)
                     .isEqualTo(lines == 0 ? "CLOSED" : "ACTIVE");
-            assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(number);
+            assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, number));
         }
     }
 
@@ -286,7 +287,7 @@ class AccountConcurrencyTest {
         assertThat(success.get()).isEqualTo(1);
         assertThat(balance()).isEqualTo("0");
         assertThat(entryCount("REVERSAL")).isEqualTo(1L);
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
     }
 
     @Test
@@ -327,7 +328,8 @@ class AccountConcurrencyTest {
             assertThat(errors).as("%d번째 오류", round).isEmpty();
             assertThat(balanceOf(jdbcClient, sender)).as("%d번째 보낸 계좌", round).isEqualTo("1000");
             assertThat(balanceOf(jdbcClient, receiver)).as("%d번째 받은 계좌", round).isEqualTo("1000");
-            assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(sender, receiver);
+            assertThat(ledgerReconciliation.findMismatchedAccountIds())
+                    .doesNotContain(idOf(jdbcClient, sender), idOf(jdbcClient, receiver));
         }
     }
 

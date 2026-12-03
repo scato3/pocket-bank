@@ -298,7 +298,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ~~경로 변수 계좌번호 형식 검증(`100-` + 숫자 10자리)~~ → ②-b에서 처리. 발급 형식은 강제하지 않고 계좌번호 모양만 본다(사용자 결정). NUL·깨진 UTF-8은 Tomcat이 먼저 막는 걸 확인했다(DB까지 가지 않음). 그 응답이 HTML이라 ②-c에서 `ApiResponse`로 맞춘다
   - ~~거부 사유를 `traceId`와 함께 로그에 남기는 방식~~ → ③-b에서 처리(`BusinessException`의 `RejectReason`)
 
-### 10+. 레슨 11 전 보완 (전체 코드 리뷰 SHOULD IMPROVE, 사용자 지정) ⬜ (진행 중)
+### 10+. 레슨 11 전 보완 (전체 코드 리뷰 SHOULD IMPROVE, 사용자 지정) ✅
 - 범위 밖(기존 로드맵 유지): 일일 한도 성능 최적화, 인증, 외부 연동, 멱등 기록 보존 정책
   - ✅ ⓪ Sentry 개선 완료(④-a~d) 후 단독 `./gradlew clean check` (종료 코드 0, `test` 472 + `sentryTest` 7)
   - ✅ ⓪-b Sentry 과잉 방어 축소 A (사용자 검토 `10-sentry-review.md`: 실제로 실린 누출만 막는다. 출처 태그·허용 목록·자유 칸 지우기·`SentryConfig`·실패 try/catch 제거, 트랜잭션·Breadcrumb 차단은 재현돼 유지)
@@ -311,10 +311,13 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ③ 동시성 테스트 개선 (`IdempotencyStoreConcurrencyTest`의 `Thread.sleep(500)` 제거, 앞 트랜잭션 `pg_backend_pid()`와 `pg_stat_activity`·`pg_blocking_pids`를 Awaitility로 폴링해 실제 락 대기 확인. 재현: 뒤 요청이 DB를 안 기다려도 예전 테스트는 통과. `DbTimeoutTest`의 자바 멈춤 흉내 sleep은 유지. `10-review-fixes-11.md`)
   - ✅ ④ 주석 정리: 레슨 번호·사용자 결정·이력·코드 반복 주석 제거, 클래스·함수 한 줄 설명과 돈·동시성·정합성·보안 함정만 유지(운영·테스트·설정, 마이그레이션 제외. `10-comment-cleanup.md`)
 
-### 11. 대사(reconciliation) ⬜
+### 11. 대사(reconciliation) ⬜ (진행 중)
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)
 - 재현: 원장 없이 잔액만 바뀐 데이터를 넣음
 - 통과 기준: 대사 작업이 불일치 계좌를 찾아내고 알린다
+- 사용자 결정: `@Scheduled` 단독(여러 인스턴스는 ShedLock 등으로 DEFER), Sentry에는 건수만·계좌 목록은 로그(내부 id), 하루 1번 새벽(cron 설정값)
+  - ✅ ① 대사 결과를 내부 id로 (`findMismatchedAccountIds(): List<Long>`. 계좌번호는 로그에 남기지 않아서. `11-reconciliation-1.md`)
+  - ⬜ ② 대사 작업과 알림 (`@Scheduled`, 불일치 시 Sentry 건수 + 로그 id 목록)
 
 ### 11a. 계정별 원장과 시산표 ⬜
 - 선행: 3a, 11

@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.idOf;
 import static com.pocketbank.TestAccounts.lastTransactionOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
@@ -264,7 +265,7 @@ class AccountServiceTest {
 
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
         assertThat(ledgerLineCount(jdbcClient, accountNumber)).isEqualTo(2L);
-        assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
     }
 
     @Test
