@@ -7,7 +7,6 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
-import com.pocketbank.shared.RejectReason;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -93,8 +92,18 @@ class AccountControllerTest {
     @ParameterizedTest
     @MethodSource("blankOrTooLongNames")
     void 예금주_이름이_비었거나_너무_길면_400_INVALID_OWNER_NAME을_돌려준다(String ownerName) {
-        // 엔티티가 숨은 문자 이름을 거부할 때와 같은 코드다(레슨 10 코드 통일). 없는 값만 형식 오류(INVALID_REQUEST)
+        // 엔티티가 숨은 문자 이름을 거부할 때와 같은 코드다. 없는 값만 형식 오류(INVALID_REQUEST)
         expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_OWNER_NAME");
+    }
+
+    @Test
+    void 예금주_이름의_길이는_글자_수로_센다() {
+        // 이모지는 UTF-16 으로 2칸이다. 50자는 DB(VARCHAR(50))와 엔티티 기준으로 허용된다
+        String fiftyEmoji = "😀".repeat(50);
+
+        String body = expectOpen(Map.of("ownerName", fiftyEmoji), 201, "SUCCESS");
+
+        assertThat(JsonPath.<String>read(body, "$.data.ownerName")).isEqualTo(fiftyEmoji);
     }
 
     static Stream<String> blankOrTooLongNames() {
@@ -108,13 +117,12 @@ class AccountControllerTest {
 
     @Test
     void 전각_공백만_있는_이름도_400을_돌려준다() {
-        // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다. 요청 검증이 이걸 놓치면 엔티티 예외가 500 으로 나간다
-        // 확인: Hibernate Validator 9.1.5 의 @NotBlank 는 전각 공백만 있는 값도 거부한다(요청 검증 오류로 응답)
+        // 엔티티는 앞뒤 유니코드 공백(전각 공백 U+3000 포함)을 지운 뒤 빈 값으로 거부한다
         expectOpen(Map.of("ownerName", "　　"), 400, "INVALID_OWNER_NAME");
     }
 
     @ParameterizedTest
-    // 요청 검증(@NotBlank·@Size)은 통과하지만 엔티티 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
+    // 엔티티 규칙에서 거부되는 값들. 업무 오류로 처리하지 않으면 500 이 된다
     @ValueSource(strings = {"홍\u0000길동", "\u00A0\u00A0", "홍\n길동"})
     void 엔티티가_거부하는_숨은_문자_이름은_400_INVALID_OWNER_NAME을_돌려준다(String ownerName) {
         String body = expectOpen(Map.of("ownerName", ownerName), 400, "INVALID_OWNER_NAME");
@@ -152,7 +160,7 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
     }
 
-    // 금액이 없으면 형식 오류(INVALID_REQUEST), 있지만 0 이하면 소수·최댓값 초과와 같은 INVALID_AMOUNT 다(레슨 10 코드 통일)
+    // 금액이 없으면 형식 오류(INVALID_REQUEST), 있지만 0 이하면 소수·최댓값 초과와 같은 INVALID_AMOUNT 다
     // 0 이하는 요청 검증(@Positive)이, 소수·최댓값은 엔티티가 거부한다. 거부하는 곳이 달라도 코드는 같다
     @ParameterizedTest
     @CsvSource(
@@ -744,14 +752,14 @@ class AccountControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("amount", 1000)));
 
-        // 잔액 부족(업무 오류) 로그 줄에 이 요청의 추적 ID 가 있다. 사유를 붙이지 않은 거부는 UNSPECIFIED 로 남는다
-        assertThat(lineWith(output, traceId, "code=")).contains("code=INSUFFICIENT_BALANCE", "reason=UNSPECIFIED");
+        // 잔액 부족(업무 오류) 로그 줄에 이 요청의 추적 ID 가 있다
+        assertThat(lineWith(output, traceId, "code=")).contains("code=INSUFFICIENT_BALANCE");
     }
 
-    // 거부 사유는 응답이 아니라 로그에 남긴다(레슨 10 사용자 결정). 응답은 code 와 고정 문구뿐이라 로그로 "왜"를 찾는다
+    // 응답은 code 와 고정 문구뿐이라 로그의 추적 ID 로 어느 요청이 왜 거부됐는지 찾는다
     // 입력값(금액·이름)은 로그에 남기지 않는다. 개인정보이고, 로그를 보는 사람이 고객 입력을 알 필요가 없다
     @Test
-    void 엔티티가_거부한_사유가_로그에_추적_ID와_함께_남고_입력값은_남지_않는다(CapturedOutput output) {
+    void 엔티티가_거부한_코드가_로그에_추적_ID와_함께_남고_입력값은_남지_않는다(CapturedOutput output) {
         String account = openAccount();
 
         EntityExchangeResult<String> fraction = rejected(restTestClient
@@ -767,17 +775,8 @@ class AccountControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("ownerName", "검증\u200B전용이름")));
 
-        assertThat(lineWith(output, traceIdOf(fraction), "code="))
-                .contains("code=INVALID_AMOUNT", "reason=AMOUNT_HAS_FRACTION");
-        assertThat(lineWith(output, traceIdOf(hiddenChar), "code="))
-                .contains("code=INVALID_OWNER_NAME", "reason=OWNER_NAME_FORBIDDEN_CHARACTER");
-        // 내부 사유는 응답에 나가지 않는다. 클라이언트는 code 로만 분기한다
-        assertThat(fraction.getResponseBody())
-                .contains("INVALID_AMOUNT")
-                .doesNotContain("reason", RejectReason.AMOUNT_HAS_FRACTION.name());
-        assertThat(hiddenChar.getResponseBody())
-                .contains("INVALID_OWNER_NAME")
-                .doesNotContain("reason", RejectReason.OWNER_NAME_FORBIDDEN_CHARACTER.name());
+        assertThat(lineWith(output, traceIdOf(fraction), "code=")).contains("code=INVALID_AMOUNT");
+        assertThat(lineWith(output, traceIdOf(hiddenChar), "code=")).contains("code=INVALID_OWNER_NAME");
         assertThat(output.getOut()).doesNotContain("1234.5").doesNotContain("전용이름");
     }
 

@@ -7,17 +7,12 @@ import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ApiResponse;
-import com.pocketbank.shared.ValidationCode.InvalidAccountNumber;
-import com.pocketbank.shared.ValidationCode.InvalidAmount;
-import com.pocketbank.shared.ValidationCode.InvalidOwnerName;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -60,7 +55,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/deposits")
     ApiResponse<TransactionResponse> deposit(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
+            @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody DepositRequest request) {
         return ApiResponse.success(TransactionResponse.from(
                 accountApi.deposit(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
@@ -70,7 +65,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/withdrawals")
     ApiResponse<TransactionResponse> withdraw(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
+            @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody WithdrawalRequest request) {
         return ApiResponse.success(TransactionResponse.from(
                 accountApi.withdraw(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
@@ -81,7 +76,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/transfers")
     ApiResponse<TransactionResponse> transfer(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
+            @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody TransferRequest request) {
         return ApiResponse.success(TransactionResponse.from(accountApi.transfer(
                 new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
@@ -91,20 +86,17 @@ class AccountController {
     // DELETE /accounts/{no} 는 계좌 행을 지우는 것으로 읽히는데 해지는 원장을 남긴다
     // 인증이 없어 계좌번호만 알면 누구나 정지·해지한다. 실제로는 정지는 은행 직원·사고 신고, 해지는 본인 인증 뒤에 한다(레슨 22)
     @PostMapping("/{accountNumber}/suspend")
-    ApiResponse<AccountResponse> suspend(
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber) {
+    ApiResponse<AccountResponse> suspend(@PathVariable @ValidAccountNumber String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.suspend(accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/reactivate")
-    ApiResponse<AccountResponse> reactivate(
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber) {
+    ApiResponse<AccountResponse> reactivate(@PathVariable @ValidAccountNumber String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.reactivate(accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/close")
-    ApiResponse<AccountResponse> close(
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber) {
+    ApiResponse<AccountResponse> close(@PathVariable @ValidAccountNumber String accountNumber) {
         return ApiResponse.success(AccountResponse.from(accountApi.close(accountNumber)));
     }
 
@@ -115,7 +107,7 @@ class AccountController {
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
     ApiResponse<TransactionResponse> cancel(
             @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
+            @PathVariable @ValidAccountNumber String accountNumber,
             @PathVariable UUID transactionId) {
         return ApiResponse.success(TransactionResponse.from(
                 accountApi.cancel(new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
@@ -126,7 +118,7 @@ class AccountController {
     // 인증이 없어 계좌번호만 알면 누구나 내역을 본다(레슨 22)
     @GetMapping("/{accountNumber}/transactions")
     ApiResponse<TransactionsResponse> transactions(
-            @PathVariable @ValidAccountNumber(payload = InvalidAccountNumber.class) String accountNumber,
+            @PathVariable @ValidAccountNumber String accountNumber,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(TransactionPage.MAX_SIZE) int size) {
         Long lineId = cursor == null ? null : cursorCodec.decode(accountNumber, cursor);
@@ -135,29 +127,22 @@ class AccountController {
         return ApiResponse.success(TransactionsResponse.from(page, nextCursor));
     }
 
-    // 이름이 없으면 형식 오류, 비었거나 길면 엔티티의 숨은 문자 거부와 같은 INVALID_OWNER_NAME 이다(ValidationCode)
-    // @NotNull 은 @NotBlank 와 겹쳐 보여도 지우지 않는다. 빠진 값이 둘을 함께 위반해야 형식 오류(INVALID_REQUEST)가 된다
-    record OpenAccountRequest(
-            @NotNull @NotBlank(payload = InvalidOwnerName.class) @Size(max = 50, payload = InvalidOwnerName.class)
-            String ownerName) {}
+    // 빠진 값만 형식 오류(INVALID_REQUEST)로 여기서 거부한다. 공백·길이·숨은 문자는 계정계 엔티티 규칙이 거부한다(INVALID_OWNER_NAME)
+    record OpenAccountRequest(@NotNull String ownerName) {}
 
     // 아래 요청 모두 소수·최댓값은 계정계 엔티티 규칙이 거부한다(INVALID_AMOUNT). 여기서 같은 규칙을 다시 쓰지 않는다
-    // 0 이하는 여기서 거부하지만 코드는 엔티티와 같은 INVALID_AMOUNT 다(ValidationCode)
+    // 0 이하는 DB 를 보기 전에 여기서 거부하고, 코드는 엔티티와 같게 제약의 message 에 코드 이름을 단다
     // 입금·출금은 모양이 같아도 따로 둔다. 한쪽에 필드를 더할 때 다른 API 계약이 함께 바뀌지 않는다
     record DepositRequest(
-            @NotNull @Positive(payload = InvalidAmount.class)
-            BigDecimal amount) {}
+            @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
 
     record WithdrawalRequest(
-            @NotNull @Positive(payload = InvalidAmount.class)
-            BigDecimal amount) {}
+            @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
 
     record TransferRequest(
-            @NotNull @ValidAccountNumber(payload = InvalidAccountNumber.class)
-            String toAccountNumber,
+            @NotNull @ValidAccountNumber String toAccountNumber,
 
-            @NotNull @Positive(payload = InvalidAmount.class)
-            BigDecimal amount) {}
+            @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
 
     // 계정계 결과를 그대로 내보내지 않고 API 전용 형식으로 옮긴다. 계정계 결과가 바뀌어도 API 응답은 따로 관리한다
     // enum 도 API 전용을 둔다. 계정계 enum 을 그대로 실으면 계정계에서 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다

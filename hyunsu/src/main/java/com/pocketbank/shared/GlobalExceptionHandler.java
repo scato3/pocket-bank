@@ -3,9 +3,11 @@ package com.pocketbank.shared;
 import jakarta.validation.ConstraintViolation;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,8 +45,8 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     // 없으면 아래 Exception 처리기로 떨어져 500 이 된다(테스트로 확인)
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<Object> handleBusiness(BusinessException e) {
-        log.info("business error code={} reason={}", e.errorCode(), e.reason());
-        return json(e.errorCode().status(), ApiResponse.failure(e.errorCode()));
+        log.info("business error code={}", e.errorCode());
+        return failure(e.errorCode());
     }
 
     // 락 대기 상한(lock_timeout, 55P03)을 넘기면 CannotAcquireLockException 이 온다(AccountConcurrencyTest 가 확인)
@@ -54,8 +56,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> handleLockConflict(PessimisticLockingFailureException e) {
         String sqlState = e.getMostSpecificCause() instanceof SQLException sql ? sql.getSQLState() : null;
         log.warn("lock conflict: {} sqlState={}", e.getClass().getSimpleName(), sqlState);
-        ErrorCode code = ErrorCode.CONCURRENT_TRANSACTION;
-        return json(code.status(), ApiResponse.failure(code));
+        return failure(ErrorCode.CONCURRENT_TRANSACTION);
     }
 
     // Spring 이 타입으로 알려 주는 DB 시간 초과만 503 으로 답한다(DbTimeoutTest 가 확인)
@@ -66,8 +67,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler({QueryTimeoutException.class, TransactionTimedOutException.class})
     ResponseEntity<Object> handleDbTimeout(Exception e) {
         log.warn("db timeout: {}", e.getClass().getSimpleName());
-        ErrorCode code = ErrorCode.SERVICE_BUSY;
-        return json(code.status(), ApiResponse.failure(code));
+        return failure(ErrorCode.SERVICE_BUSY);
     }
 
     // 처리기가 없으면 예외가 서블릿 밖으로 나가 Spring Boot 기본 오류 응답이 된다
@@ -76,7 +76,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return unexpected(e, ErrorCode.INTERNAL_ERROR.status(), new HttpHeaders());
     }
 
-    // 요청 검증 위반은 위반한 제약에 단 코드로 답한다(ValidationCode). 본문(@Valid)이면 첫 번째, 매개변수 제약(@Pattern 등)이
+    // 요청 검증 위반은 위반한 제약의 message 에 단 코드로 답한다(codeOf). 본문(@Valid)이면 첫 번째, 매개변수 제약(@Pattern 등)이
     // 있는 메서드면 두 번째 예외로 온다(Spring 이 메서드 검증으로 바꾼다)
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
@@ -106,7 +106,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     violations.add(describe(objectError));
                 } else {
                     ConstraintViolation<?> violation = result.unwrap(error, ConstraintViolation.class);
-                    codes.add(ValidationCode.of(violation));
+                    codes.add(codeOf(violation));
                     violations.add(result.getMethodParameter().getParameterName() + ":" + constraintName(violation));
                 }
             }
@@ -114,10 +114,12 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return validationFailure(status, headers, codes, violations);
     }
 
-    // 거부 사유를 로그에 남긴다(레슨 10 사용자 결정): 어느 필드가 어떤 제약을 어겼는지만. 거부된 값은 남기지 않는다(개인정보)
+    // 어느 필드가 어떤 제약을 어겼는지만 로그에 남긴다. 거부된 값은 남기지 않는다(개인정보)
+    // 위반이 여럿이고 코드가 서로 다르면 INVALID_REQUEST 다(예: 계좌번호 형식과 금액이 함께 틀림)
     private static ResponseEntity<Object> validationFailure(
             HttpStatusCode status, HttpHeaders headers, List<ErrorCode> codes, List<String> violations) {
-        ErrorCode code = ValidationCode.combine(codes);
+        Set<ErrorCode> distinct = Set.copyOf(codes);
+        ErrorCode code = distinct.size() == 1 ? distinct.iterator().next() : ErrorCode.INVALID_REQUEST;
         log.info("validation rejected code={} violations={}", code, violations);
         return json(status, headers, ApiResponse.failure(code));
     }
@@ -142,8 +144,18 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     // 바인딩 오류에는 제약 위반이 아닌 것(타입 변환 실패 등)도 있다. 그건 형식 오류다. 제약 위반이 아닌데 꺼내면 예외가 나 500 이 된다
     private static ErrorCode codeOf(ObjectError error) {
         return error.contains(ConstraintViolation.class)
-                ? ValidationCode.of(error.unwrap(ConstraintViolation.class))
+                ? codeOf(error.unwrap(ConstraintViolation.class))
                 : ErrorCode.INVALID_REQUEST;
+    }
+
+    // 업무 코드가 있는 제약은 message 에 코드 이름을 단다(예: @Positive(message = "INVALID_AMOUNT")). 같은 잘못된 값이면
+    // 요청 검증이 거부하든 엔티티가 거부하든 같은 코드다. 코드 이름이 아닌 message(@NotNull 기본값 등)는 형식 오류다
+    private static ErrorCode codeOf(ConstraintViolation<?> violation) {
+        String name = violation.getMessageTemplate();
+        return Arrays.stream(ErrorCode.values())
+                .filter(code -> code.name().equals(name))
+                .findFirst()
+                .orElse(ErrorCode.INVALID_REQUEST);
     }
 
     // 요청 검증(400)·없는 경로(404)·지원하지 않는 메서드(405) 같은 Spring 기본 예외는 부모 클래스를 거쳐 여기로 온다
@@ -198,7 +210,8 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .body(body);
     }
 
-    private static ResponseEntity<Object> json(HttpStatusCode statusCode, Object body) {
-        return json(statusCode, new HttpHeaders(), body);
+    // 업무 오류·충돌·시간 초과는 ErrorCode 가 정한 상태로 답한다. 요청 검증과 Spring 기본 예외는 Spring 이 정한 상태를 그대로 쓴다
+    private static ResponseEntity<Object> failure(ErrorCode code) {
+        return json(code.status(), new HttpHeaders(), ApiResponse.failure(code));
     }
 }
