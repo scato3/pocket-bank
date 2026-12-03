@@ -50,7 +50,7 @@ logging:
     # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다
     correlation: "[%X{traceId:-}] "
 
-# HTTP 5xx 는 ErrorReporter 가, 요청 밖 예외는 SDK 가 보낸다. 둘 다 SentryEventScrubber 를 거친다
+# HTTP 5xx·예약 작업 예외·대사 불일치는 ErrorReporter 가, 그 밖의 요청 밖 예외는 SDK 가 보낸다. 모두 SentryEventScrubber 를 거친다
 sentry:
   # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다
   dsn: ${SENTRY_DSN:}
@@ -68,3 +68,6 @@ pocketbank:
   cursor:
     # 거래 내역 커서 암호화 키(Base64, 32바이트). 환경변수로만 준다
     key: ${POCKETBANK_CURSOR_KEY:}
+  reconciliation:
+    # 원장 ↔ 잔액 대사 시각(한국 시간, 초 분 시 일 월 요일). "-" 면 끈다
+    cron: "0 0 3 * * *"

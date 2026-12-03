@@ -311,13 +311,14 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ③ 동시성 테스트 개선 (`IdempotencyStoreConcurrencyTest`의 `Thread.sleep(500)` 제거, 앞 트랜잭션 `pg_backend_pid()`와 `pg_stat_activity`·`pg_blocking_pids`를 Awaitility로 폴링해 실제 락 대기 확인. 재현: 뒤 요청이 DB를 안 기다려도 예전 테스트는 통과. `DbTimeoutTest`의 자바 멈춤 흉내 sleep은 유지. `10-review-fixes-11.md`)
   - ✅ ④ 주석 정리: 레슨 번호·사용자 결정·이력·코드 반복 주석 제거, 클래스·함수 한 줄 설명과 돈·동시성·정합성·보안 함정만 유지(운영·테스트·설정, 마이그레이션 제외. `10-comment-cleanup.md`)
 
-### 11. 대사(reconciliation) ⬜ (진행 중)
+### 11. 대사(reconciliation) ✅
 - 개념: 원장 합계와 계좌 잔액 비교, 불일치 탐지와 알림(Sentry)
 - 재현: 원장 없이 잔액만 바뀐 데이터를 넣음
 - 통과 기준: 대사 작업이 불일치 계좌를 찾아내고 알린다
 - 사용자 결정: `@Scheduled` 단독(여러 인스턴스는 ShedLock 등으로 DEFER), Sentry에는 건수만·계좌 목록은 로그(내부 id), 하루 1번 새벽(cron 설정값)
   - ✅ ① 대사 결과를 내부 id로 (`findMismatchedAccountIds(): List<Long>`. 계좌번호는 로그에 남기지 않아서. `11-reconciliation-1.md`)
-  - ⬜ ② 대사 작업과 알림 (`@Scheduled`, 불일치 시 Sentry 건수 + 로그 id 목록)
+  - ✅ ② 대사 작업과 알림 (`ReconciliationJob` 매일 03:00 KST, 불일치 시 Sentry `ledger balance mismatch` 건수 태그·고정 fingerprint + 로그 id 목록. `SchedulingConfig` 오류 처리기로 예약 작업 예외도 Sentry. 재현: 기본 처리기는 로그만 남기고 삼킴. 대사 시간 상한 5초는 유지(사용자 결정). `11-reconciliation-2.md`, 레슨 정리 `11-reconciliation.md`)
+  - 미뤄 둔 것: 여러 인스턴스(ShedLock), 작업이 아예 안 돈 경우(Sentry Crons), 전체 스캔이 문장 상한을 넘길 때(11c 증분 대사 또는 작업용 상한)
 
 ### 11a. 계정별 원장과 시산표 ⬜
 - 선행: 3a, 11

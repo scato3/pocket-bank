@@ -2,6 +2,8 @@ package com.pocketbank.shared;
 
 import io.sentry.IScopes;
 import io.sentry.ScopesAdapter;
+import io.sentry.SentryLevel;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 // 오류 추적 서비스(Sentry)로 보내는 창구
@@ -24,5 +26,18 @@ public class ErrorReporter {
     // traceId 는 응답에 실은 값을 그대로 받는다. MDC 에서 다시 읽으면 응답과 태그가 어긋날 수 있다
     public void reportHttpUnexpected(Throwable error, String traceId) {
         scopes.captureException(error, scope -> scope.setTag(TRACE_ID_TAG, traceId));
+    }
+
+    // 요청 밖(예약 작업 등)
+    public void reportUnexpected(Throwable error) {
+        scopes.captureException(error);
+    }
+
+    // 건수만 보낸다(어느 계좌인지는 로그에 내부 id 로). fingerprint 를 고정해 날마다 같은 이슈에 쌓는다
+    public void reportLedgerMismatch(int count) {
+        scopes.captureMessage("ledger balance mismatch", SentryLevel.ERROR, scope -> {
+            scope.setTag("mismatchCount", String.valueOf(count));
+            scope.setFingerprint(List.of("ledger-balance-mismatch"));
+        });
     }
 }

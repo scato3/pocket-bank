@@ -2,6 +2,7 @@ package com.pocketbank.shared;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 import com.jayway.jsonpath.JsonPath;
@@ -17,6 +18,8 @@ import io.sentry.transport.RateLimiter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,6 +33,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -56,6 +60,12 @@ class SentryReportingTest {
 
     @Autowired
     CapturingTransport transport;
+
+    @Autowired
+    ErrorReporter errorReporter;
+
+    @Autowired
+    TaskScheduler taskScheduler;
 
     @BeforeEach
     void clear() {
@@ -99,6 +109,33 @@ class SentryReportingTest {
         assertThat(transport.events).hasSize(1);
         String event = transport.events.getFirst();
         assertThat(event).doesNotContain(ACCOUNT_NUMBER).doesNotContain("\"request\"");
+    }
+
+    @Test
+    void 예약_작업이_던진_예외도_입력값_없이_간다() {
+        taskScheduler.schedule(
+                () -> {
+                    throw new IllegalStateException("account " + ACCOUNT_NUMBER);
+                },
+                Instant.now());
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> !transport.events.isEmpty());
+        String event = transport.events.getFirst();
+        assertThat(JsonPath.<List<String>>read(event, "$.exception.values[*].type"))
+                .containsExactly("IllegalStateException");
+        assertThat(event).doesNotContain(ACCOUNT_NUMBER).doesNotContain("\"request\"");
+    }
+
+    @Test
+    void 대사_불일치는_건수만_ERROR_로_보내고_한_이슈로_묶는다() {
+        errorReporter.reportLedgerMismatch(3);
+
+        assertThat(transport.events).hasSize(1);
+        String event = transport.events.getFirst();
+        assertThat(JsonPath.<String>read(event, "$.level")).isEqualTo("error");
+        assertThat(JsonPath.<String>read(event, "$.message.formatted")).isEqualTo("ledger balance mismatch");
+        assertThat(JsonPath.<String>read(event, "$.tags.mismatchCount")).isEqualTo("3");
+        assertThat(JsonPath.<List<String>>read(event, "$.fingerprint")).containsExactly("ledger-balance-mismatch");
     }
 
     @Test
