@@ -17,7 +17,8 @@ import org.springframework.context.annotation.Import;
     DailyTransferLimit.class,
     IdempotencyStore.class,
     TransactionHistoryQuery.class,
-    LedgerReconciliation.class
+    LedgerReconciliation.class,
+    TrialBalance.class
 })
 public class AccountDomainTestConfig {
 
