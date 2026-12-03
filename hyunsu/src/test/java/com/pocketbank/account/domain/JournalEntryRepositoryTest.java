@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.account.domain.AccountFixtures.lines;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 
@@ -11,7 +12,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
-import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,13 +50,7 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 입금_전표를_저장하면_두_줄도_함께_저장된다() {
-        JournalEntryEntity saved =
-                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
-        entityManager.flush();
-        entityManager.clear();
-
-        JournalEntryEntity found =
-                journalEntryRepository.findById(saved.getId()).orElseThrow();
+        JournalEntryEntity found = saveAndReload(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.DEPOSIT);
         assertThat(found.getPostedAt()).isEqualTo(Instant.parse("2026-11-25T01:02:03.123456Z"));
@@ -68,13 +62,7 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 출금_전표도_저장하고_다시_읽을_수_있다() {
-        JournalEntryEntity saved =
-                journalEntryRepository.save(JournalEntryEntity.withdrawal(accountId, new BigDecimal("300"), NOW));
-        entityManager.flush();
-        entityManager.clear();
-
-        JournalEntryEntity found =
-                journalEntryRepository.findById(saved.getId()).orElseThrow();
+        JournalEntryEntity found = saveAndReload(JournalEntryEntity.withdrawal(accountId, new BigDecimal("300"), NOW));
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.WITHDRAWAL);
         assertThat(lines(found))
@@ -90,13 +78,8 @@ class JournalEntryRepositoryTest {
                                 + " VALUES ('T-0000000203', '김철수', 'ACTIVE', now()) RETURNING id")
                         .getSingleResult())
                 .longValue();
-        JournalEntryEntity saved = journalEntryRepository.save(
-                JournalEntryEntity.transfer(accountId, toAccountId, new BigDecimal("300"), NOW));
-        entityManager.flush();
-        entityManager.clear();
-
         JournalEntryEntity found =
-                journalEntryRepository.findById(saved.getId()).orElseThrow();
+                saveAndReload(JournalEntryEntity.transfer(accountId, toAccountId, new BigDecimal("300"), NOW));
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.TRANSFER);
         assertThat(lines(found))
@@ -144,11 +127,7 @@ class JournalEntryRepositoryTest {
     @Test
     void 다시_읽은_줄은_id_순서다() {
         // 디스크에 놓이는 순서가 id 와 반대가 되도록 큰 id 를 먼저 넣는다
-        long entryId = ((Number) entityManager
-                        .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at)"
-                                + " VALUES ('DEPOSIT', now()) RETURNING id")
-                        .getSingleResult())
-                .longValue();
+        long entryId = insertDepositEntry();
         insertLine(9_000_000_002L, entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT");
         insertLine(9_000_000_001L, entryId, "CASH", null, "DEBIT");
         entityManager.clear();
@@ -181,13 +160,9 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 거래번호는_저장하고_다시_읽어도_같고_SQL로_넣은_전표도_받는다() {
-        JournalEntryEntity saved =
-                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
-        entityManager.flush();
-        entityManager.clear();
+        JournalEntryEntity saved = JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW);
 
-        assertThat(journalEntryRepository.findById(saved.getId()).orElseThrow().getPublicId())
-                .isEqualTo(saved.getPublicId());
+        assertThat(saveAndReload(saved).getPublicId()).isEqualTo(saved.getPublicId());
         long sqlEntryId = insertDepositEntry();
         assertThat(jdbcClient
                         .sql("SELECT public_id IS NOT NULL FROM journal_entries WHERE id = :id")
@@ -222,15 +197,11 @@ class JournalEntryRepositoryTest {
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, accountId, "1000"));
     }
 
-    // 줄 하나를 (계정과목, 차대, 계좌 id, 금액) 으로 펼친다. 금액은 문자열로 scale 까지 본다
-    private static List<Tuple> lines(JournalEntryEntity entry) {
-        return entry.getLines().stream()
-                .map(line -> tuple(
-                        line.getLedgerAccount(),
-                        line.getSide(),
-                        line.getAccountId(),
-                        line.getAmount().toPlainString()))
-                .toList();
+    private JournalEntryEntity saveAndReload(JournalEntryEntity entry) {
+        JournalEntryEntity saved = journalEntryRepository.save(entry);
+        entityManager.flush();
+        entityManager.clear();
+        return journalEntryRepository.findById(saved.getId()).orElseThrow();
     }
 
     private void insertLine(long id, long entryId, String ledgerAccount, Long lineAccountId, String side) {

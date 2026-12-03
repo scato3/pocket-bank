@@ -1,7 +1,9 @@
 package com.pocketbank.channel.api;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestAccounts.lastTransactionOf;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 import com.jayway.jsonpath.JsonPath;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -132,56 +135,38 @@ class AccountControllerTest {
     void 입금하면_200과_늘어난_잔액을_돌려준다() {
         String accountNumber = openAccount();
 
-        restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/deposits", accountNumber)
-                .header(IDEMPOTENCY_KEY, newKey())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("amount", 1234))
-                .exchange()
-                .expectStatus()
-                .isOk()
-                .expectBody()
-                .jsonPath("$.code")
-                .isEqualTo("SUCCESS")
-                .jsonPath("$.data.account.accountNumber")
-                .isEqualTo(accountNumber)
-                .jsonPath("$.data.account.balance")
-                .isEqualTo(1234)
-                .jsonPath("$.data.transactionId")
-                .isEqualTo(latestTransactionId(accountNumber))
-                .jsonPath("$.data.postedAt")
-                .exists()
-                .jsonPath("$.data")
-                .value(Map.class, data -> assertThat(data).containsEntry("originalTransactionId", null));
-        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("1234");
+        String body = expectDeposit(accountNumber, Map.of("amount", 1234), 200, "SUCCESS");
+
+        assertTransactionResult(body, accountNumber, 1234);
     }
 
-    // 0 이하는 요청 검증(@Positive), 소수·최댓값은 엔티티가 거부하지만 코드는 모두 INVALID_AMOUNT 다(없으면 INVALID_REQUEST)
     @ParameterizedTest
-    @CsvSource(
-            delimiter = '|',
-            value = {
-                "{}                    | INVALID_REQUEST",
-                "{\"amount\": null}    | INVALID_REQUEST",
-                "{\"amount\": 0}       | INVALID_AMOUNT",
-                "{\"amount\": -1000}   | INVALID_AMOUNT"
-            })
-    void 금액이_없으면_INVALID_REQUEST_0_이하면_INVALID_AMOUNT(String body, String code) {
+    @MethodSource("invalidAmountBodies")
+    void 잘못된_입금_금액은_400이고_잔액은_그대로다(String body, String code) {
         String accountNumber = openAccount();
 
         expectDeposit(accountNumber, body, 400, code);
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
     }
 
-    @ParameterizedTest
-    // 요청 검증은 통과하지만 엔티티 금액 규칙에서 거부되는 값들. 처리하지 않으면 500 이 된다
-    @ValueSource(strings = {"{\"amount\": 100.5}", "{\"amount\": 10000000000000000000}", "{\"amount\": 1E+2147483647}"})
-    void 소수거나_최댓값을_넘는_금액이면_400_INVALID_AMOUNT를_돌려준다(String body) {
-        String accountNumber = openAccount();
+    // 0 이하는 요청 검증(@Positive)이, 소수·최댓값은 엔티티가 거부한다. 엔티티 거부를 업무 오류로 처리하지 않으면 500 이 된다
+    static Stream<Arguments> invalidAmounts() {
+        return Stream.of(
+                arguments("null", "INVALID_REQUEST"),
+                arguments("0", "INVALID_AMOUNT"),
+                arguments("-1000", "INVALID_AMOUNT"),
+                arguments("100.5", "INVALID_AMOUNT"),
+                arguments("10000000000000000000", "INVALID_AMOUNT"),
+                arguments("1E+2147483647", "INVALID_AMOUNT"));
+    }
 
-        expectDeposit(accountNumber, body, 400, "INVALID_AMOUNT");
-        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
+    // 입금·출금 본문. 금액 필드가 아예 없는 {} 도 본다(이체는 받는_계좌나_금액이_없으면 테스트에서 본다)
+    static Stream<Arguments> invalidAmountBodies() {
+        return Stream.concat(
+                Stream.of(arguments("{}", "INVALID_REQUEST")),
+                invalidAmounts()
+                        .map(Arguments::get)
+                        .map(args -> arguments("{\"amount\": %s}".formatted(args[0]), args[1])));
     }
 
     @Test
@@ -195,20 +180,8 @@ class AccountControllerTest {
 
     @Test
     void 없는_계좌에_입금하면_404_ACCOUNT_NOT_FOUND를_돌려준다() {
-        String body = restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/deposits", "100-9999999999")
-                .header(IDEMPOTENCY_KEY, newKey())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body("{\"amount\": 1000}")
-                .exchange()
-                .expectStatus()
-                .isNotFound()
-                .expectBody(String.class)
-                .returnResult()
-                .getResponseBody();
+        String body = expectDeposit("100-9999999999", "{\"amount\": 1000}", 404, "ACCOUNT_NOT_FOUND");
 
-        assertThat(JsonPath.<String>read(body, "$.code")).isEqualTo("ACCOUNT_NOT_FOUND");
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         // 오류 응답의 instance 등에 요청 경로(계좌번호)가 실리지 않아야 한다
         assertThat(body).doesNotContain("100-9999999999");
@@ -219,29 +192,9 @@ class AccountControllerTest {
         String accountNumber = openAccount();
         deposit(accountNumber, "1000");
 
-        restTestClient
-                .post()
-                .uri("/api/accounts/{accountNumber}/withdrawals", accountNumber)
-                .header(IDEMPOTENCY_KEY, newKey())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("amount", 300))
-                .exchange()
-                .expectStatus()
-                .isOk()
-                .expectBody()
-                .jsonPath("$.code")
-                .isEqualTo("SUCCESS")
-                .jsonPath("$.data.account.accountNumber")
-                .isEqualTo(accountNumber)
-                .jsonPath("$.data.account.balance")
-                .isEqualTo(700)
-                .jsonPath("$.data.transactionId")
-                .isEqualTo(latestTransactionId(accountNumber))
-                .jsonPath("$.data.postedAt")
-                .exists()
-                .jsonPath("$.data")
-                .value(Map.class, data -> assertThat(data).containsEntry("originalTransactionId", null));
-        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("700");
+        String body = expectWithdrawal(accountNumber, Map.of("amount", 300), 200, "SUCCESS");
+
+        assertTransactionResult(body, accountNumber, 700);
     }
 
     @Test
@@ -257,17 +210,7 @@ class AccountControllerTest {
     }
 
     @ParameterizedTest
-    @CsvSource(
-            delimiter = '|',
-            value = {
-                "{}                                   | INVALID_REQUEST",
-                "{\"amount\": 0}                      | INVALID_AMOUNT",
-                "{\"amount\": null}                   | INVALID_REQUEST",
-                "{\"amount\": -1000}                  | INVALID_AMOUNT",
-                "{\"amount\": 100.5}                  | INVALID_AMOUNT",
-                "{\"amount\": 10000000000000000000}   | INVALID_AMOUNT",
-                "{\"amount\": 1E+2147483647}          | INVALID_AMOUNT"
-            })
+    @MethodSource("invalidAmountBodies")
     void 잘못된_출금_금액은_400이고_잔액은_그대로다(String body, String code) {
         String accountNumber = openAccount();
         deposit(accountNumber, "1000");
@@ -290,15 +233,10 @@ class AccountControllerTest {
         String to = openAccount("김철수");
         deposit(from, "1000");
 
-        String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 300), 200, "SUCCESS");
+        String body = transfer(from, to, 300, 200, "SUCCESS");
 
-        assertThat(JsonPath.<String>read(body, "$.data.account.accountNumber")).isEqualTo(from);
-        assertThat(JsonPath.<Integer>read(body, "$.data.account.balance")).isEqualTo(700);
-        assertThat(JsonPath.<String>read(body, "$.data.transactionId")).isEqualTo(latestTransactionId(from));
-        assertThat(JsonPath.<String>read(body, "$.data.postedAt")).isNotNull();
-        assertThat(JsonPath.<Object>read(body, "$.data.originalTransactionId")).isNull();
+        assertTransactionResult(body, from, 700);
         assertThat(body).doesNotContain("김철수").doesNotContain(to);
-        assertThat(balanceOf(jdbcClient, from)).isEqualTo("700");
         assertThat(balanceOf(jdbcClient, to)).isEqualTo("300");
     }
 
@@ -308,7 +246,7 @@ class AccountControllerTest {
         String to = openAccount("김철수");
         deposit(from, "1000");
 
-        String body = expectTransfer(from, Map.of("toAccountNumber", to, "amount", 1001), 422, "INSUFFICIENT_BALANCE");
+        String body = transfer(from, to, 1001, 422, "INSUFFICIENT_BALANCE");
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         assertThat(balanceOf(jdbcClient, from)).isEqualTo("1000");
@@ -320,8 +258,7 @@ class AccountControllerTest {
         String account = openAccount();
         deposit(account, "1000");
 
-        String body = expectTransfer(
-                account, Map.of("toAccountNumber", account, "amount", 300), 400, "SAME_ACCOUNT_TRANSFER");
+        String body = transfer(account, account, 300, 400, "SAME_ACCOUNT_TRANSFER");
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
@@ -332,8 +269,7 @@ class AccountControllerTest {
         String from = openAccount();
         deposit(from, "1000");
 
-        String body = expectTransfer(
-                from, Map.of("toAccountNumber", "100-9999999999", "amount", 300), 404, "ACCOUNT_NOT_FOUND");
+        String body = transfer(from, "100-9999999999", 300, 404, "ACCOUNT_NOT_FOUND");
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         assertThat(body).doesNotContain("100-9999999999").doesNotContain(from);
@@ -345,8 +281,7 @@ class AccountControllerTest {
         String to = openAccount("김철수");
 
         // 100-0000000000 은 발급되지 않는 번호라 계좌번호 순서상 먼저 잠그는 쪽이 없는 경우다
-        String body = expectTransfer(
-                "100-0000000000", Map.of("toAccountNumber", to, "amount", 300), 404, "ACCOUNT_NOT_FOUND");
+        String body = transfer("100-0000000000", to, 300, 404, "ACCOUNT_NOT_FOUND");
 
         assertThat(JsonPath.<Object>read(body, "$.data")).isNull();
         assertThat(body).doesNotContain("100-0000000000").doesNotContain(to);
@@ -354,16 +289,7 @@ class AccountControllerTest {
     }
 
     @ParameterizedTest
-    @CsvSource(
-            delimiter = '|',
-            value = {
-                "null                   | INVALID_REQUEST",
-                "0                      | INVALID_AMOUNT",
-                "-1000                  | INVALID_AMOUNT",
-                "100.5                  | INVALID_AMOUNT",
-                "10000000000000000000   | INVALID_AMOUNT",
-                "1E+2147483647          | INVALID_AMOUNT"
-            })
+    @MethodSource("invalidAmounts")
     void 잘못된_이체_금액은_400이고_두_계좌_모두_그대로다(String amount, String code) {
         String from = openAccount();
         String to = openAccount("김철수");
@@ -398,13 +324,12 @@ class AccountControllerTest {
         String other = openAccount("김철수");
         deposit(account, "1000");
         expectWithdrawal(account, "{\"amount\": 300}", 200, "SUCCESS");
-        expectTransfer(account, Map.of("toAccountNumber", other, "amount", 200), 200, "SUCCESS");
-        expectTransfer(other, Map.of("toAccountNumber", account, "amount", 100), 200, "SUCCESS");
+        transfer(account, other, 200, 200, "SUCCESS");
+        transfer(other, account, 100, 200, "SUCCESS");
 
         String first = expectTransactions(account, "?size=3", 200, "SUCCESS");
 
-        assertThat(JsonPath.<List<String>>read(first, "$.data.items[*].type"))
-                .containsExactly("TRANSFER_IN", "TRANSFER_OUT", "WITHDRAWAL");
+        assertThat(typesOf(first)).containsExactly("TRANSFER_IN", "TRANSFER_OUT", "WITHDRAWAL");
         assertThat(JsonPath.<List<Integer>>read(first, "$.data.items[*].amount"))
                 .containsExactly(100, 200, 300);
         assertThat(JsonPath.<List<String>>read(first, "$.data.items[*].postedAt"))
@@ -424,7 +349,7 @@ class AccountControllerTest {
         deposit(account, "50");
         String second = expectTransactions(account, "?size=3&cursor=" + cursor, 200, "SUCCESS");
 
-        assertThat(JsonPath.<List<String>>read(second, "$.data.items[*].type")).containsExactly("DEPOSIT");
+        assertThat(typesOf(second)).containsExactly("DEPOSIT");
         assertThat(JsonPath.<List<Integer>>read(second, "$.data.items[*].amount"))
                 .containsExactly(1000);
         assertThat(JsonPath.<Object>read(second, "$.data.nextCursor")).isNull();
@@ -508,10 +433,8 @@ class AccountControllerTest {
 
         assertThat(JsonPath.<String>read(closed, "$.data.status")).isEqualTo("CLOSED");
         expectDeposit(account, "{\"amount\": 100}", 422, "ACCOUNT_CLOSED");
-        expectTransfer(sender, Map.of("toAccountNumber", account, "amount", 100), 422, "TRANSFER_RECEIVER_CLOSED");
-        String history = expectTransactions(account, "", 200, "SUCCESS");
-        assertThat(JsonPath.<List<String>>read(history, "$.data.items[*].type"))
-                .containsExactly("WITHDRAWAL", "DEPOSIT");
+        transfer(sender, account, 100, 422, "TRANSFER_RECEIVER_CLOSED");
+        assertThat(typesOf(expectTransactions(account, "", 200, "SUCCESS"))).containsExactly("WITHDRAWAL", "DEPOSIT");
     }
 
     @Test
@@ -553,7 +476,7 @@ class AccountControllerTest {
 
         assertThat(JsonPath.<String>read(body, "$.data.account.accountNumber")).isEqualTo(account);
         assertThat(JsonPath.<Integer>read(body, "$.data.account.balance")).isZero();
-        assertThat(JsonPath.<List<String>>read(expectTransactions(account, "", 200, "SUCCESS"), "$.data.items[*].type"))
+        assertThat(typesOf(expectTransactions(account, "", 200, "SUCCESS")))
                 .containsExactly("DEPOSIT_CANCELED", "DEPOSIT");
         // 취소도 새 거래다. 이번 거래번호(내역의 취소 줄)와 취소한 원거래 번호를 따로 돌려준다
         assertThat(JsonPath.<String>read(body, "$.data.originalTransactionId")).isEqualTo(depositId);
@@ -568,7 +491,7 @@ class AccountControllerTest {
         String sender = openAccount();
         String receiver = openAccount("김철수");
         deposit(sender, "1000");
-        expectTransfer(sender, Map.of("toAccountNumber", receiver, "amount", 200), 200, "SUCCESS");
+        transfer(sender, receiver, 200, 200, "SUCCESS");
 
         String body = expectCancel(sender, latestTransactionId(sender), 200, "SUCCESS");
 
@@ -594,7 +517,7 @@ class AccountControllerTest {
         String sender = openAccount();
         String receiver = openAccount("김철수");
         deposit(sender, "1000");
-        expectTransfer(sender, Map.of("toAccountNumber", receiver, "amount", 200), 200, "SUCCESS");
+        transfer(sender, receiver, 200, 200, "SUCCESS");
 
         expectCancel(receiver, latestTransactionId(receiver), 422, "TRANSACTION_NOT_CANCELABLE");
         assertThat(balanceOf(jdbcClient, receiver)).isEqualTo("200");
@@ -662,11 +585,7 @@ class AccountControllerTest {
         expectTransactions(accountNumber, "", 400, "INVALID_ACCOUNT_NUMBER");
         expectDeposit(accountNumber, Map.of("amount", 1000), 400, "INVALID_ACCOUNT_NUMBER");
         expectWithdrawal(accountNumber, Map.of("amount", 1000), 400, "INVALID_ACCOUNT_NUMBER");
-        expectTransfer(
-                accountNumber,
-                Map.of("toAccountNumber", "100-0000000001", "amount", 1000),
-                400,
-                "INVALID_ACCOUNT_NUMBER");
+        transfer(accountNumber, "100-0000000001", 1000, 400, "INVALID_ACCOUNT_NUMBER");
         for (String action : List.of("suspend", "reactivate", "close")) {
             expectStatusChange(accountNumber, action, 400, "INVALID_ACCOUNT_NUMBER");
         }
@@ -688,11 +607,11 @@ class AccountControllerTest {
 
         deposit(legacy, "1000");
         expectWithdrawal(legacy, Map.of("amount", 100), 200, "SUCCESS");
-        expectTransfer(legacy, Map.of("toAccountNumber", current, "amount", 200), 200, "SUCCESS");
-        expectTransfer(current, Map.of("toAccountNumber", legacy, "amount", 50), 200, "SUCCESS");
+        transfer(legacy, current, 200, 200, "SUCCESS");
+        transfer(current, legacy, 50, 200, "SUCCESS");
 
         assertThat(balanceOf(jdbcClient, legacy)).isEqualTo("750");
-        assertThat(JsonPath.<List<String>>read(expectTransactions(legacy, "", 200, "SUCCESS"), "$.data.items[*].type"))
+        assertThat(typesOf(expectTransactions(legacy, "", 200, "SUCCESS")))
                 .containsExactly("TRANSFER_IN", "TRANSFER_OUT", "WITHDRAWAL", "DEPOSIT");
     }
 
@@ -713,8 +632,7 @@ class AccountControllerTest {
         deposit(account, "1000");
 
         for (String toAccountNumber : List.of("", " ", "abc", "100--0000000001", "1".repeat(21))) {
-            expectTransfer(
-                    account, Map.of("toAccountNumber", toAccountNumber, "amount", 100), 400, "INVALID_ACCOUNT_NUMBER");
+            transfer(account, toAccountNumber, 100, 400, "INVALID_ACCOUNT_NUMBER");
         }
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
@@ -822,6 +740,7 @@ class AccountControllerTest {
                 .getFirst("X-Trace-Id");
     }
 
+    // 원장이 아니라 내역 API 로 읽는다. 취소 테스트는 고객이 내역에서 거래번호를 얻는 흐름을 본다
     private String latestTransactionId(String accountNumber) {
         return JsonPath.read(
                 expectTransactions(accountNumber, "?size=1", 200, "SUCCESS"), "$.data.items[0].transactionId");
@@ -831,10 +750,29 @@ class AccountControllerTest {
         return expectResponse(
                 restTestClient
                         .post()
-                        .uri("/api/accounts/" + accountNumber + "/transactions/" + transactionId + "/cancel")
+                        .uri(cancelUri(accountNumber, transactionId))
                         .header(IDEMPOTENCY_KEY, newKey()),
                 status,
                 code);
+    }
+
+    private static String cancelUri(String accountNumber, String transactionId) {
+        return "/api/accounts/" + accountNumber + "/transactions/" + transactionId + "/cancel";
+    }
+
+    private static List<String> typesOf(String transactionsBody) {
+        return JsonPath.read(transactionsBody, "$.data.items[*].type");
+    }
+
+    // 입금·출금·이체 성공 응답. 거래번호는 원장의 마지막 전표와 맞춰 보고, 새 거래라 원거래 번호는 키가 있고 null 이다
+    private void assertTransactionResult(String body, String accountNumber, int balance) {
+        assertThat(JsonPath.<String>read(body, "$.data.account.accountNumber")).isEqualTo(accountNumber);
+        assertThat(JsonPath.<Integer>read(body, "$.data.account.balance")).isEqualTo(balance);
+        assertThat(JsonPath.<String>read(body, "$.data.transactionId"))
+                .isEqualTo(lastTransactionOf(jdbcClient, accountNumber).toString());
+        assertThat(JsonPath.<String>read(body, "$.data.postedAt")).isNotNull();
+        assertThat(JsonPath.<Map<String, Object>>read(body, "$.data")).containsEntry("originalTransactionId", null);
+        assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo(String.valueOf(balance));
     }
 
     @Test
@@ -853,7 +791,7 @@ class AccountControllerTest {
     void 같은_멱등키로_취소를_다시_보내면_원거래_번호까지_같은_응답이다() {
         String account = openAccount();
         deposit(account, "1000");
-        String uri = "/api/accounts/" + account + "/transactions/" + latestTransactionId(account) + "/cancel";
+        String uri = cancelUri(account, latestTransactionId(account));
         String key = newKey();
 
         String first = expectResponse(restTestClient.post().uri(uri).header(IDEMPOTENCY_KEY, key), 200, "SUCCESS");
@@ -912,11 +850,7 @@ class AccountControllerTest {
         deposit(account, "1000");
 
         expectResponse(
-                restTestClient
-                        .post()
-                        .uri("/api/accounts/" + account + "/transactions/" + latestTransactionId(account) + "/cancel"),
-                400,
-                "INVALID_REQUEST");
+                restTestClient.post().uri(cancelUri(account, latestTransactionId(account))), 400, "INVALID_REQUEST");
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
     }
 
@@ -976,6 +910,10 @@ class AccountControllerTest {
 
     private String expectTransfer(String from, Object body, int status, String code) {
         return expectPost("/api/accounts/" + from + "/transfers", body, status, code);
+    }
+
+    private String transfer(String from, String to, int amount, int status, String code) {
+        return expectTransfer(from, Map.of("toAccountNumber", to, "amount", amount), status, code);
     }
 
     // query 는 "?size=3&cursor=..." 모양. 커서는 Base64URL 이라 인코딩 없이 붙인다

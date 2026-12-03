@@ -1,5 +1,6 @@
 package com.pocketbank.account;
 
+import static com.pocketbank.DbConstraintAssertions.assertViolates;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -9,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -32,9 +32,7 @@ class AccountTableConstraintTest {
 
     @Test
     void 잔액이_음수인_계좌는_DB가_거부한다() {
-        assertThatThrownBy(() -> insertAccount("T-0000000002", "-1", "ACTIVE"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_accounts_balance_non_negative");
+        assertViolates("ck_accounts_balance_non_negative", () -> insertAccount("T-0000000002", "-1", "ACTIVE"));
     }
 
     @Test
@@ -51,16 +49,12 @@ class AccountTableConstraintTest {
 
     @Test
     void 잔액이_남은_해지_계좌는_DB가_거부한다() {
-        assertThatThrownBy(() -> insertAccount("T-0000000008", "1", "CLOSED"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_accounts_closed_zero_balance");
+        assertViolates("ck_accounts_closed_zero_balance", () -> insertAccount("T-0000000008", "1", "CLOSED"));
     }
 
     @Test
     void 정의되지_않은_상태값은_DB가_거부한다() {
-        assertThatThrownBy(() -> insertAccount("T-0000000003", "0", "ACTIV"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_accounts_status");
+        assertViolates("ck_accounts_status", () -> insertAccount("T-0000000003", "0", "ACTIV"));
     }
 
     @Test

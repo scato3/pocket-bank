@@ -3,6 +3,7 @@ package com.pocketbank;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -90,6 +91,24 @@ public final class TestAccounts {
                         + " FROM accounts a WHERE a.account_number = :no")
                 .param("no", accountNumber)
                 .query(Long.class)
+                .single();
+    }
+
+    // 그 계좌 줄이 있는 가장 최근 전표의 거래번호
+    public static UUID lastTransactionOf(JdbcClient jdbcClient, String accountNumber) {
+        return jdbcClient
+                .sql("SELECT public_id FROM journal_entries WHERE id = (SELECT MAX(journal_entry_id) FROM journal_lines"
+                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no))")
+                .param("no", accountNumber)
+                .query(UUID.class)
+                .single();
+    }
+
+    public static String statusOf(JdbcClient jdbcClient, String accountNumber) {
+        return jdbcClient
+                .sql("SELECT status FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(String.class)
                 .single();
     }
 }

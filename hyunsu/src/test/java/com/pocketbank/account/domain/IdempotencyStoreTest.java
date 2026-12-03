@@ -1,6 +1,8 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.DbConstraintAssertions.assertViolates;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
+import static com.pocketbank.account.domain.AccountFixtures.open;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -18,7 +20,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 // 한 트랜잭션 안에서 본다(테스트 트랜잭션이 롤백한다). 같은 키 동시 요청은 IdempotencyStoreConcurrencyTest
@@ -44,8 +45,8 @@ class IdempotencyStoreTest {
 
     @BeforeEach
     void 원장에_입금_이체_취소를_남긴다() {
-        String account = accountService.open("홍길동").accountNumber();
-        String receiver = accountService.open("김철수").accountNumber();
+        String account = open(accountService);
+        String receiver = open(accountService, "김철수");
         deposit = accountService.deposit(newKey(), account, new BigDecimal("1000"));
         transfer = accountService.transfer(newKey(), account, receiver, new BigDecimal("300"));
         TransactionResult second = accountService.deposit(newKey(), account, new BigDecimal("700"));
@@ -148,33 +149,32 @@ class IdempotencyStoreTest {
     void 취소_결과에_원거래_번호가_없으면_DB가_거부한다() {
         idempotencyStore.claim(Scope.CANCEL, "key-8", REQUEST);
 
-        assertThatThrownBy(() -> idempotencyStore.complete(
+        assertViolates(
+                "ck_idempotency_records_result_state",
+                () -> idempotencyStore.complete(
                         Scope.CANCEL,
                         "key-8",
-                        new TransactionResult(cancel.transactionId(), null, cancel.postedAt(), cancel.account())))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_idempotency_records_result_state");
+                        new TransactionResult(cancel.transactionId(), null, cancel.postedAt(), cancel.account())));
     }
 
     @Test
     void 취소가_아닌_결과에_원거래_번호가_있으면_DB가_거부한다() {
         idempotencyStore.claim(Scope.DEPOSIT, "key-9", REQUEST);
 
-        assertThatThrownBy(() -> idempotencyStore.complete(Scope.DEPOSIT, "key-9", cancel))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_idempotency_records_result_state");
+        assertViolates(
+                "ck_idempotency_records_result_state", () -> idempotencyStore.complete(Scope.DEPOSIT, "key-9", cancel));
     }
 
     @Test
     void 원장에_없는_거래번호는_DB가_거부한다() {
         idempotencyStore.claim(Scope.DEPOSIT, "key-10", REQUEST);
 
-        assertThatThrownBy(() -> idempotencyStore.complete(
+        assertViolates(
+                "fk_idempotency_records_transaction",
+                () -> idempotencyStore.complete(
                         Scope.DEPOSIT,
                         "key-10",
-                        new TransactionResult(UUID.randomUUID(), null, deposit.postedAt(), deposit.account())))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("fk_idempotency_records_transaction");
+                        new TransactionResult(UUID.randomUUID(), null, deposit.postedAt(), deposit.account())));
     }
 
     @Test

@@ -2,9 +2,11 @@ package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
+import static com.pocketbank.account.domain.AccountFixtures.openWith;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ErrorCode;
@@ -57,7 +59,7 @@ class AccountCancelTest {
 
     @Test
     void 입금을_취소하면_잔액이_돌아가고_원전표는_취소됨_역분개_전표가_남는다() {
-        String account = openWith("1000");
+        String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
 
         TransactionResult result = accountService.cancel(newKey(), account, depositId);
@@ -74,7 +76,7 @@ class AccountCancelTest {
 
     @Test
     void 출금을_취소하면_돈이_다시_들어온다() {
-        String account = openWith("1000");
+        String account = openWith(accountService, "1000");
         accountService.withdraw(newKey(), account, new BigDecimal("300"));
 
         TransactionResult result = accountService.cancel(newKey(), account, lastTransactionOf(account));
@@ -87,8 +89,8 @@ class AccountCancelTest {
 
     @Test
     void 이체를_취소하면_보낸_계좌로_돌아오고_받은_계좌에서_빠진다() {
-        String sender = openWith("1000");
-        String receiver = openWith("0");
+        String sender = openWith(accountService, "1000");
+        String receiver = openWith(accountService, "0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
 
         TransactionResult result = accountService.cancel(newKey(), sender, lastTransactionOf(sender));
@@ -103,8 +105,8 @@ class AccountCancelTest {
     @Test
     void 취소한_이체는_그날_한도에서_빠진다() {
         // 한도 500만 원(application.yml)
-        String sender = openWith("10000000");
-        String receiver = openWith("0");
+        String sender = openWith(accountService, "10000000");
+        String receiver = openWith(accountService, "0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("5000000"));
         accountService.cancel(newKey(), sender, lastTransactionOf(sender));
 
@@ -117,8 +119,8 @@ class AccountCancelTest {
 
     @Test
     void 받은_계좌는_이체를_취소할_수_없다() {
-        String sender = openWith("1000");
-        String receiver = openWith("0");
+        String sender = openWith(accountService, "1000");
+        String receiver = openWith(accountService, "0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
         UUID transferId = lastTransactionOf(sender);
 
@@ -129,8 +131,8 @@ class AccountCancelTest {
 
     @Test
     void 받은_계좌가_돈을_이미_썼으면_받은_계좌_사정이라고만_알리고_두_계좌는_그대로다() {
-        String sender = openWith("1000");
-        String receiver = openWith("0");
+        String sender = openWith(accountService, "1000");
+        String receiver = openWith(accountService, "0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
         UUID transferId = lastTransactionOf(sender);
         accountService.withdraw(newKey(), receiver, new BigDecimal("150"));
@@ -145,8 +147,8 @@ class AccountCancelTest {
 
     @Test
     void 받은_계좌가_정지됐어도_받은_계좌_사정이라고만_알린다() {
-        String sender = openWith("1000");
-        String receiver = openWith("0");
+        String sender = openWith(accountService, "1000");
+        String receiver = openWith(accountService, "0");
         accountService.transfer(newKey(), sender, receiver, new BigDecimal("200"));
         UUID transferId = lastTransactionOf(sender);
         accountService.suspend(receiver);
@@ -158,7 +160,7 @@ class AccountCancelTest {
 
     @Test
     void 해지된_계좌의_출금은_취소할_수_없다() {
-        String account = openWith("100");
+        String account = openWith(accountService, "100");
         accountService.withdraw(newKey(), account, new BigDecimal("100"));
         UUID withdrawalId = lastTransactionOf(account);
         accountService.close(account);
@@ -168,8 +170,8 @@ class AccountCancelTest {
 
     @Test
     void 다른_계좌의_거래나_없는_거래는_TRANSACTION_NOT_FOUND() {
-        String mine = openWith("1000");
-        String other = openWith("1000");
+        String mine = openWith(accountService, "1000");
+        String other = openWith(accountService, "1000");
         UUID othersDeposit = lastTransactionOf(other);
 
         assertRejected(() -> accountService.cancel(newKey(), mine, othersDeposit), ErrorCode.TRANSACTION_NOT_FOUND);
@@ -178,7 +180,7 @@ class AccountCancelTest {
 
     @Test
     void 한국_날짜가_바뀌면_취소할_수_없다() {
-        String account = openWith("1000"); // 한국 11-17 18:00
+        String account = openWith(accountService, "1000"); // 한국 11-17 18:00
         UUID depositId = lastTransactionOf(account);
         clock.reset(Instant.parse("2026-11-17T15:00:00Z")); // 한국 11-18 00:00
 
@@ -189,7 +191,7 @@ class AccountCancelTest {
     @Test
     void UTC_날짜가_달라도_한국_날짜가_같으면_취소된다() {
         clock.reset(Instant.parse("2026-11-16T15:00:00Z")); // 한국 11-17 00:00, UTC 로는 11-16
-        String account = openWith("1000");
+        String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
         clock.reset(Instant.parse("2026-11-17T14:59:59Z")); // 한국 11-17 23:59:59
 
@@ -200,7 +202,7 @@ class AccountCancelTest {
 
     @Test
     void 입금된_돈을_이미_썼으면_INSUFFICIENT_BALANCE이고_그대로다() {
-        String account = openWith("1000");
+        String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
         accountService.withdraw(newKey(), account, new BigDecimal("500"));
 
@@ -211,7 +213,7 @@ class AccountCancelTest {
 
     @Test
     void 정지_계좌의_입금은_취소할_수_없다() {
-        String account = openWith("1000");
+        String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
         accountService.suspend(account);
 
@@ -220,7 +222,7 @@ class AccountCancelTest {
 
     @Test
     void 이미_취소한_거래와_취소_전표는_다시_취소할_수_없다() {
-        String account = openWith("1000");
+        String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
         accountService.cancel(newKey(), account, depositId);
         entityManager.flush();
@@ -232,23 +234,9 @@ class AccountCancelTest {
                 () -> accountService.cancel(newKey(), account, reversalId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
     }
 
-    private String openWith(String amount) {
-        String account = accountService.open("홍길동").accountNumber();
-        if (new BigDecimal(amount).signum() > 0) {
-            accountService.deposit(newKey(), account, new BigDecimal(amount));
-        }
-        return account;
-    }
-
-    // 계좌의 가장 최근 거래번호(public_id)
     private UUID lastTransactionOf(String accountNumber) {
         entityManager.flush();
-        return jdbcClient
-                .sql("SELECT public_id FROM journal_entries WHERE id = (SELECT MAX(journal_entry_id) FROM journal_lines"
-                        + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no))")
-                .param("no", accountNumber)
-                .query(UUID.class)
-                .single();
+        return TestAccounts.lastTransactionOf(jdbcClient, accountNumber);
     }
 
     private String statusOf(UUID transactionId) {

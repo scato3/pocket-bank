@@ -1,5 +1,6 @@
 package com.pocketbank.account;
 
+import static com.pocketbank.DbConstraintAssertions.assertViolates;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -10,7 +11,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -52,21 +52,17 @@ class IdempotencyTableTest {
         "DEPOSIT,  ZZZZaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, ck_idempotency_records_request_hash"
     })
     void 모르는_작업이나_형식이_틀린_요청_해시는_DB가_거부한다(String scope, String hash, String constraint) {
-        assertThatThrownBy(() -> insert(scope, "key-4", hash))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining(constraint);
+        assertViolates(constraint, () -> insert(scope, "key-4", hash));
     }
 
     @Test
     void 결과_칸이_일부만_찬_행은_DB가_거부한다() {
         insert("DEPOSIT", "key-5", HASH);
 
-        assertThatThrownBy(() -> jdbcClient
-                        .sql("UPDATE idempotency_records SET owner_name = '홍길동'"
-                                + " WHERE scope = 'DEPOSIT' AND idempotency_key = 'key-5'")
-                        .update())
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_idempotency_records_result_state");
+        assertViolates("ck_idempotency_records_result_state", () -> jdbcClient
+                .sql("UPDATE idempotency_records SET owner_name = '홍길동'"
+                        + " WHERE scope = 'DEPOSIT' AND idempotency_key = 'key-5'")
+                .update());
     }
 
     private void insert(String scope, String key, String hash) {

@@ -37,6 +37,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Timeout(30)
 class IdempotencyStoreConcurrencyTest {
 
+    private static final Deposit REQUEST = new Deposit("100-0000000001", "1000");
+
     @Autowired
     IdempotencyStore idempotencyStore;
 
@@ -54,7 +56,7 @@ class IdempotencyStoreConcurrencyTest {
 
     @BeforeEach
     void 커밋된_입금_만들기() {
-        account = accountService.open("홍길동").accountNumber();
+        account = AccountFixtures.open(accountService);
         result = accountService.deposit(TestIdempotencyKeys.newKey(), account, new BigDecimal("1000"));
     }
 
@@ -70,20 +72,19 @@ class IdempotencyStoreConcurrencyTest {
 
     @Test
     void 앞_요청이_커밋하면_기다리던_같은_키_요청은_그_결과를_받는다() throws Exception {
-        String key = newKey();
+        String key = trackedKey();
         CountDownLatch claimed = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
 
         CompletableFuture<Void> first = CompletableFuture.runAsync(() -> inTransaction(() -> {
-            assertThat(idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000")))
-                    .isEmpty();
+            assertThat(idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST)).isEmpty();
             claimed.countDown();
             await(finish);
             idempotencyStore.complete(Scope.DEPOSIT, key, result);
         }));
         assertThat(claimed.await(10, TimeUnit.SECONDS)).as("앞 요청이 선점함").isTrue();
-        CompletableFuture<Optional<TransactionResult>> second = CompletableFuture.supplyAsync(() ->
-                inTransaction(() -> idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000"))));
+        CompletableFuture<Optional<TransactionResult>> second = CompletableFuture.supplyAsync(
+                () -> inTransaction(() -> idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST)));
 
         // 뒤 요청은 앞 트랜잭션이 끝나기 전에는 돌아오지 않는다(같은 키 INSERT 가 기다린다)
         Thread.sleep(500);
@@ -96,13 +97,13 @@ class IdempotencyStoreConcurrencyTest {
 
     @Test
     void 앞_요청이_롤백하면_기다리던_같은_키_요청이_새로_선점한다() throws Exception {
-        String key = newKey();
+        String key = trackedKey();
         CountDownLatch claimed = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
 
         CompletableFuture<Void> first = CompletableFuture.runAsync(
                 () -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                    assertThat(idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000")))
+                    assertThat(idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST))
                             .isEmpty();
                     claimed.countDown();
                     await(finish);
@@ -111,8 +112,7 @@ class IdempotencyStoreConcurrencyTest {
         assertThat(claimed.await(10, TimeUnit.SECONDS)).as("앞 요청이 선점함").isTrue();
         CompletableFuture<Optional<TransactionResult>> second =
                 CompletableFuture.supplyAsync(() -> inTransaction(() -> {
-                    Optional<TransactionResult> claim =
-                            idempotencyStore.claim(Scope.DEPOSIT, key, new Deposit("100-0000000001", "1000"));
+                    Optional<TransactionResult> claim = idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST);
                     idempotencyStore.complete(Scope.DEPOSIT, key, result);
                     return claim;
                 }));
@@ -125,7 +125,7 @@ class IdempotencyStoreConcurrencyTest {
         assertThat(second.get(10, TimeUnit.SECONDS)).isEmpty();
     }
 
-    private String newKey() {
+    private String trackedKey() {
         String key = "concurrency-" + UUID.randomUUID();
         usedKeys.add(key);
         return key;

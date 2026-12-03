@@ -1,6 +1,8 @@
 package com.pocketbank.account.domain;
 
 import static com.pocketbank.TestIdempotencyKeys.newKey;
+import static com.pocketbank.account.domain.AccountFixtures.deposit;
+import static com.pocketbank.account.domain.AccountFixtures.open;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,9 +41,9 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 최근_거래부터_종류와_금액을_돌려준다() {
-        String mine = accountService.open("홍길동").accountNumber();
-        String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(newKey(), mine, new BigDecimal("1000"));
+        String mine = open(accountService);
+        String other = open(accountService, "김철수");
+        deposit(accountService, mine, "1000");
         accountService.withdraw(newKey(), mine, new BigDecimal("100"));
         accountService.transfer(newKey(), mine, other, new BigDecimal("200"));
         accountService.transfer(newKey(), other, mine, new BigDecimal("50"));
@@ -63,9 +65,9 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 취소된_거래는_그대로_보이고_취소_줄이_원거래_종류별로_따로_보인다() {
-        String mine = accountService.open("홍길동").accountNumber();
-        String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(newKey(), mine, new BigDecimal("1000"));
+        String mine = open(accountService);
+        String other = open(accountService, "김철수");
+        deposit(accountService, mine, "1000");
         reverseLatestEntry();
         accountService.withdraw(newKey(), mine, new BigDecimal("100"));
         reverseLatestEntry();
@@ -93,9 +95,9 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 내역의_거래번호로_그_거래를_취소할_수_있다() {
-        String mine = accountService.open("홍길동").accountNumber();
-        String other = accountService.open("김철수").accountNumber();
-        accountService.deposit(newKey(), mine, new BigDecimal("1000"));
+        String mine = open(accountService);
+        String other = open(accountService, "김철수");
+        deposit(accountService, mine, "1000");
         accountService.transfer(newKey(), mine, other, new BigDecimal("200"));
 
         List<Item> items = firstPage(mine, 10).items();
@@ -117,13 +119,13 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 페이지를_넘기는_사이에_새_거래가_들어와도_같은_거래가_두_번_나오지_않는다() {
-        String account = accountService.open("홍길동").accountNumber();
+        String account = open(accountService);
         for (String amount : new String[] {"100", "200", "300"}) {
-            accountService.deposit(newKey(), account, new BigDecimal(amount));
+            deposit(accountService, account, amount);
         }
 
         TransactionPage first = firstPage(account, 2);
-        accountService.deposit(newKey(), account, new BigDecimal("400"));
+        deposit(accountService, account, "400");
         TransactionPage second = nextPage(account, first, 2);
 
         List<String> seen = new ArrayList<>();
@@ -140,9 +142,9 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 마지막_쪽에는_다음_커서가_없다() {
-        String account = accountService.open("홍길동").accountNumber();
+        String account = open(accountService);
         for (String amount : new String[] {"100", "200"}) {
-            accountService.deposit(newKey(), account, new BigDecimal(amount));
+            deposit(accountService, account, amount);
         }
 
         TransactionPage first = firstPage(account, 1);
@@ -157,7 +159,7 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 쪽_크기는_1부터_100까지다() {
-        String account = accountService.open("홍길동").accountNumber();
+        String account = open(accountService);
 
         for (int size : new int[] {0, -1, 101, Integer.MAX_VALUE}) {
             assertThatThrownBy(() -> firstPage(account, size)).isInstanceOf(IllegalArgumentException.class);
@@ -167,7 +169,7 @@ class TransactionHistoryQueryTest {
 
     @Test
     void 거래가_없으면_빈_쪽이다() {
-        String account = accountService.open("홍길동").accountNumber();
+        String account = open(accountService);
 
         TransactionPage page = firstPage(account, 10);
 

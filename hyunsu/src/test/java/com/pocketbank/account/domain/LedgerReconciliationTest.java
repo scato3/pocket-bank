@@ -1,10 +1,10 @@
 package com.pocketbank.account.domain;
 
-import static com.pocketbank.TestIdempotencyKeys.newKey;
+import static com.pocketbank.account.domain.AccountFixtures.deposit;
+import static com.pocketbank.account.domain.AccountFixtures.open;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import jakarta.persistence.EntityManager;
-import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -30,11 +30,11 @@ class LedgerReconciliationTest {
 
     @Test
     void 입금만_했다면_원장과_잔액이_어긋난_계좌가_없다() {
-        String first = accountService.open("홍길동").accountNumber();
-        String second = accountService.open("김철수").accountNumber();
-        accountService.deposit(newKey(), first, new BigDecimal("1000"));
-        accountService.deposit(newKey(), first, new BigDecimal("2500"));
-        accountService.deposit(newKey(), second, new BigDecimal("700"));
+        String first = open(accountService);
+        String second = open(accountService, "김철수");
+        deposit(accountService, first, "1000");
+        deposit(accountService, first, "2500");
+        deposit(accountService, second, "700");
         entityManager.flush();
 
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(first, second);
@@ -42,7 +42,7 @@ class LedgerReconciliationTest {
 
     @Test
     void 거래가_없는_계좌는_잔액_0이면_맞는다() {
-        String accountNumber = accountService.open("홍길동").accountNumber();
+        String accountNumber = open(accountService);
         entityManager.flush();
 
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).doesNotContain(accountNumber);
@@ -50,22 +50,19 @@ class LedgerReconciliationTest {
 
     @Test
     void 원장_없이_잔액만_바뀐_계좌를_찾는다() {
-        String accountNumber = accountService.open("홍길동").accountNumber();
+        String accountNumber = open(accountService);
         entityManager.flush();
-        jdbcClient
-                .sql("UPDATE accounts SET balance = 5000 WHERE account_number = :no")
-                .param("no", accountNumber)
-                .update();
+        setBalance(accountNumber, "5000");
 
         assertThat(ledgerReconciliation.findAccountsWithBalanceMismatch()).contains(accountNumber);
     }
 
     @Test
     void 원장보다_잔액이_많거나_적은_계좌를_찾는다() {
-        String more = accountService.open("홍길동").accountNumber();
-        String less = accountService.open("김철수").accountNumber();
-        accountService.deposit(newKey(), more, new BigDecimal("1000"));
-        accountService.deposit(newKey(), less, new BigDecimal("1000"));
+        String more = open(accountService);
+        String less = open(accountService, "김철수");
+        deposit(accountService, more, "1000");
+        deposit(accountService, less, "1000");
         entityManager.flush();
         setBalance(more, "1001");
         setBalance(less, "999");
@@ -75,8 +72,8 @@ class LedgerReconciliationTest {
 
     @Test
     void 고객예금_차변_줄은_잔액에서_뺀다() {
-        String accountNumber = accountService.open("홍길동").accountNumber();
-        accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
+        String accountNumber = open(accountService);
+        deposit(accountService, accountNumber, "1000");
         entityManager.flush();
         long accountId = jdbcClient
                 .sql("SELECT id FROM accounts WHERE account_number = :no")

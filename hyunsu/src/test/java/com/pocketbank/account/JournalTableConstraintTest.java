@@ -1,5 +1,6 @@
 package com.pocketbank.account;
 
+import static com.pocketbank.DbConstraintAssertions.assertViolates;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -12,7 +13,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -58,30 +58,26 @@ class JournalTableConstraintTest {
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1000"})
     void 금액이_0_이하인_분개_줄은_DB가_거부한다(String amount) {
-        assertThatThrownBy(() -> insertLine(entryId, "CASH", null, "DEBIT", amount))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_lines_amount_positive");
+        assertViolates("ck_journal_lines_amount_positive", () -> insertLine(entryId, "CASH", null, "DEBIT", amount));
     }
 
     @Test
     void 고객예금_줄에_계좌가_없으면_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLine(entryId, "CUSTOMER_DEPOSIT", null, "CREDIT", "1000"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_lines_customer_deposit_account");
+        assertViolates(
+                "ck_journal_lines_customer_deposit_account",
+                () -> insertLine(entryId, "CUSTOMER_DEPOSIT", null, "CREDIT", "1000"));
     }
 
     @Test
     void 현금_줄에_계좌가_있으면_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLine(entryId, "CASH", accountId, "DEBIT", "1000"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_lines_customer_deposit_account");
+        assertViolates(
+                "ck_journal_lines_customer_deposit_account",
+                () -> insertLine(entryId, "CASH", accountId, "DEBIT", "1000"));
     }
 
     @Test
     void 계정과목표에_없는_계정과목은_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLine(entryId, "CASHH", null, "DEBIT", "1000"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("fk_journal_lines_ledger_account");
+        assertViolates("fk_journal_lines_ledger_account", () -> insertLine(entryId, "CASHH", null, "DEBIT", "1000"));
     }
 
     @Test
@@ -96,16 +92,12 @@ class JournalTableConstraintTest {
 
     @Test
     void 정의되지_않은_계정_종류는_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLedgerAccount("TEST_ACCOUNT", "ASSETS", "DEBIT"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_ledger_accounts_account_type");
+        assertViolates("ck_ledger_accounts_account_type", () -> insertLedgerAccount("TEST_ACCOUNT", "ASSETS", "DEBIT"));
     }
 
     @Test
     void 정의되지_않은_정상_잔액_방향은_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLedgerAccount("TEST_ACCOUNT", "ASSET", "DEBET"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_ledger_accounts_normal_side");
+        assertViolates("ck_ledger_accounts_normal_side", () -> insertLedgerAccount("TEST_ACCOUNT", "ASSET", "DEBET"));
     }
 
     @Test
@@ -121,32 +113,25 @@ class JournalTableConstraintTest {
 
     @Test
     void 정의되지_않은_차대_구분은_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLine(entryId, "CASH", null, "DEBET", "1000"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_lines_side");
+        assertViolates("ck_journal_lines_side", () -> insertLine(entryId, "CASH", null, "DEBET", "1000"));
     }
 
     @Test
     void 정의되지_않은_전표_종류는_DB가_거부한다() {
-        assertThatThrownBy(() -> jdbcClient
-                        .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSITT', now())")
-                        .update())
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entries_entry_type");
+        assertViolates("ck_journal_entries_entry_type", () -> jdbcClient
+                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSITT', now())")
+                .update());
     }
 
     @Test
     void 없는_전표를_가리키는_줄은_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLine(-1L, "CASH", null, "DEBIT", "1000"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("fk_journal_lines_journal_entry");
+        assertViolates("fk_journal_lines_journal_entry", () -> insertLine(-1L, "CASH", null, "DEBIT", "1000"));
     }
 
     @Test
     void 없는_계좌를_가리키는_줄은_DB가_거부한다() {
-        assertThatThrownBy(() -> insertLine(entryId, "CUSTOMER_DEPOSIT", -1L, "CREDIT", "1000"))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("fk_journal_lines_account");
+        assertViolates(
+                "fk_journal_lines_account", () -> insertLine(entryId, "CUSTOMER_DEPOSIT", -1L, "CREDIT", "1000"));
     }
 
     // 차대 일치는 커밋 직전에 검사하는데(지연 제약) 테스트 트랜잭션은 롤백되므로 검사 시점을 지금으로 당긴다
@@ -163,25 +148,19 @@ class JournalTableConstraintTest {
         insertLine(entryId, "CASH", null, "DEBIT", "1000");
         insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "900");
 
-        assertThatThrownBy(this::checkDeferredConstraintsNow)
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entry_balanced");
+        assertViolates("ck_journal_entry_balanced", this::checkDeferredConstraintsNow);
     }
 
     @Test
     void 한쪽_줄만_있는_전표는_DB가_거부한다() {
         insertLine(entryId, "CASH", null, "DEBIT", "1000");
 
-        assertThatThrownBy(this::checkDeferredConstraintsNow)
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entry_balanced");
+        assertViolates("ck_journal_entry_balanced", this::checkDeferredConstraintsNow);
     }
 
     @Test
     void 줄이_없는_전표_헤더는_DB가_거부한다() {
-        assertThatThrownBy(this::checkDeferredConstraintsNow)
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entry_balanced");
+        assertViolates("ck_journal_entry_balanced", this::checkDeferredConstraintsNow);
     }
 
     @Test
@@ -235,16 +214,10 @@ class JournalTableConstraintTest {
     void 전표는_정상에서_취소됨으로만_바꿀_수_있다() {
         insertBalancedLines();
 
-        jdbcClient
-                .sql("UPDATE journal_entries SET status = 'REVERSED' WHERE id = :id")
-                .param("id", entryId)
-                .update();
+        setStatus(entryId, "REVERSED");
 
         assertThat(statusOf(entryId)).isEqualTo("REVERSED");
-        assertAppendOnly(() -> jdbcClient
-                .sql("UPDATE journal_entries SET status = 'POSTED' WHERE id = :id")
-                .param("id", entryId)
-                .update());
+        assertAppendOnly(() -> setStatus(entryId, "POSTED"));
     }
 
     @Test
@@ -261,15 +234,9 @@ class JournalTableConstraintTest {
     @Test
     void 이미_취소된_전표를_다시_바꿀_수_없다() {
         insertBalancedLines();
-        jdbcClient
-                .sql("UPDATE journal_entries SET status = 'REVERSED' WHERE id = :id")
-                .param("id", entryId)
-                .update();
+        setStatus(entryId, "REVERSED");
 
-        assertAppendOnly(() -> jdbcClient
-                .sql("UPDATE journal_entries SET status = 'REVERSED' WHERE id = :id")
-                .param("id", entryId)
-                .update());
+        assertAppendOnly(() -> setStatus(entryId, "REVERSED"));
     }
 
     @Test
@@ -281,16 +248,12 @@ class JournalTableConstraintTest {
 
     @Test
     void 역분개_전표는_원전표를_가리켜야_한다() {
-        assertThatThrownBy(() -> insertEntry("REVERSAL", null))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entries_reversal_of");
+        assertViolates("ck_journal_entries_reversal_of", () -> insertEntry("REVERSAL", null));
     }
 
     @Test
     void 역분개가_아닌_전표는_원전표를_가리킬_수_없다() {
-        assertThatThrownBy(() -> insertEntry("DEPOSIT", entryId))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entries_reversal_of");
+        assertViolates("ck_journal_entries_reversal_of", () -> insertEntry("DEPOSIT", entryId));
     }
 
     @Test
@@ -307,12 +270,7 @@ class JournalTableConstraintTest {
         insertBalancedLines();
         long reversalId = insertEntry("REVERSAL", entryId);
 
-        assertThatThrownBy(() -> jdbcClient
-                        .sql("UPDATE journal_entries SET status = 'REVERSED' WHERE id = :id")
-                        .param("id", reversalId)
-                        .update())
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entries_reversal_not_reversed");
+        assertViolates("ck_journal_entries_reversal_not_reversed", () -> setStatus(reversalId, "REVERSED"));
     }
 
     private void insertBalancedLines() {
@@ -331,6 +289,14 @@ class JournalTableConstraintTest {
                 .single();
     }
 
+    private int setStatus(long id, String status) {
+        return jdbcClient
+                .sql("UPDATE journal_entries SET status = :status WHERE id = :id")
+                .param("status", status)
+                .param("id", id)
+                .update();
+    }
+
     private String statusOf(long id) {
         return jdbcClient
                 .sql("SELECT status FROM journal_entries WHERE id = :id")
@@ -340,9 +306,7 @@ class JournalTableConstraintTest {
     }
 
     private static void assertAppendOnly(ThrowingCallable change) {
-        assertThatThrownBy(change)
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("journal_append_only");
+        assertViolates("journal_append_only", change);
     }
 
     // IMMEDIATE 는 트랜잭션이 끝날 때까지 남아 이후 문장을 하나씩 검사한다. 검사 뒤 DEFERRED 로 돌려 운영과 같게 둔다

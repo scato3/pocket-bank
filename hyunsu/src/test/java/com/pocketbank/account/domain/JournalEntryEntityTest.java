@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.account.domain.AccountFixtures.lines;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
@@ -28,12 +29,7 @@ class JournalEntryEntityTest {
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.DEPOSIT);
         assertThat(entry.getPostedAt()).isEqualTo(NOW);
-        assertThat(entry.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(entry))
                 .containsExactly(
                         tuple(LedgerAccount.CASH, Side.DEBIT, null, "1000"),
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, 7L, "1000"));
@@ -44,12 +40,7 @@ class JournalEntryEntityTest {
         JournalEntryEntity entry = JournalEntryEntity.withdrawal(7L, new BigDecimal("300"), NOW);
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.WITHDRAWAL);
-        assertThat(entry.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(entry))
                 .containsExactly(
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, 7L, "300"),
                         tuple(LedgerAccount.CASH, Side.CREDIT, null, "300"));
@@ -60,12 +51,7 @@ class JournalEntryEntityTest {
         JournalEntryEntity entry = JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW);
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.TRANSFER);
-        assertThat(entry.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(entry))
                 .containsExactly(
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, 7L, "300"),
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, 8L, "300"));
@@ -240,12 +226,7 @@ class JournalEntryEntityTest {
         assertThat(reversal.getStatus()).isEqualTo(Status.POSTED);
         assertThat(reversal.getReversalOf()).isEqualTo(10L);
         assertThat(reversal.getPostedAt()).isEqualTo(LATER);
-        assertThat(reversal.getLines())
-                .extracting(
-                        JournalLineEntity::getLedgerAccount,
-                        JournalLineEntity::getSide,
-                        JournalLineEntity::getAccountId,
-                        line -> line.getAmount().toPlainString())
+        assertThat(lines(reversal))
                 .containsExactly(
                         tuple(LedgerAccount.CASH, Side.CREDIT, null, "1000"),
                         tuple(LedgerAccount.CUSTOMER_DEPOSIT, Side.DEBIT, 7L, "1000"));
@@ -297,6 +278,7 @@ class JournalEntryEntityTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // 줄 하나를 (계정과목, 차대, 계좌 id, 금액) 으로 펼친다. 금액은 문자열로 scale 까지 본다
     // id 는 DB(IDENTITY)가 정해 저장 전에는 비어 있다. 단위 테스트는 저장된 것처럼 넣는다
     private static JournalEntryEntity saved(JournalEntryEntity entry, long id) {
         ReflectionTestUtils.setField(entry, "id", id);

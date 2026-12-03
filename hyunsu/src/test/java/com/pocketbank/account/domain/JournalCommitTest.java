@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.DbConstraintAssertions.assertViolates;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -62,7 +63,9 @@ class JournalCommitTest {
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         String marker = "2001-01-01T00:00:00Z";
 
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+        assertViolates(
+                "ck_journal_entry_balanced",
+                () -> transaction.executeWithoutResult(status -> {
                     long unbalancedEntryId = jdbcClient
                             .sql("INSERT INTO journal_entries (entry_type, posted_at)"
                                     + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ)) RETURNING id")
@@ -71,9 +74,7 @@ class JournalCommitTest {
                             .single();
                     insertCashLine(unbalancedEntryId, "DEBIT", "1000");
                     insertCashLine(unbalancedEntryId, "CREDIT", "900");
-                }))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("ck_journal_entry_balanced");
+                }));
 
         assertThat(jdbcClient
                         .sql("SELECT COUNT(*) FROM journal_entries WHERE posted_at = CAST(:at AS TIMESTAMPTZ)")
@@ -125,14 +126,14 @@ class JournalCommitTest {
         DataSource owner = TestcontainersConfiguration.ownerDataSource();
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(owner));
 
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+        assertViolates(
+                "journal_append_only",
+                () -> transaction.executeWithoutResult(status -> {
                     status.setRollbackOnly();
                     JdbcClient.create(owner)
                             .sql("TRUNCATE journal_entries CASCADE")
                             .update();
-                }))
-                .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("journal_append_only");
+                }));
     }
 
     private void insertCashLine(long journalEntryId, String side, String amount) {

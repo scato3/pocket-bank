@@ -64,9 +64,9 @@ class DbTimeoutTest {
     @BeforeEach
     void 계좌_준비() {
         owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
-        accountNumber = accountService.open("홍길동").accountNumber();
+        accountNumber = AccountFixtures.open(accountService);
         committedAccounts.add(accountNumber);
-        accountService.deposit(newKey(), accountNumber, new BigDecimal("100000"));
+        AccountFixtures.deposit(accountService, accountNumber, "100000");
     }
 
     @AfterEach
@@ -196,12 +196,7 @@ class DbTimeoutTest {
     }
 
     private void assertRolledBack(IdempotencyKey key) {
-        assertThat(jdbcClient
-                        .sql("SELECT balance FROM accounts WHERE account_number = :no")
-                        .param("no", accountNumber)
-                        .query(BigDecimal.class)
-                        .single())
-                .isEqualByComparingTo("100000");
+        assertThat(TestAccounts.balanceOf(jdbcClient, accountNumber)).isEqualTo("100000");
         assertThat(jdbcClient
                         .sql("SELECT count(*) FROM journal_lines l JOIN accounts a ON a.id = l.account_id"
                                 + " WHERE a.account_number = :no AND l.amount = :amount")

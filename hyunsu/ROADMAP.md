@@ -142,7 +142,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ① 원장 테이블 (`V3__create_journal.sql`: 전표 헤더 `journal_entries` + 분개 줄 `journal_lines`)
   - ✅ ②-a 원장 엔티티 (`JournalEntryEntity`, `JournalLineEntity`)
   - ✅ ②-b 유휴·풀 대기 상한 (`idle_in_transaction_session_timeout=10s`, Hikari `connection-timeout` 3초·`validation-timeout` 1초. ②-a의 Hibernate 문구 비교 분기 제거: Spring이 타입으로 주는 시간 초과만 503, 풀 고갈·flush 마감 초과는 500 + Sentry)
-  - ⬜ 덜어내기 (외부 비판 반영, 사용자 결정): ✅ⓐ 멱등 예전 형식 제거(V15: `result`·세 상태 CHECK → 두 상태, `readLegacy` 삭제. 열 단위 GRANT는 검토 후 유지) ✅ⓑ Tomcat 밸브 3파일 제거(`HttpErrorCodeMapper`는 처리기 안으로) ✅ⓒ `RejectReason`·`ValidationCode` 제거(제약 message에 코드 이름, 이름은 요청 단계 `@NotNull`만·나머지 엔티티, `@Size(max = 50)` 제거로 이모지 이름 400 버그 수정, 처리기 `failure(ErrorCode)`) ✅ⓓ 과한 방어 줄이기(Sentry Breadcrumb·트랜잭션 차단 코드 제거 → yml 함정 한 줄, 커서 키 `Arrays.fill`·정규형 검사 제거, 이름은 제어·서식·서로게이트만) ⓔ 테스트 반복 정리 한 묶음(`10-repetition-survey.md` 1~7)
+  - ⬜ 덜어내기 (외부 비판 반영, 사용자 결정): ✅ⓐ 멱등 예전 형식 제거(V15: `result`·세 상태 CHECK → 두 상태, `readLegacy` 삭제. 열 단위 GRANT는 검토 후 유지) ✅ⓑ Tomcat 밸브 3파일 제거(`HttpErrorCodeMapper`는 처리기 안으로) ✅ⓒ `RejectReason`·`ValidationCode` 제거(제약 message에 코드 이름, 이름은 요청 단계 `@NotNull`만·나머지 엔티티, `@Size(max = 50)` 제거로 이모지 이름 400 버그 수정, 처리기 `failure(ErrorCode)`) ✅ⓓ 과한 방어 줄이기(Sentry Breadcrumb·트랜잭션 차단 코드 제거 → yml 함정 한 줄, 커서 키 `Arrays.fill`·정규형 검사 제거, 이름은 제어·서식·서로게이트만) ✅ⓔ 테스트 반복 정리 한 묶음(공용 helper `assertViolates`·`rejectedWith`·`lastTransactionOf`·`AccountFixtures`, 잘못된 금액 목록 `@MethodSource` 하나, 테스트 467개 그대로)
   - ✅ ③-a 입금 금액 규칙 (`AccountEntity.deposit`: 양수, 원 단위 정수, 입금 후 잔액 ≤ `NUMERIC(19,0)` 최댓값)
   - ✅ ③-b 입금 서비스 (`AccountService.deposit`: 잔액 변경과 원장 저장을 한 트랜잭션에. 재현: 원장 저장 실패 시 잔액만 늘어남)
   - ✅ ④-a 계정계 정문 (`AccountApi.deposit`)
