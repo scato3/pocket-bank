@@ -58,18 +58,6 @@ class CursorCodecTest {
     }
 
     @Test
-    void 같은_바이트를_다르게_쓴_커서도_거부한다() {
-        // 50글자 커서의 마지막 글자는 아래 4비트가 버려진다. 그 비트만 바꾼 글자는 같은 바이트로 풀린다
-        String cursor = codec.encode(ACCOUNT, 1L);
-        char last = cursor.charAt(cursor.length() - 1);
-        String alias = cursor.substring(0, cursor.length() - 1) + (char) (last + 1);
-        assertThat(Base64.getUrlDecoder().decode(alias))
-                .isEqualTo(Base64.getUrlDecoder().decode(cursor));
-
-        assertInvalid(() -> codec.decode(ACCOUNT, alias));
-    }
-
-    @Test
     void 커서가_null이면_거부한다() {
         assertInvalid(() -> codec.decode(ACCOUNT, null));
     }

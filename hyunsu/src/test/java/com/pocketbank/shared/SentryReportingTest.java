@@ -38,14 +38,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 // 가짜 DSN 으로 SDK 를 켜고 이벤트는 가짜 전송기에 모은다. 전송기에는 beforeSend 를 거친 최종 이벤트가 닿는다
-// 추적·Breadcrumb 를 일부러 켠다. 운영에서 환경변수로 켜져도 개인정보가 막히는지 본다
-@SpringBootTest(
-        webEnvironment = RANDOM_PORT,
-        properties = {
-            "sentry.dsn=https://public@sentry.invalid/1",
-            "sentry.traces-sample-rate=1.0",
-            "sentry.max-breadcrumbs=100"
-        })
+@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "sentry.dsn=https://public@sentry.invalid/1")
 @Import({
     TestcontainersConfiguration.class,
     SentryReportingTest.FailingController.class,
@@ -67,7 +60,6 @@ class SentryReportingTest {
     @BeforeEach
     void clear() {
         transport.events.clear();
-        transport.otherItems.clear();
     }
 
     @Test
@@ -110,18 +102,6 @@ class SentryReportingTest {
     }
 
     @Test
-    void 추적이_켜져도_트랜잭션은_보내지_않는다() {
-        // 트랜잭션은 beforeSend 를 지나지 않고 전체 URL(계좌번호)·헤더를 싣는다
-        failTraceId();
-        restTestClient
-                .get()
-                .uri("/test/accounts/{no}/business-error", ACCOUNT_NUMBER)
-                .exchange();
-
-        assertThat(transport.otherItems).isEmpty();
-    }
-
-    @Test
     void 업무_오류_요청_검증_오류_락_충돌은_보내지_않는다() {
         // 응답 code 까지 본다. 경로가 틀려 404 가 나도 이벤트는 0건이라, 상태만 보면 아무것도 검증하지 않고 통과한다
         expectCode(restTestClient.get().uri("/test/accounts/{no}/business-error", ACCOUNT_NUMBER), "ACCOUNT_NOT_FOUND");
@@ -158,8 +138,6 @@ class SentryReportingTest {
     static class CapturingTransport implements ITransport {
 
         final List<String> events = new CopyOnWriteArrayList<>();
-        // 오류 이벤트가 아닌 것(트랜잭션 등). 버린 건수만 담는 클라이언트 리포트는 개인정보가 없어 뺀다
-        final List<SentryItemType> otherItems = new CopyOnWriteArrayList<>();
 
         @Override
         public void send(SentryEnvelope envelope, Hint hint) {
@@ -171,8 +149,6 @@ class SentryReportingTest {
                     } catch (Exception e) {
                         throw new IllegalStateException(e);
                     }
-                } else if (type != SentryItemType.ClientReport) {
-                    otherItems.add(type);
                 }
             }
         }

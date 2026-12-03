@@ -1,6 +1,5 @@
 package com.pocketbank.channel.api;
 
-import java.util.Arrays;
 import java.util.Base64;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -14,15 +13,12 @@ record CursorProperties(String key) {
         if (key == null || key.isBlank()) {
             throw new IllegalArgumentException("pocketbank.cursor.key is required (POCKETBANK_CURSOR_KEY)");
         }
-        byte[] decoded;
+        int length;
         try {
-            decoded = Base64.getDecoder().decode(key);
+            length = Base64.getDecoder().decode(key).length;
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("pocketbank.cursor.key must be Base64");
         }
-        int length = decoded.length;
-        // 검사하려고 푼 사본은 바로 지운다. 다른 사본(설정 문자열 등)이 남아 키를 메모리에서 없애지는 못한다
-        Arrays.fill(decoded, (byte) 0);
         if (length != KEY_BYTES) {
             throw new IllegalArgumentException("pocketbank.cursor.key must be " + KEY_BYTES + " bytes, was " + length);
         }

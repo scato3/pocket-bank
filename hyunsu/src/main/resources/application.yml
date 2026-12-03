@@ -57,6 +57,8 @@ sentry:
   environment: ${SENTRY_ENVIRONMENT:local}
   # 이것만으로는 개인정보가 다 막히지 않는다. 나머지는 SentryEventScrubber
   send-default-pii: false
+  # 함정: Breadcrumb 를 켜면 요청 URI(계좌번호)가 쌓인다. traces-sample-rate 를 주면 추적이 켜지는데, 트랜잭션은
+  # beforeSend 를 지나지 않아 전체 URL·헤더가 그대로 나간다. 둘 다 켜지 않는다(환경변수 SENTRY_* 로도 켜진다)
   max-breadcrumbs: 0
 
 pocketbank:

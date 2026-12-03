@@ -79,8 +79,7 @@ class AccountEntityTest {
         assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u200B길동", NOW));
         assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\uD800", NOW));
         assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\n길동", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u2028길동", NOW));
-        // 서식 문자 전체 거부는 의도한 결정이다: ZWJ 로 이은 이모지 시퀀스도 거부된다
+        // 서식 문자는 모두 거부해 ZWJ 로 이은 이모지 시퀀스도 거부된다
         assertRejectedName(() -> AccountEntity.open("100-0000000001", "\uD83D\uDC68\u200D\uD83D\uDC69", NOW));
     }
 

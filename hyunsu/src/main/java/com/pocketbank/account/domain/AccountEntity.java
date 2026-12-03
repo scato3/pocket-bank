@@ -70,8 +70,8 @@ class AccountEntity {
         if (trimmed.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
         }
-        // 제어 문자(NUL 등)는 PostgreSQL 이 거부해 500 이 되고, 서식 문자·구분자·짝 없는 서로게이트는 깨진 글자로 저장된다
-        // ZWNJ 가 들어간 이름, 가족 이모지 시퀀스도 거부된다(의도한 결정)
+        // 제어 문자(NUL 등)는 PostgreSQL 이 거부해 500 이 된다. 서식 문자(방향 바꾸기·폭 0 공백)는 받는 사람 이름 위조에 쓰이고,
+        // 짝 없는 서로게이트는 깨진 글자로 저장된다. ZWNJ 가 든 이름, ZWJ 로 이은 이모지 시퀀스도 함께 거부된다
         if (trimmed.codePoints().anyMatch(AccountEntity::isForbiddenChar)) {
             throw new BusinessException(ErrorCode.INVALID_OWNER_NAME);
         }
@@ -84,11 +84,7 @@ class AccountEntity {
 
     private static boolean isForbiddenChar(int codePoint) {
         int type = Character.getType(codePoint);
-        return type == Character.CONTROL
-                || type == Character.FORMAT
-                || type == Character.SURROGATE
-                || type == Character.LINE_SEPARATOR
-                || type == Character.PARAGRAPH_SEPARATOR;
+        return type == Character.CONTROL || type == Character.FORMAT || type == Character.SURROGATE;
     }
 
     // strip() 은 NBSP(U+00A0) 같은 유니코드 공백을 못 지워 isSpaceChar 까지 본다

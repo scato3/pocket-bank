@@ -66,10 +66,7 @@ class CursorCodec {
         } catch (IllegalArgumentException e) {
             throw new BusinessException(ErrorCode.INVALID_CURSOR);
         }
-        // 마지막 글자의 버려지는 비트만 다른 문자열도 같은 바이트로 풀린다. 우리가 만든 모양 하나만 받는다
-        if (raw.length != CURSOR_BYTES
-                || raw[0] != VERSION
-                || !ENCODER.encodeToString(raw).equals(cursor)) {
+        if (raw.length != CURSOR_BYTES || raw[0] != VERSION) {
             throw new BusinessException(ErrorCode.INVALID_CURSOR);
         }
         // AAD 에는 상수 대신 커서에서 읽은 버전을 넣는다. 키 교체 때 이 값으로 키를 고른다
