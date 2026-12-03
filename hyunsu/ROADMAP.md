@@ -308,7 +308,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ①-c 멱등 결과를 정형 컬럼으로 (V14: 원장 `public_id` FK, 처음 결과 스냅샷 `posted_at`·`original_transaction_id`·계좌 다섯 칸(`balance_after`), 선점·예전 JSON·새 완료 세 상태 CHECK, 취소만 원거래 번호. 앱 계정은 선점 칸만 INSERT·새 컬럼만 UPDATE, `result`는 읽기만. 예전 JSON 분기는 보존·만료 키 정책이 정해진 뒤 제거)
   - ✅ ②-a 문장·트랜잭션 타임아웃 (`lock_timeout=3s` 유지, 접속 파라미터에 `statement_timeout=5s`, `spring.transaction.default-timeout: 10s`. 시간 초과 세 경로(`QueryTimeoutException`·`TransactionTimedOutException`·Hibernate 마감 초과 `JpaSystemException`)를 503 `SERVICE_BUSY`로, Sentry 안 보냄. 잔액·원장·멱등 기록 롤백 테스트)
   - ✅ ②-b 유휴·풀 대기 상한 (`idle_in_transaction_session_timeout=10s`, Hikari `connection-timeout` 3초·`validation-timeout` 1초. 원인 없는 풀 대기 초과만 503 `SERVICE_BUSY`, DB 다운·인증 실패(원인 있음)는 500 + Sentry)
-  - ⬜ ③ 동시성 테스트 개선 (`Thread.sleep(500)` 제거, DB 세션 PID와 `pg_stat_activity`·`pg_blocking_pids`로 실제 대기 확인)
+  - ✅ ③ 동시성 테스트 개선 (`IdempotencyStoreConcurrencyTest`의 `Thread.sleep(500)` 제거, 앞 트랜잭션 `pg_backend_pid()`와 `pg_stat_activity`·`pg_blocking_pids`를 Awaitility로 폴링해 실제 락 대기 확인. 재현: 뒤 요청이 DB를 안 기다려도 예전 테스트는 통과. `DbTimeoutTest`의 자바 멈춤 흉내 sleep은 유지. `10-review-fixes-11.md`)
   - ✅ ④ 주석 정리: 레슨 번호·사용자 결정·이력·코드 반복 주석 제거, 클래스·함수 한 줄 설명과 돈·동시성·정합성·보안 함정만 유지(운영·테스트·설정, 마이그레이션 제외. `10-comment-cleanup.md`)
 
 ### 11. 대사(reconciliation) ⬜

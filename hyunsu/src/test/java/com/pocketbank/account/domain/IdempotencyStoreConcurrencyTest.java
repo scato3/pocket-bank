@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestIdempotencyKeys;
@@ -8,6 +9,7 @@ import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.account.domain.IdempotencyStore.Scope;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -52,6 +54,9 @@ class IdempotencyStoreConcurrencyTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    @Autowired
+    JdbcClient jdbcClient;
+
     final List<String> usedKeys = new ArrayList<>();
 
     @BeforeEach
@@ -73,22 +78,20 @@ class IdempotencyStoreConcurrencyTest {
     @Test
     void 앞_요청이_커밋하면_기다리던_같은_키_요청은_그_결과를_받는다() throws Exception {
         String key = trackedKey();
-        CountDownLatch claimed = new CountDownLatch(1);
+        CompletableFuture<Integer> firstPid = new CompletableFuture<>();
         CountDownLatch finish = new CountDownLatch(1);
 
         CompletableFuture<Void> first = CompletableFuture.runAsync(() -> inTransaction(() -> {
             assertThat(idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST)).isEmpty();
-            claimed.countDown();
-            await(finish);
+            firstPid.complete(backendPid());
+            awaitLatch(finish);
             idempotencyStore.complete(Scope.DEPOSIT, key, result);
         }));
-        assertThat(claimed.await(10, TimeUnit.SECONDS)).as("앞 요청이 선점함").isTrue();
+        int pid = firstPid.get(10, TimeUnit.SECONDS);
         CompletableFuture<Optional<TransactionResult>> second = CompletableFuture.supplyAsync(
                 () -> inTransaction(() -> idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST)));
 
-        // 뒤 요청은 앞 트랜잭션이 끝나기 전에는 돌아오지 않는다(같은 키 INSERT 가 기다린다)
-        Thread.sleep(500);
-        assertThat(second).isNotDone();
+        awaitBlockedBy(pid);
         finish.countDown();
 
         first.get(10, TimeUnit.SECONDS);
@@ -98,18 +101,18 @@ class IdempotencyStoreConcurrencyTest {
     @Test
     void 앞_요청이_롤백하면_기다리던_같은_키_요청이_새로_선점한다() throws Exception {
         String key = trackedKey();
-        CountDownLatch claimed = new CountDownLatch(1);
+        CompletableFuture<Integer> firstPid = new CompletableFuture<>();
         CountDownLatch finish = new CountDownLatch(1);
 
         CompletableFuture<Void> first = CompletableFuture.runAsync(
                 () -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                     assertThat(idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST))
                             .isEmpty();
-                    claimed.countDown();
-                    await(finish);
+                    firstPid.complete(backendPid());
+                    awaitLatch(finish);
                     status.setRollbackOnly();
                 }));
-        assertThat(claimed.await(10, TimeUnit.SECONDS)).as("앞 요청이 선점함").isTrue();
+        int pid = firstPid.get(10, TimeUnit.SECONDS);
         CompletableFuture<Optional<TransactionResult>> second =
                 CompletableFuture.supplyAsync(() -> inTransaction(() -> {
                     Optional<TransactionResult> claim = idempotencyStore.claim(Scope.DEPOSIT, key, REQUEST);
@@ -117,8 +120,7 @@ class IdempotencyStoreConcurrencyTest {
                     return claim;
                 }));
 
-        Thread.sleep(500);
-        assertThat(second).isNotDone();
+        awaitBlockedBy(pid);
         finish.countDown();
 
         first.get(10, TimeUnit.SECONDS);
@@ -139,7 +141,24 @@ class IdempotencyStoreConcurrencyTest {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> work.run());
     }
 
-    private static void await(CountDownLatch latch) {
+    private int backendPid() {
+        return jdbcClient.sql("SELECT pg_backend_pid()").query(Integer.class).single();
+    }
+
+    // 뒤 요청이 앞 트랜잭션의 락에 실제로 막혔는지 DB 에서 확인한다
+    // 시간만 기다리고 "안 끝났다"를 보면 뒤 요청이 아직 DB 에 닿지 않았을 때도 통과한다
+    private void awaitBlockedBy(int pid) {
+        await("뒤 요청이 앞 트랜잭션의 락을 기다림")
+                .atMost(Duration.ofSeconds(5))
+                .until(() -> jdbcClient
+                                .sql("SELECT COUNT(*) FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid))")
+                                .param("pid", pid)
+                                .query(Long.class)
+                                .single()
+                        > 0);
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
         try {
             assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
         } catch (InterruptedException e) {
