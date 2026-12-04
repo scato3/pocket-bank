@@ -158,15 +158,21 @@ class AccountServiceTest {
                 .sql("UPDATE business_day SET business_date = DATE '2000-01-04'")
                 .update();
 
-        TransactionResult result = accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
+        String toAccountNumber = open(accountService);
+
+        List<TransactionResult> results = List.of(
+                accountService.deposit(newKey(), accountNumber, new BigDecimal("1000")),
+                accountService.withdraw(newKey(), accountNumber, new BigDecimal("300")),
+                accountService.transfer(newKey(), accountNumber, toAccountNumber, new BigDecimal("200")));
         entityManager.flush();
 
-        assertThat(jdbcClient
+        assertThat(results)
+                .extracting(result -> jdbcClient
                         .sql("SELECT accounting_date FROM journal_entries WHERE public_id = :id")
                         .param("id", result.transactionId())
                         .query(LocalDate.class)
                         .single())
-                .isEqualTo(LocalDate.of(2000, 1, 4));
+                .containsOnly(LocalDate.of(2000, 1, 4));
     }
 
     @Test

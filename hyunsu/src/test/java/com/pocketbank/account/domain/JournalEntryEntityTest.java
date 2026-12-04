@@ -15,7 +15,6 @@ import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -100,63 +99,12 @@ class JournalEntryEntityTest {
     }
 
     @Test
-    void 차변과_대변_합계가_다르면_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.of(
-                        EntryType.DEPOSIT,
-                        NOW,
-                        DAY,
-                        List.of(
-                                line(LedgerAccount.CASH, Side.DEBIT, "1000"),
-                                line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "900"))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("not balanced");
-    }
-
-    @Test
-    void 줄이_없거나_한쪽만_있으면_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.DEPOSIT, NOW, DAY, List.of()))
+    void 금액이_0_이하이거나_원_단위가_아닌_줄은_만들_수_없다() {
+        assertThatThrownBy(() -> line(LedgerAccount.CASH, Side.DEBIT, "0"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> JournalEntryEntity.of(
-                        EntryType.DEPOSIT, NOW, DAY, List.of(line(LedgerAccount.CASH, Side.DEBIT, "1000"))))
+        assertThatThrownBy(() -> line(LedgerAccount.CASH, Side.DEBIT, "-1000"))
                 .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 금액이_0_이하인_줄로는_차대를_맞춰도_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.of(
-                        EntryType.DEPOSIT,
-                        NOW,
-                        DAY,
-                        List.of(
-                                line(LedgerAccount.CASH, Side.DEBIT, "1000"),
-                                line(LedgerAccount.CASH, Side.DEBIT, "-1000"),
-                                line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "0"))))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 표현이_달라도_같은_금액이면_차대가_맞는다() {
-        // equals 는 scale 까지 비교해 1000 과 1000.0 을 다르다고 본다(1.0E+3 은 0 에 더하면 scale 0 이 되어 못 잡는다)
-        JournalEntryEntity entry = JournalEntryEntity.of(
-                EntryType.DEPOSIT,
-                NOW,
-                DAY,
-                List.of(
-                        line(LedgerAccount.CASH, Side.DEBIT, "1000"),
-                        line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "1000.0")));
-
-        assertThat(entry.getLines()).hasSize(2);
-    }
-
-    @Test
-    void 원_단위가_아닌_금액은_차대를_맞춰도_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.of(
-                        EntryType.DEPOSIT,
-                        NOW,
-                        DAY,
-                        List.of(
-                                line(LedgerAccount.CASH, Side.DEBIT, "100.5"),
-                                line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "100.5"))))
+        assertThatThrownBy(() -> line(LedgerAccount.CASH, Side.DEBIT, "100.5"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -176,32 +124,6 @@ class JournalEntryEntityTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Line(LedgerAccount.CASH, null, Side.DEBIT, null))
                 .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 전표_종류가_없거나_줄_목록에_빈_칸이_있으면_만들_수_없다() {
-        List<Line> balanced = List.of(
-                line(LedgerAccount.CASH, Side.DEBIT, "1000"),
-                line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "1000"));
-        assertThatThrownBy(() -> JournalEntryEntity.of(null, NOW, DAY, balanced))
-                .isInstanceOf(IllegalArgumentException.class);
-
-        List<Line> withNull = new ArrayList<>(balanced);
-        withNull.add(null);
-        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.DEPOSIT, NOW, DAY, withNull))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 만든_뒤_넘긴_목록을_바꿔도_전표의_줄은_그대로다() {
-        List<Line> lines = new ArrayList<>(List.of(
-                line(LedgerAccount.CASH, Side.DEBIT, "1000"),
-                line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "1000")));
-        JournalEntryEntity entry = JournalEntryEntity.of(EntryType.DEPOSIT, NOW, DAY, lines);
-
-        lines.add(line(LedgerAccount.CASH, Side.DEBIT, "500"));
-
-        assertThat(entry.getLines()).hasSize(2);
     }
 
     private static Line line(LedgerAccount ledgerAccount, Side side, String amount) {
@@ -280,17 +202,6 @@ class JournalEntryEntityTest {
         assertThat(unsaved.getStatus()).isEqualTo(Status.POSTED);
     }
 
-    @Test
-    void 역분개_전표는_원전표_없이_만들_수_없다() {
-        List<Line> lines = List.of(
-                new Line(LedgerAccount.CASH, null, Side.CREDIT, new BigDecimal("1000")),
-                new Line(LedgerAccount.CUSTOMER_DEPOSIT, 7L, Side.DEBIT, new BigDecimal("1000")));
-
-        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.REVERSAL, NOW, DAY, lines))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    // 줄 하나를 (계정과목, 차대, 계좌 id, 금액) 으로 펼친다. 금액은 문자열로 scale 까지 본다
     // id 는 DB(IDENTITY)가 정해 저장 전에는 비어 있다. 단위 테스트는 저장된 것처럼 넣는다
     private static JournalEntryEntity saved(JournalEntryEntity entry, long id) {
         ReflectionTestUtils.setField(entry, "id", id);

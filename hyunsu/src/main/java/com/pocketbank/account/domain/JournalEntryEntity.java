@@ -66,7 +66,7 @@ class JournalEntryEntity {
 
     // 고객이 맡긴 돈은 은행이 돌려줘야 할 부채라 대변 고객예금, 들어온 현금은 자산이라 차변
     static JournalEntryEntity deposit(long accountId, BigDecimal amount, Instant postedAt, LocalDate accountingDate) {
-        return of(
+        return create(
                 EntryType.DEPOSIT,
                 postedAt,
                 accountingDate,
@@ -78,7 +78,7 @@ class JournalEntryEntity {
     // 입금의 반대 방향: 은행이 돌려줄 부채(고객예금)가 줄어 차변, 나간 현금은 자산 감소라 대변
     static JournalEntryEntity withdrawal(
             long accountId, BigDecimal amount, Instant postedAt, LocalDate accountingDate) {
-        return of(
+        return create(
                 EntryType.WITHDRAWAL,
                 postedAt,
                 accountingDate,
@@ -94,21 +94,13 @@ class JournalEntryEntity {
         if (fromAccountId == toAccountId) {
             throw new IllegalArgumentException("transfer accounts must differ");
         }
-        return of(
+        return create(
                 EntryType.TRANSFER,
                 postedAt,
                 accountingDate,
                 List.of(
                         new Line(LedgerAccount.CUSTOMER_DEPOSIT, fromAccountId, Side.DEBIT, amount),
                         new Line(LedgerAccount.CUSTOMER_DEPOSIT, toAccountId, Side.CREDIT, amount)));
-    }
-
-    // 역분개는 reverse() 로만 만든다. 여기서 만들면 원전표 번호가 없어 ck_journal_entries_reversal_of 에 걸린다
-    static JournalEntryEntity of(EntryType entryType, Instant postedAt, LocalDate accountingDate, List<Line> lines) {
-        if (entryType == EntryType.REVERSAL) {
-            throw new IllegalArgumentException("reversal entries are created by reverse()");
-        }
-        return create(entryType, postedAt, accountingDate, lines);
     }
 
     private static JournalEntryEntity create(
