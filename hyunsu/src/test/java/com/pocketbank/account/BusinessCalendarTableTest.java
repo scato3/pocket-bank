@@ -95,14 +95,18 @@ class BusinessCalendarTableTest {
     }
 
     @Test
-    void 앱_계정은_휴일과_현재_영업일을_읽기만_한다() {
+    void 앱_계정은_휴일을_읽기만_하고_현재_영업일은_날짜만_바꿀_수_있다() {
         assertThat(privilege("has_table_privilege('pocketbank_app', 'holidays', 'SELECT')"))
                 .isTrue();
         assertThat(privilege("has_table_privilege('pocketbank_app', 'business_day', 'SELECT')"))
                 .isTrue();
         assertThat(privilege("has_any_column_privilege('pocketbank_app', 'holidays', 'INSERT, UPDATE')"))
                 .isFalse();
-        assertThat(privilege("has_any_column_privilege('pocketbank_app', 'business_day', 'INSERT, UPDATE')"))
+        assertThat(privilege("has_column_privilege('pocketbank_app', 'business_day', 'business_date', 'UPDATE')"))
+                .isTrue();
+        assertThat(privilege("has_column_privilege('pocketbank_app', 'business_day', 'id', 'UPDATE')"))
+                .isFalse();
+        assertThat(privilege("has_any_column_privilege('pocketbank_app', 'business_day', 'INSERT')"))
                 .isFalse();
         assertThat(privilege("has_table_privilege('pocketbank_app', 'holidays', 'DELETE, TRUNCATE')"))
                 .isFalse();
