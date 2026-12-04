@@ -15,7 +15,7 @@ import org.testcontainers.utility.MountableFile;
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
-    // 트리거·제약 테스트는 소유자로 접속한다. 앱 계정은 권한(42501)에서 먼저 막혀 트리거까지 가지 않는다
+    // 제약 테스트는 소유자로 접속한다. 앱 계정은 권한(42501)에서 먼저 막혀 제약까지 가지 않는다
     public static final String CONNECT_AS_OWNER = "pocketbank.test.connect-as-owner=true";
 
     public static final String APP_USER = "pocketbank_app";
@@ -42,7 +42,7 @@ public class TestcontainersConfiguration {
         return POSTGRES.getJdbcUrl();
     }
 
-    // 앱 계정에 권한이 없는 테스트 정리(원장 삭제, 트리거 끄기)용 소유자 접속
+    // 앱 계정에 권한이 없는 테스트 정리(원장 삭제)용 소유자 접속
     public static DataSource ownerDataSource() {
         return new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
     }

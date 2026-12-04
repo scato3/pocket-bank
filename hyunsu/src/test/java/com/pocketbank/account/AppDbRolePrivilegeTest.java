@@ -17,7 +17,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 앱 계정(pocketbank_app)으로 직접 로그인해 superuser 가 아니고 원장을 고치거나 지울 권한이 없는지 본다(트리거는 superuser 가 끌 수 있다)
+// 앱 계정(pocketbank_app)으로 직접 로그인해 superuser 가 아니고 원장을 고치거나 지울 권한이 없는지 본다
 // PostgreSQL 은 실패한 문장 뒤 같은 트랜잭션의 문장을 모두 거부해, 확인마다 새 커넥션을 열고 끝에 롤백한다
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
@@ -83,6 +83,7 @@ class AppDbRolePrivilegeTest {
                 "TRUNCATE journal_lines",
                 "UPDATE journal_entries SET posted_at = now()",
                 "DELETE FROM journal_entries",
+                "TRUNCATE journal_entries",
                 "DELETE FROM accounts",
                 "UPDATE accounts SET account_number = 'X'",
                 "UPDATE accounts SET opened_at = now()",
@@ -92,8 +93,8 @@ class AppDbRolePrivilegeTest {
                 "UPDATE idempotency_records SET request_hash = 'x'",
                 "DELETE FROM idempotency_records"
             })
-    void 앱_계정은_원장을_고치거나_지우거나_트리거를_끌_수_없다(String sql) {
-        // 트리거보다 먼저 권한에서 막힌다(42501 insufficient_privilege)
+    void 앱_계정은_원장을_고치거나_지울_수_없다(String sql) {
+        // 42501 insufficient_privilege
         assertThatThrownBy(() -> {
                     try (Connection app = appConnection();
                             Statement statement = app.createStatement()) {

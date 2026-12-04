@@ -42,11 +42,6 @@ class JournalEntryRepositoryTest {
 
     @BeforeEach
     void 계좌_준비() {
-        // 전표의 회계일은 현재 영업일이어야 한다(DB 트리거). 테스트 트랜잭션이 롤백돼 남지 않는다
-        entityManager
-                .createNativeQuery("UPDATE business_day SET business_date = :day")
-                .setParameter("day", DAY)
-                .executeUpdate();
         // AccountEntity 는 id 를 내보내지 않아 SQL 로 만든다
         accountId = ((Number) entityManager
                         .createNativeQuery("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
@@ -101,7 +96,6 @@ class JournalEntryRepositoryTest {
     @ParameterizedTest
     @EnumSource(JournalEntryEntity.EntryType.class)
     void 코드의_전표_종류는_모두_DB가_허용한다(JournalEntryEntity.EntryType type) {
-        // 줄 없는 전표라 커밋하면 V4 트리거가 거부하지만, 이 테스트는 롤백해 트리거가 돌지 않는다
         // 역분개는 원전표를 가리켜야 해서 원전표를 하나 만들어 가리킨다
         Long reversalOf = type == JournalEntryEntity.EntryType.REVERSAL ? insertDepositEntry() : null;
         int inserted = entityManager

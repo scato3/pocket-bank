@@ -113,31 +113,6 @@ class BusinessCalendarTest {
         assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isTrue();
     }
 
-    // 앱 밖에서 SQL 로 전표를 넣어도 DB 트리거가 영업일을 잠가, 넣은 트랜잭션이 끝날 때까지 전환이 기다린다
-    @Test
-    void SQL로_전표를_넣은_거래가_끝나기_전에는_영업일_전환이_기다린다() throws Exception {
-        CompletableFuture<Integer> insertPid = new CompletableFuture<>();
-        CountDownLatch finish = new CountDownLatch(1);
-        CompletableFuture<Void> insert = CompletableFuture.runAsync(
-                () -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                    jdbcClient
-                            .sql("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
-                                    + " VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day))")
-                            .update();
-                    insertPid.complete(backendPid());
-                    awaitLatch(finish);
-                    status.setRollbackOnly();
-                }));
-        int pid = insertPid.get(10, TimeUnit.SECONDS);
-
-        CompletableFuture<Boolean> switchUpdate = CompletableFuture.supplyAsync(this::switchToNextDayAndRollBack);
-        awaitBlockedBy(pid);
-
-        finish.countDown();
-        insert.get(10, TimeUnit.SECONDS);
-        assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isTrue();
-    }
-
     // 공유 잠금이 늘 하나 이상 걸려 있어도, 기다리던 전환 UPDATE 가 잠금 대기 상한(lock_timeout 3초) 안에 잡는지 본다
     @Test
     void 거래가_끊이지_않고_겹쳐도_전환은_잠금_대기_상한_안에_끝난다() throws Exception {

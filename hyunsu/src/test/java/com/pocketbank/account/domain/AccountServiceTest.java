@@ -285,7 +285,6 @@ class AccountServiceTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 트랜잭션_밖에서_출금하면_잔액과_원장이_함께_커밋되고_대사가_맞는다() {
-        // 커밋해야 V4 차대 트리거가 돈다
         String accountNumber = openCommitted();
         deposit(accountService, accountNumber, "1000");
         accountService.withdraw(newKey(), accountNumber, new BigDecimal("300"));
@@ -697,7 +696,6 @@ class AccountServiceTest {
     }
 
     // 지난 이체를 원하는 시각으로 원장에만 넣는다. 잔액을 바꾸지 않아 이체할 돈을 따로 입금하지 않아도 된다
-    // 차대가 맞는 전표라 V4 트리거도 통과한다(테스트 트랜잭션이 롤백돼 커밋 검사는 돌지 않는다)
     private void insertTransfer(String from, String to, String amount, String postedAt) {
         entityManager.flush();
         long entryId = jdbcClient

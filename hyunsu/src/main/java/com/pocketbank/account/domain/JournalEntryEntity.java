@@ -128,7 +128,7 @@ class JournalEntryEntity {
         return entry;
     }
 
-    // DB 트리거도 커밋 때 같은 규칙(차변 합계 = 대변 합계)을 본다. 여기서 먼저 막는다
+    // DB 는 차대를 검사하지 않는다. 모든 전표가 create() 를 거쳐 여기를 지난다
     private static void requireBalanced(List<Line> lines) {
         if (lines == null || lines.isEmpty()) {
             throw new IllegalArgumentException("journal entry must have lines");
@@ -221,7 +221,7 @@ class JournalEntryEntity {
         REVERSAL
     }
 
-    // ck_journal_entries_status 와 같은 값. 원장에서 허용하는 UPDATE 는 POSTED → REVERSED 하나다(DB 트리거)
+    // ck_journal_entries_status 와 같은 값. 원장에서 허용하는 UPDATE 는 POSTED → REVERSED 하나다(reverse())
     enum Status {
         POSTED,
         REVERSED

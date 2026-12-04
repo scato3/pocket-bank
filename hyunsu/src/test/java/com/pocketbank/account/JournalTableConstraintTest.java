@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestcontainersConfiguration;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,8 +18,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @JdbcTest(properties = TestcontainersConfiguration.CONNECT_AS_OWNER)
 @Import(TestcontainersConfiguration.class)
 class JournalTableConstraintTest {
-
-    private static final String BALANCE_TRIGGERS = "ck_journal_entry_balanced_lines, ck_journal_entry_balanced_entries";
 
     @Autowired
     JdbcClient jdbcClient;
@@ -136,111 +133,6 @@ class JournalTableConstraintTest {
                 "fk_journal_lines_account", () -> insertLine(entryId, "CUSTOMER_DEPOSIT", -1L, "CREDIT", "1000"));
     }
 
-    // 차대 일치는 커밋 직전에 검사하는데(지연 제약) 테스트 트랜잭션은 롤백되므로 검사 시점을 지금으로 당긴다
-    @Test
-    void 차변과_대변_합계가_같은_전표는_차대_검사를_통과한다() {
-        insertLine(entryId, "CASH", null, "DEBIT", "1000");
-        insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "1000");
-
-        checkDeferredConstraintsNow();
-    }
-
-    @Test
-    void 차변과_대변_합계가_다른_전표는_DB가_거부한다() {
-        insertLine(entryId, "CASH", null, "DEBIT", "1000");
-        insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "900");
-
-        assertViolates("ck_journal_entry_balanced", this::checkDeferredConstraintsNow);
-    }
-
-    @Test
-    void 한쪽_줄만_있는_전표는_DB가_거부한다() {
-        insertLine(entryId, "CASH", null, "DEBIT", "1000");
-
-        assertViolates("ck_journal_entry_balanced", this::checkDeferredConstraintsNow);
-    }
-
-    @Test
-    void 줄이_없는_전표_헤더는_DB가_거부한다() {
-        assertViolates("ck_journal_entry_balanced", this::checkDeferredConstraintsNow);
-    }
-
-    @Test
-    void 원장_줄은_고칠_수_없다() {
-        insertBalancedLines();
-
-        assertAppendOnly(() -> jdbcClient
-                .sql("UPDATE journal_lines SET amount = 900 WHERE journal_entry_id = :id AND side = 'CREDIT'")
-                .param("id", entryId)
-                .update());
-    }
-
-    @Test
-    void 원장_줄은_지울_수_없다() {
-        insertBalancedLines();
-
-        assertAppendOnly(() -> jdbcClient
-                .sql("DELETE FROM journal_lines WHERE journal_entry_id = :id")
-                .param("id", entryId)
-                .update());
-    }
-
-    @Test
-    void 전표는_지울_수_없다() {
-        insertBalancedLines();
-
-        assertAppendOnly(() -> jdbcClient
-                .sql("DELETE FROM journal_entries WHERE id = :id")
-                .param("id", entryId)
-                .update());
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"posted_at = posted_at - INTERVAL '1 day'", "entry_type = 'WITHDRAWAL'"})
-    void 전표의_종류와_시각은_고칠_수_없다(String change) {
-        insertBalancedLines();
-
-        assertAppendOnly(() -> jdbcClient
-                .sql("UPDATE journal_entries SET " + change + " WHERE id = :id")
-                .param("id", entryId)
-                .update());
-    }
-
-    // journal_entries 를 비우는 경우는 JournalCommitTest 에 둔다. 여기서는 @BeforeEach 전표의 지연 트리거 때문에 다른 이유로 실패한다
-    @Test
-    void 원장_줄은_통째로_비울_수_없다() {
-        assertAppendOnly(() -> jdbcClient.sql("TRUNCATE journal_lines").update());
-    }
-
-    @Test
-    void 전표는_정상에서_취소됨으로만_바꿀_수_있다() {
-        insertBalancedLines();
-
-        setStatus(entryId, "REVERSED");
-
-        assertThat(statusOf(entryId)).isEqualTo("REVERSED");
-        assertAppendOnly(() -> setStatus(entryId, "POSTED"));
-    }
-
-    @Test
-    void 취소됨으로_바꾸면서_다른_컬럼도_바꿀_수는_없다() {
-        insertBalancedLines();
-
-        assertAppendOnly(() -> jdbcClient
-                .sql("UPDATE journal_entries SET status = 'REVERSED', posted_at = posted_at + INTERVAL '1 second'"
-                        + " WHERE id = :id")
-                .param("id", entryId)
-                .update());
-    }
-
-    @Test
-    void 이미_취소된_전표를_다시_바꿀_수_없다() {
-        insertBalancedLines();
-        setStatus(entryId, "REVERSED");
-
-        assertAppendOnly(() -> setStatus(entryId, "REVERSED"));
-    }
-
     @Test
     void 새_전표는_정상_상태로_저장된다() {
         insertBalancedLines();
@@ -280,7 +172,6 @@ class JournalTableConstraintTest {
         insertLine(entryId, "CUSTOMER_DEPOSIT", accountId, "CREDIT", "1000");
     }
 
-    // 줄 없는 전표라 커밋하면 차대 검사에 걸리지만, 테스트 트랜잭션이 롤백돼 검사가 돌지 않는다
     private long insertEntry(String entryType, Long reversalOf) {
         return jdbcClient
                 .sql(
@@ -306,17 +197,6 @@ class JournalTableConstraintTest {
                 .param("id", id)
                 .query(String.class)
                 .single();
-    }
-
-    private static void assertAppendOnly(ThrowingCallable change) {
-        assertViolates("journal_append_only", change);
-    }
-
-    // IMMEDIATE 는 트랜잭션이 끝날 때까지 남아 이후 문장을 하나씩 검사한다. 검사 뒤 DEFERRED 로 돌려 운영과 같게 둔다
-    // ALL 대신 이름을 쓴다. ALL DEFERRED 는 원래 즉시 검사하는 다른 지연 가능 제약까지 미룬다
-    private void checkDeferredConstraintsNow() {
-        jdbcClient.sql("SET CONSTRAINTS " + BALANCE_TRIGGERS + " IMMEDIATE").update();
-        jdbcClient.sql("SET CONSTRAINTS " + BALANCE_TRIGGERS + " DEFERRED").update();
     }
 
     private void insertLedgerAccount(String code, String accountType, String normalSide) {

@@ -21,8 +21,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 시산표는 DB 의 모든 전표를 본다. 다른 데이터는 차대 트리거를 거쳐 들어와 균형이 맞으므로 차액과 불균형 전표를 정확히 본다
-// 차대가 틀린 전표는 트리거가 막아서, 소유자 세션에서 트리거를 끄고 커밋한다. 다른 테스트에 남지 않게 테스트마다 지운다
+// 시산표는 DB 의 모든 전표를 본다. 다른 데이터는 엔티티가 차대를 맞춰 넣으므로 차액과 불균형 전표를 정확히 본다
+// 차대가 틀린 전표는 엔티티로 만들 수 없어 소유자 세션에서 SQL 로 넣고 커밋한다. 다른 테스트에 남지 않게 테스트마다 지운다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 class TrialBalanceTest {
@@ -43,7 +43,7 @@ class TrialBalanceTest {
         if (injectedEntryIds.isEmpty()) {
             return;
         }
-        asOwnerBypassingTriggers(owner -> {
+        asOwner(owner -> {
             owner.sql("DELETE FROM journal_lines WHERE journal_entry_id IN (:ids)")
                     .param("ids", injectedEntryIds)
                     .update();
@@ -72,7 +72,7 @@ class TrialBalanceTest {
     }
 
     @Test
-    void 트리거를_우회한_차대_불일치_전표가_있으면_전체가_맞지_않고_그_전표를_찾는다() {
+    void 차대_불일치_전표가_있으면_전체가_맞지_않고_그_전표를_찾는다() {
         long entryId = injectEntry("DEBIT");
 
         TrialBalance.Sheet sheet = trialBalance.compute();
@@ -101,17 +101,16 @@ class TrialBalanceTest {
     // 현금 100원 한 줄짜리 전표(차대가 맞지 않는다)
     private long injectEntry(String side) {
         long entryId = injectEntryWithoutLines();
-        asOwnerBypassingTriggers(
-                owner -> owner.sql("INSERT INTO journal_lines (journal_entry_id, ledger_account, side, amount)"
-                                + " VALUES (:entry, 'CASH', :side, 100)")
-                        .param("entry", entryId)
-                        .param("side", side)
-                        .update());
+        asOwner(owner -> owner.sql("INSERT INTO journal_lines (journal_entry_id, ledger_account, side, amount)"
+                        + " VALUES (:entry, 'CASH', :side, 100)")
+                .param("entry", entryId)
+                .param("side", side)
+                .update());
         return entryId;
     }
 
     private long injectEntryWithoutLines() {
-        long entryId = asOwnerBypassingTriggers(owner -> owner.sql(
+        long entryId = asOwner(owner -> owner.sql(
                         "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day)) RETURNING id")
                 .query(Long.class)
                 .single());
@@ -119,13 +118,11 @@ class TrialBalanceTest {
         return entryId;
     }
 
-    private static <T> T asOwnerBypassingTriggers(Function<JdbcClient, T> work) {
+    private static <T> T asOwner(Function<JdbcClient, T> work) {
         DataSource owner = TestcontainersConfiguration.ownerDataSource();
         JdbcClient jdbcClient = JdbcClient.create(owner);
-        return new TransactionTemplate(new DataSourceTransactionManager(owner)).execute(status -> {
-            jdbcClient.sql("SET LOCAL session_replication_role = replica").update();
-            return work.apply(jdbcClient);
-        });
+        return new TransactionTemplate(new DataSourceTransactionManager(owner))
+                .execute(status -> work.apply(jdbcClient));
     }
 
     private static Row diff(TrialBalance.Sheet before, TrialBalance.Sheet after, String ledgerAccount) {

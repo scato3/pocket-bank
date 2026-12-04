@@ -73,7 +73,7 @@ class ReconciliationJobTest {
         verify(errorReporter, never()).reportUnbalancedJournalEntries(anyInt());
     }
 
-    // 불균형 전표는 트리거가 막아 DB 에 만들기 어렵다. 시산표 쿼리 자체는 TrialBalanceTest 가 본다
+    // 시산표 쿼리 자체는 TrialBalanceTest 가 본다
     @Test
     void 시산표가_맞지_않으면_불균형_전표_건수를_알리고_로그에는_전표_id만_남긴다(CapturedOutput output) {
         TrialBalance unbalanced = mock(TrialBalance.class);

@@ -20,8 +20,6 @@ public final class TestAccounts {
         DataSource owner = TestcontainersConfiguration.ownerDataSource();
         JdbcClient jdbcClient = JdbcClient.create(owner);
         new TransactionTemplate(new DataSourceTransactionManager(owner)).executeWithoutResult(status -> {
-            // 원장은 추가 전용 트리거가 막으므로 이 트랜잭션 안에서만 트리거를 끈다(superuser 만 가능). 외래 키 검사도 함께 꺼진다
-            jdbcClient.sql("SET LOCAL session_replication_role = replica").update();
             List<Long> entryIds = jdbcClient
                     .sql("SELECT DISTINCT journal_entry_id FROM journal_lines WHERE account_id ="
                             + " (SELECT id FROM accounts WHERE account_number = :no)")
@@ -47,8 +45,6 @@ public final class TestAccounts {
                         .param("ids", entryIds)
                         .update();
             }
-            // 계좌는 origin 으로 되돌린 뒤 지운다. replica 에서 지우면 외래 키가 꺼져 남은 원장 줄이 고아로 남는다
-            jdbcClient.sql("SET LOCAL session_replication_role = origin").update();
             jdbcClient
                     .sql("DELETE FROM accounts WHERE account_number = :no")
                     .param("no", accountNumber)
