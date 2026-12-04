@@ -37,7 +37,7 @@ class JournalTableConstraintTest {
                 .single();
         entryId = jdbcClient
                 .sql(
-                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day)) RETURNING id")
                 .query(Long.class)
                 .single();
     }
@@ -121,7 +121,7 @@ class JournalTableConstraintTest {
     void 정의되지_않은_전표_종류는_DB가_거부한다() {
         assertViolates("ck_journal_entries_entry_type", () -> jdbcClient
                 .sql(
-                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSITT', now(), CURRENT_DATE)")
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSITT', now(), (SELECT business_date FROM business_day))")
                 .update());
     }
 
@@ -284,7 +284,7 @@ class JournalTableConstraintTest {
     private long insertEntry(String entryType, Long reversalOf) {
         return jdbcClient
                 .sql(
-                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date, reversal_of) VALUES (:type, now(), CURRENT_DATE, :of)"
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date, reversal_of) VALUES (:type, now(), (SELECT business_date FROM business_day), :of)"
                                 + " RETURNING id")
                 .param("type", entryType)
                 .param("of", reversalOf)

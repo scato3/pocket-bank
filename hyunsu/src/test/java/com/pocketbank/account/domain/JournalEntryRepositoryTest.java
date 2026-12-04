@@ -42,6 +42,11 @@ class JournalEntryRepositoryTest {
 
     @BeforeEach
     void 계좌_준비() {
+        // 전표의 회계일은 현재 영업일이어야 한다(DB 트리거). 테스트 트랜잭션이 롤백돼 남지 않는다
+        entityManager
+                .createNativeQuery("UPDATE business_day SET business_date = :day")
+                .setParameter("day", DAY)
+                .executeUpdate();
         // AccountEntity 는 id 를 내보내지 않아 SQL 로 만든다
         accountId = ((Number) entityManager
                         .createNativeQuery("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
@@ -101,7 +106,7 @@ class JournalEntryRepositoryTest {
         Long reversalOf = type == JournalEntryEntity.EntryType.REVERSAL ? insertDepositEntry() : null;
         int inserted = entityManager
                 .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, accounting_date, reversal_of)"
-                        + " VALUES (:type, now(), CURRENT_DATE, :reversalOf)")
+                        + " VALUES (:type, now(), (SELECT business_date FROM business_day), :reversalOf)")
                 .setParameter("type", type.name())
                 .setParameter("reversalOf", reversalOf)
                 .executeUpdate();
@@ -114,7 +119,7 @@ class JournalEntryRepositoryTest {
     void 코드의_전표_상태는_모두_DB가_허용한다(JournalEntryEntity.Status status) {
         int inserted = entityManager
                 .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, accounting_date, status)"
-                        + " VALUES ('DEPOSIT', now(), CURRENT_DATE, :status)")
+                        + " VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day), :status)")
                 .setParameter("status", status.name())
                 .executeUpdate();
 
@@ -124,7 +129,7 @@ class JournalEntryRepositoryTest {
     private long insertDepositEntry() {
         return ((Number) entityManager
                         .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
-                                + " VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")
+                                + " VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day)) RETURNING id")
                         .getSingleResult())
                 .longValue();
     }

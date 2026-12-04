@@ -37,7 +37,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 class JournalCommitTest {
 
     private static final Instant NOW = Instant.parse("2026-11-25T01:02:03.123456789Z");
-    private static final LocalDate DAY = LocalDate.of(2026, 11, 25);
 
     @Autowired
     JournalEntryRepository journalEntryRepository;
@@ -69,8 +68,9 @@ class JournalCommitTest {
                 "ck_journal_entry_balanced",
                 () -> transaction.executeWithoutResult(status -> {
                     long unbalancedEntryId = jdbcClient
-                            .sql("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
-                                    + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ), CURRENT_DATE) RETURNING id")
+                            .sql(
+                                    "INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
+                                            + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ), (SELECT business_date FROM business_day)) RETURNING id")
                             .param("at", marker)
                             .query(Long.class)
                             .single();
@@ -93,6 +93,10 @@ class JournalCommitTest {
         String accountNumber = "T-0000000202";
         // 트리거가 망가져 커밋이 성공하면 데이터가 남으므로 그때를 위해 지운다
         committedAccounts.add(accountNumber);
+        LocalDate businessDate = jdbcClient
+                .sql("SELECT business_date FROM business_day")
+                .query(LocalDate.class)
+                .single();
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
                     long newAccountId = ((Number) entityManager
                                     .createNativeQuery(
@@ -102,7 +106,7 @@ class JournalCommitTest {
                                     .getSingleResult())
                             .longValue();
                     JournalEntryEntity saved = journalEntryRepository.save(
-                            JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW, DAY));
+                            JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW, businessDate));
                     entityManager.flush();
                     entityManager
                             .createNativeQuery(
@@ -113,9 +117,11 @@ class JournalCommitTest {
                 }))
                 // 위반은 flush 가 아니라 커밋 때 터진다. Spring 은 커밋 실패도 DataIntegrityViolationException 으로 바꾼다
                 .isInstanceOf(DataIntegrityViolationException.class)
+                // 회계일 트리거(V20)도 같은 23514 라 트리거 이름까지 본다
                 .satisfies(e -> assertThat(NestedExceptionUtils.getMostSpecificCause(e))
                         .isInstanceOfSatisfying(SQLException.class, sql -> assertThat(sql.getSQLState())
-                                .isEqualTo("23514"))); // check_violation. V4 가 내는 오류 코드
+                                .isEqualTo("23514")) // check_violation. V4 가 내는 오류 코드
+                        .hasMessageContaining("ck_journal_entry_balanced"));
 
         assertThat(TestAccounts.count(jdbcClient, accountNumber)).isZero();
     }

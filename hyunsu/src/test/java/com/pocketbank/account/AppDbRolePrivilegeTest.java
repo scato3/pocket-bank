@@ -58,7 +58,7 @@ class AppDbRolePrivilegeTest {
             // currval 로 읽으면 시퀀스 권한이 따로 필요해, 앱(JPA IDENTITY)처럼 RETURNING 으로 번호를 받는다
             long entryId;
             try (ResultSet inserted = statement.executeQuery(
-                    "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")) {
+                    "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day)) RETURNING id")) {
                 inserted.next();
                 entryId = inserted.getLong(1);
             }

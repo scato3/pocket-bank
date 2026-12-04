@@ -695,8 +695,9 @@ class AccountServiceTest {
     private void insertTransfer(String from, String to, String amount, String postedAt) {
         entityManager.flush();
         long entryId = jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
-                        + " VALUES ('TRANSFER', CAST(:at AS TIMESTAMPTZ), CURRENT_DATE) RETURNING id")
+                .sql(
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
+                                + " VALUES ('TRANSFER', CAST(:at AS TIMESTAMPTZ), (SELECT business_date FROM business_day)) RETURNING id")
                 .param("at", postedAt)
                 .query(Long.class)
                 .single();

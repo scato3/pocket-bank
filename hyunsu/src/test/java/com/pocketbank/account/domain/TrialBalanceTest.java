@@ -112,7 +112,7 @@ class TrialBalanceTest {
 
     private long injectEntryWithoutLines() {
         long entryId = asOwnerBypassingTriggers(owner -> owner.sql(
-                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), (SELECT business_date FROM business_day)) RETURNING id")
                 .query(Long.class)
                 .single());
         injectedEntryIds.add(entryId);

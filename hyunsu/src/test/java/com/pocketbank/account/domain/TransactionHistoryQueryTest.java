@@ -183,7 +183,10 @@ class TransactionHistoryQueryTest {
                 .createQuery("SELECT e FROM JournalEntryEntity e ORDER BY e.id DESC", JournalEntryEntity.class)
                 .setMaxResults(1)
                 .getSingleResult();
-        journalEntryRepository.save(latest.reverse(Instant.now(), LocalDate.now(DailyTransferLimit.BANK_ZONE)));
+        LocalDate businessDate = (LocalDate) entityManager
+                .createNativeQuery("SELECT business_date FROM business_day", LocalDate.class)
+                .getSingleResult();
+        journalEntryRepository.save(latest.reverse(Instant.now(), businessDate));
         entityManager.flush();
     }
 
