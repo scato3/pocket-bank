@@ -10,7 +10,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +28,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 실제로 커밋하는 트랜잭션 둘을 겹친다. 전환 UPDATE 는 같은 값으로 바꿔 다른 테스트에 흔적을 남기지 않는다
+// 실제로 커밋하는 트랜잭션을 겹친다. 전환은 실제 advanceTo 를 부르고 롤백해 다른 테스트에 흔적을 남기지 않는다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -78,15 +82,13 @@ class BusinessCalendarTest {
                 .as("다른 거래도 영업일을 읽는다")
                 .isNotNull();
 
-        CompletableFuture<Integer> switchUpdate = CompletableFuture.supplyAsync(() -> inTransaction(() -> jdbcClient
-                .sql("UPDATE business_day SET business_date = business_date")
-                .update()));
+        CompletableFuture<Boolean> switchUpdate = CompletableFuture.supplyAsync(this::switchToNextDayAndRollBack);
         awaitBlockedBy(pid);
         assertThat(switchUpdate).isNotDone();
 
         finish.countDown();
         reader.get(10, TimeUnit.SECONDS);
-        assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test
@@ -103,14 +105,74 @@ class BusinessCalendarTest {
         }));
         int pid = depositPid.get(10, TimeUnit.SECONDS);
 
-        CompletableFuture<Integer> switchUpdate = CompletableFuture.supplyAsync(() -> inTransaction(() -> jdbcClient
-                .sql("UPDATE business_day SET business_date = business_date")
-                .update()));
+        CompletableFuture<Boolean> switchUpdate = CompletableFuture.supplyAsync(this::switchToNextDayAndRollBack);
         awaitBlockedBy(pid);
 
         finish.countDown();
         deposit.get(10, TimeUnit.SECONDS);
-        assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isTrue();
+    }
+
+    // 공유 잠금이 늘 하나 이상 걸려 있어도, 기다리던 전환 UPDATE 가 잠금 대기 상한(lock_timeout 3초) 안에 잡는지 본다
+    @Test
+    void 거래가_끊이지_않고_겹쳐도_전환은_잠금_대기_상한_안에_끝난다() throws Exception {
+        AtomicBoolean running = new AtomicBoolean(true);
+        List<AtomicInteger> rounds = new ArrayList<>();
+        List<CompletableFuture<Void>> readers = new ArrayList<>();
+        // 공용 풀은 코어 수에 따라 동시에 4개가 돌지 않을 수 있어 전용 풀을 쓴다
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        for (int i = 0; i < 4; i++) {
+            long offset = i * 75L;
+            AtomicInteger count = new AtomicInteger();
+            rounds.add(count);
+            readers.add(CompletableFuture.runAsync(
+                    () -> {
+                        pause(offset);
+                        while (running.get()) {
+                            inTransaction(() -> {
+                                businessCalendar.lockCurrentBusinessDate();
+                                pause(300);
+                                return null;
+                            });
+                            count.incrementAndGet();
+                        }
+                    },
+                    pool));
+        }
+        pause(500);
+
+        long started = System.nanoTime();
+        boolean switched = switchToNextDayAndRollBack();
+        Duration waited = Duration.ofNanos(System.nanoTime() - started);
+
+        running.set(false);
+        CompletableFuture.allOf(readers.toArray(CompletableFuture[]::new)).get(10, TimeUnit.SECONDS);
+        pool.shutdown();
+        assertThat(rounds).as("네 거래가 모두 여러 번 돌며 겹쳤다").allSatisfy(count -> assertThat(count.get())
+                .isGreaterThanOrEqualTo(2));
+        assertThat(switched).isTrue();
+        assertThat(waited).isLessThan(Duration.ofSeconds(3));
+    }
+
+    private static void pause(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private boolean switchToNextDayAndRollBack() {
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            LocalDate current = jdbcClient
+                    .sql("SELECT business_date FROM business_day")
+                    .query(LocalDate.class)
+                    .single();
+            boolean moved = businessCalendar.advanceTo(current.plusDays(1));
+            status.setRollbackOnly();
+            return moved;
+        });
     }
 
     private <T> T inTransaction(Supplier<T> work) {

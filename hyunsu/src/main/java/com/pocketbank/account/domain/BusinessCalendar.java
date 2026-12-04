@@ -4,8 +4,8 @@ import java.time.LocalDate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-// 은행 영업일(business_day)
-// SQL 인 이유: business_day 는 엔티티가 없는 한 행짜리 테이블이다
+// 은행 영업일(business_day)과 휴일(holidays)
+// SQL 인 이유: 둘 다 엔티티가 없는 설정성 테이블이다
 @Component
 class BusinessCalendar {
 
@@ -24,5 +24,35 @@ class BusinessCalendar {
                 .sql("SELECT business_date FROM business_day FOR SHARE")
                 .query(LocalDate.class)
                 .single();
+    }
+
+    // date 를 포함해 그 뒤 첫 영업일. 주말은 요일로, 평일 휴일은 holidays 로 본다
+    LocalDate firstBusinessDayOnOrAfter(LocalDate date) {
+        return jdbcClient.sql("""
+                        SELECT MIN(d)
+                          FROM (SELECT CAST(:date AS DATE) + i AS d FROM generate_series(0, 30) AS i) AS days
+                         WHERE EXTRACT(ISODOW FROM d) < 6
+                           AND d NOT IN (SELECT holiday_date FROM holidays)
+                        """).param("date", date).query(LocalDate.class).single();
+    }
+
+    // 현재 영업일을 target 으로 옮긴다. 앞으로만 가서 몇 번 불러도 같고, 이미 넘어간 영업일을 되돌리지 않는다
+    // 함정: 행 UPDATE 만 하면 공유 잠금(FOR SHARE)이 끊이지 않을 때 끝내 잠금을 못 얻는다. 새 공유 잠금이 기다리는 UPDATE 를
+    // 건너뛰어 합류하기 때문이다. 테이블 잠금은 순서대로 줄을 서 새 거래가 전환 뒤에 선다
+    // 이미 넘어갔으면 잠그지 않고 끝낸다. 테이블 잠금 동안 새 거래가 줄을 서므로 바꿀 때만 잡는다
+    boolean advanceTo(LocalDate target) {
+        LocalDate current = jdbcClient
+                .sql("SELECT business_date FROM business_day")
+                .query(LocalDate.class)
+                .single();
+        if (!current.isBefore(target)) {
+            return false;
+        }
+        jdbcClient.sql("LOCK TABLE business_day IN EXCLUSIVE MODE").update();
+        return jdbcClient
+                        .sql("UPDATE business_day SET business_date = :target WHERE business_date < :target")
+                        .param("target", target)
+                        .update()
+                == 1;
     }
 }
