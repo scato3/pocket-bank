@@ -3,12 +3,16 @@ package com.pocketbank.account.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.pocketbank.TestAccounts;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +39,16 @@ class BusinessCalendarTest {
 
     @Autowired
     JdbcClient jdbcClient;
+
+    @Autowired
+    AccountService accountService;
+
+    final List<String> accounts = new ArrayList<>();
+
+    @AfterEach
+    void 커밋된_계좌_지우기() {
+        TestAccounts.deleteAll(accounts);
+    }
 
     @Test
     void 현재_영업일을_돌려준다() {
@@ -72,6 +86,30 @@ class BusinessCalendarTest {
 
         finish.countDown();
         reader.get(10, TimeUnit.SECONDS);
+        assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+    }
+
+    @Test
+    void 입금_거래가_커밋되기_전에는_영업일_전환이_기다린다() throws Exception {
+        String account = AccountFixtures.open(accountService);
+        accounts.add(account);
+        CompletableFuture<Integer> depositPid = new CompletableFuture<>();
+        CountDownLatch finish = new CountDownLatch(1);
+        CompletableFuture<Void> deposit = CompletableFuture.runAsync(() -> inTransaction(() -> {
+            AccountFixtures.deposit(accountService, account, "1000");
+            depositPid.complete(backendPid());
+            awaitLatch(finish);
+            return null;
+        }));
+        int pid = depositPid.get(10, TimeUnit.SECONDS);
+
+        CompletableFuture<Integer> switchUpdate = CompletableFuture.supplyAsync(() -> inTransaction(() -> jdbcClient
+                .sql("UPDATE business_day SET business_date = business_date")
+                .update()));
+        awaitBlockedBy(pid);
+
+        finish.countDown();
+        deposit.get(10, TimeUnit.SECONDS);
         assertThat(switchUpdate.get(10, TimeUnit.SECONDS)).isEqualTo(1);
     }
 

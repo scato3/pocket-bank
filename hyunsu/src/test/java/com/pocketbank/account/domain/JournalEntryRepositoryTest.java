@@ -10,6 +10,7 @@ import jakarta.persistence.EntityManager;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +27,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class JournalEntryRepositoryTest {
 
     private static final Instant NOW = Instant.parse("2026-11-25T01:02:03.123456789Z");
+    private static final LocalDate DAY = LocalDate.of(2026, 11, 25);
 
     @Autowired
     JournalEntryRepository journalEntryRepository;
@@ -50,10 +52,12 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 입금_전표를_저장하면_두_줄도_함께_저장된다() {
-        JournalEntryEntity found = saveAndReload(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
+        JournalEntryEntity found =
+                saveAndReload(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW, DAY));
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.DEPOSIT);
         assertThat(found.getPostedAt()).isEqualTo(Instant.parse("2026-11-25T01:02:03.123456Z"));
+        assertThat(found.getAccountingDate()).isEqualTo(DAY);
         assertThat(lines(found))
                 .containsExactly(
                         tuple(LedgerAccount.CASH, Side.DEBIT, null, "1000"),
@@ -62,7 +66,8 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 출금_전표도_저장하고_다시_읽을_수_있다() {
-        JournalEntryEntity found = saveAndReload(JournalEntryEntity.withdrawal(accountId, new BigDecimal("300"), NOW));
+        JournalEntryEntity found =
+                saveAndReload(JournalEntryEntity.withdrawal(accountId, new BigDecimal("300"), NOW, DAY));
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.WITHDRAWAL);
         assertThat(lines(found))
@@ -79,7 +84,7 @@ class JournalEntryRepositoryTest {
                         .getSingleResult())
                 .longValue();
         JournalEntryEntity found =
-                saveAndReload(JournalEntryEntity.transfer(accountId, toAccountId, new BigDecimal("300"), NOW));
+                saveAndReload(JournalEntryEntity.transfer(accountId, toAccountId, new BigDecimal("300"), NOW, DAY));
 
         assertThat(found.getEntryType()).isEqualTo(JournalEntryEntity.EntryType.TRANSFER);
         assertThat(lines(found))
@@ -160,7 +165,7 @@ class JournalEntryRepositoryTest {
 
     @Test
     void 거래번호는_저장하고_다시_읽어도_같고_SQL로_넣은_전표도_받는다() {
-        JournalEntryEntity saved = JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW);
+        JournalEntryEntity saved = JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW, DAY);
 
         assertThat(saveAndReload(saved).getPublicId()).isEqualTo(saved.getPublicId());
         long sqlEntryId = insertDepositEntry();
@@ -176,10 +181,10 @@ class JournalEntryRepositoryTest {
     void 원전표_취소_상태와_역분개_전표를_앱_계정_권한으로_저장한다() {
         // 앱 계정은 전표의 status 컬럼만 UPDATE 할 수 있다(V11). Hibernate UPDATE 에 다른 컬럼이 섞이면 flush 가 권한에서 실패한다
         JournalEntryEntity original =
-                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW));
+                journalEntryRepository.save(JournalEntryEntity.deposit(accountId, new BigDecimal("1000"), NOW, DAY));
         entityManager.flush();
 
-        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(NOW.plusSeconds(60)));
+        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(NOW.plusSeconds(60), DAY));
         entityManager.flush();
         entityManager.clear();
 

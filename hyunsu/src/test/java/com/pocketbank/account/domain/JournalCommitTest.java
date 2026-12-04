@@ -10,6 +10,7 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
@@ -36,6 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class JournalCommitTest {
 
     private static final Instant NOW = Instant.parse("2026-11-25T01:02:03.123456789Z");
+    private static final LocalDate DAY = LocalDate.of(2026, 11, 25);
 
     @Autowired
     JournalEntryRepository journalEntryRepository;
@@ -100,7 +102,7 @@ class JournalCommitTest {
                                     .getSingleResult())
                             .longValue();
                     JournalEntryEntity saved = journalEntryRepository.save(
-                            JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW));
+                            JournalEntryEntity.deposit(newAccountId, new BigDecimal("1000"), NOW, DAY));
                     entityManager.flush();
                     entityManager
                             .createNativeQuery(

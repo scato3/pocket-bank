@@ -31,6 +31,7 @@ public class AccountService {
     private final JournalEntryRepository journalEntryRepository;
     private final DailyTransferLimit dailyTransferLimit;
     private final IdempotencyStore idempotencyStore;
+    private final BusinessCalendar businessCalendar;
     private final Clock clock;
 
     public AccountService(
@@ -38,11 +39,13 @@ public class AccountService {
             JournalEntryRepository journalEntryRepository,
             DailyTransferLimit dailyTransferLimit,
             IdempotencyStore idempotencyStore,
+            BusinessCalendar businessCalendar,
             Clock clock) {
         this.accountRepository = accountRepository;
         this.journalEntryRepository = journalEntryRepository;
         this.dailyTransferLimit = dailyTransferLimit;
         this.idempotencyStore = idempotencyStore;
+        this.businessCalendar = businessCalendar;
         this.clock = clock;
     }
 
@@ -126,16 +129,18 @@ public class AccountService {
     private TransactionResult performDeposit(String accountNumber, BigDecimal amount) {
         AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.deposit(amount);
-        JournalEntryEntity entry =
-                journalEntryRepository.save(JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock)));
+        LocalDate accountingDate = businessCalendar.lockCurrentBusinessDate();
+        JournalEntryEntity entry = journalEntryRepository.save(
+                JournalEntryEntity.deposit(account.getId(), won, Instant.now(clock), accountingDate));
         return toTransactionResult(entry, null, account);
     }
 
     private TransactionResult performWithdrawal(String accountNumber, BigDecimal amount) {
         AccountEntity account = lockAccount(accountNumber);
         BigDecimal won = account.withdraw(amount);
-        JournalEntryEntity entry =
-                journalEntryRepository.save(JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock)));
+        LocalDate accountingDate = businessCalendar.lockCurrentBusinessDate();
+        JournalEntryEntity entry = journalEntryRepository.save(
+                JournalEntryEntity.withdrawal(account.getId(), won, Instant.now(clock), accountingDate));
         return toTransactionResult(entry, null, account);
     }
 
@@ -159,8 +164,9 @@ public class AccountService {
         // 한도는 보내는 계좌를 잠근 뒤 센다. 락 전에 세면 동시 이체가 같은 "오늘 보낸 합계"를 읽어 한도를 넘는다
         dailyTransferLimit.check(sender.getId(), won, postedAt);
         receiver.deposit(won);
+        LocalDate accountingDate = businessCalendar.lockCurrentBusinessDate();
         JournalEntryEntity entry = journalEntryRepository.save(
-                JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, postedAt));
+                JournalEntryEntity.transfer(sender.getId(), receiver.getId(), won, postedAt, accountingDate));
         return toTransactionResult(entry, null, sender);
     }
 
@@ -199,7 +205,8 @@ public class AccountService {
                 accounts.get(entry.getKey()).deposit(entry.getValue().getAmount());
             }
         }
-        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(postedAt));
+        LocalDate accountingDate = businessCalendar.lockCurrentBusinessDate();
+        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(postedAt, accountingDate));
         return toTransactionResult(reversal, original.getPublicId(), accounts.get(accountNumber));
     }
 

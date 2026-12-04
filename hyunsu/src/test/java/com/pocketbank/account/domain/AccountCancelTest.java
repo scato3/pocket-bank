@@ -14,6 +14,7 @@ import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -31,6 +32,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
     DailyTransferLimit.class,
     IdempotencyStore.class,
     LedgerReconciliation.class,
+    BusinessCalendar.class,
     AccountServiceTest.StepClockConfig.class
 })
 class AccountCancelTest {
@@ -73,6 +75,22 @@ class AccountCancelTest {
         assertThat(statusOf(depositId)).isEqualTo("REVERSED");
         assertThat(reversalLinesOf(depositId)).containsExactly("CASH:CREDIT:1000", "CUSTOMER_DEPOSIT:DEBIT:1000");
         assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, account));
+    }
+
+    @Test
+    void 역분개_전표는_취소한_때의_영업일을_회계일로_받고_원전표의_회계일은_그대로다() {
+        String account = openWith(accountService, "1000");
+        UUID depositId = lastTransactionOf(account);
+        LocalDate depositDay = accountingDateOf(depositId);
+        jdbcClient
+                .sql("UPDATE business_day SET business_date = DATE '2000-01-05'")
+                .update();
+
+        TransactionResult result = accountService.cancel(newKey(), account, depositId);
+        entityManager.flush();
+
+        assertThat(accountingDateOf(result.transactionId())).isEqualTo(LocalDate.of(2000, 1, 5));
+        assertThat(accountingDateOf(depositId)).isEqualTo(depositDay).isNotEqualTo(LocalDate.of(2000, 1, 5));
     }
 
     @Test
@@ -234,6 +252,14 @@ class AccountCancelTest {
                 () -> accountService.cancel(newKey(), account, depositId), ErrorCode.TRANSACTION_ALREADY_CANCELED);
         assertRejected(
                 () -> accountService.cancel(newKey(), account, reversalId), ErrorCode.TRANSACTION_NOT_CANCELABLE);
+    }
+
+    private LocalDate accountingDateOf(UUID transactionId) {
+        return jdbcClient
+                .sql("SELECT accounting_date FROM journal_entries WHERE public_id = :id")
+                .param("id", transactionId)
+                .query(LocalDate.class)
+                .single();
     }
 
     private UUID lastTransactionOf(String accountNumber) {

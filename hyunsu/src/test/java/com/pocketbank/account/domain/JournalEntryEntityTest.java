@@ -14,6 +14,7 @@ import com.pocketbank.shared.BusinessErrorAssertions;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -22,10 +23,11 @@ import org.springframework.test.util.ReflectionTestUtils;
 class JournalEntryEntityTest {
 
     private static final Instant NOW = Instant.parse("2026-11-25T00:00:00Z");
+    private static final LocalDate DAY = LocalDate.of(2026, 11, 25);
 
     @Test
     void 입금_전표는_차변_현금과_대변_고객예금_두_줄이다() {
-        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.DEPOSIT);
         assertThat(entry.getPostedAt()).isEqualTo(NOW);
@@ -37,7 +39,7 @@ class JournalEntryEntityTest {
 
     @Test
     void 출금_전표는_차변_고객예금과_대변_현금_두_줄이다() {
-        JournalEntryEntity entry = JournalEntryEntity.withdrawal(7L, new BigDecimal("300"), NOW);
+        JournalEntryEntity entry = JournalEntryEntity.withdrawal(7L, new BigDecimal("300"), NOW, DAY);
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.WITHDRAWAL);
         assertThat(lines(entry))
@@ -48,7 +50,7 @@ class JournalEntryEntityTest {
 
     @Test
     void 이체_전표는_차변_보내는_고객예금과_대변_받는_고객예금_두_줄이다() {
-        JournalEntryEntity entry = JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW);
+        JournalEntryEntity entry = JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW, DAY);
 
         assertThat(entry.getEntryType()).isEqualTo(EntryType.TRANSFER);
         assertThat(lines(entry))
@@ -59,14 +61,14 @@ class JournalEntryEntityTest {
 
     @Test
     void 같은_계좌로는_이체_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.transfer(7L, 7L, new BigDecimal("300"), NOW))
+        assertThatThrownBy(() -> JournalEntryEntity.transfer(7L, 7L, new BigDecimal("300"), NOW, DAY))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void 줄은_자기_전표를_가리킨다() {
         // 외래 키(journal_entry_id)는 줄 쪽이 저장한다. 줄에 전표를 이어 주지 않으면 INSERT 가 NOT NULL 로 실패한다
-        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
 
         assertThat(entry.getLines())
                 .allSatisfy(line -> assertThat(line.getJournalEntry()).isSameAs(entry));
@@ -74,24 +76,26 @@ class JournalEntryEntityTest {
 
     @Test
     void 전표_시각은_마이크로초까지만_남긴다() {
-        JournalEntryEntity entry =
-                JournalEntryEntity.deposit(7L, new BigDecimal("1000"), Instant.parse("2026-11-25T01:02:03.123456789Z"));
+        JournalEntryEntity entry = JournalEntryEntity.deposit(
+                7L, new BigDecimal("1000"), Instant.parse("2026-11-25T01:02:03.123456789Z"), DAY);
 
         assertThat(entry.getPostedAt()).isEqualTo(Instant.parse("2026-11-25T01:02:03.123456Z"));
     }
 
     @Test
     void 밖에서_줄_목록을_바꿀_수_없다() {
-        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
 
         assertThatThrownBy(() -> entry.getLines().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
-    void 금액이나_시각이_없으면_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, null, NOW))
+    void 금액_시각_회계일이_없으면_만들_수_없다() {
+        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, null, NOW, DAY))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, new BigDecimal("1000"), null))
+        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, new BigDecimal("1000"), null, DAY))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -100,6 +104,7 @@ class JournalEntryEntityTest {
         assertThatThrownBy(() -> JournalEntryEntity.of(
                         EntryType.DEPOSIT,
                         NOW,
+                        DAY,
                         List.of(
                                 line(LedgerAccount.CASH, Side.DEBIT, "1000"),
                                 line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "900"))))
@@ -109,10 +114,10 @@ class JournalEntryEntityTest {
 
     @Test
     void 줄이_없거나_한쪽만_있으면_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.DEPOSIT, NOW, List.of()))
+        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.DEPOSIT, NOW, DAY, List.of()))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> JournalEntryEntity.of(
-                        EntryType.DEPOSIT, NOW, List.of(line(LedgerAccount.CASH, Side.DEBIT, "1000"))))
+                        EntryType.DEPOSIT, NOW, DAY, List.of(line(LedgerAccount.CASH, Side.DEBIT, "1000"))))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -121,6 +126,7 @@ class JournalEntryEntityTest {
         assertThatThrownBy(() -> JournalEntryEntity.of(
                         EntryType.DEPOSIT,
                         NOW,
+                        DAY,
                         List.of(
                                 line(LedgerAccount.CASH, Side.DEBIT, "1000"),
                                 line(LedgerAccount.CASH, Side.DEBIT, "-1000"),
@@ -134,6 +140,7 @@ class JournalEntryEntityTest {
         JournalEntryEntity entry = JournalEntryEntity.of(
                 EntryType.DEPOSIT,
                 NOW,
+                DAY,
                 List.of(
                         line(LedgerAccount.CASH, Side.DEBIT, "1000"),
                         line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "1000.0")));
@@ -146,6 +153,7 @@ class JournalEntryEntityTest {
         assertThatThrownBy(() -> JournalEntryEntity.of(
                         EntryType.DEPOSIT,
                         NOW,
+                        DAY,
                         List.of(
                                 line(LedgerAccount.CASH, Side.DEBIT, "100.5"),
                                 line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "100.5"))))
@@ -175,12 +183,12 @@ class JournalEntryEntityTest {
         List<Line> balanced = List.of(
                 line(LedgerAccount.CASH, Side.DEBIT, "1000"),
                 line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "1000"));
-        assertThatThrownBy(() -> JournalEntryEntity.of(null, NOW, balanced))
+        assertThatThrownBy(() -> JournalEntryEntity.of(null, NOW, DAY, balanced))
                 .isInstanceOf(IllegalArgumentException.class);
 
         List<Line> withNull = new ArrayList<>(balanced);
         withNull.add(null);
-        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.DEPOSIT, NOW, withNull))
+        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.DEPOSIT, NOW, DAY, withNull))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -189,7 +197,7 @@ class JournalEntryEntityTest {
         List<Line> lines = new ArrayList<>(List.of(
                 line(LedgerAccount.CASH, Side.DEBIT, "1000"),
                 line(LedgerAccount.CUSTOMER_DEPOSIT, Side.CREDIT, "1000")));
-        JournalEntryEntity entry = JournalEntryEntity.of(EntryType.DEPOSIT, NOW, lines);
+        JournalEntryEntity entry = JournalEntryEntity.of(EntryType.DEPOSIT, NOW, DAY, lines);
 
         lines.add(line(LedgerAccount.CASH, Side.DEBIT, "500"));
 
@@ -205,7 +213,7 @@ class JournalEntryEntityTest {
 
     @Test
     void 새_전표는_기록됨_상태이고_원전표가_없다() {
-        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+        JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
 
         assertThat(entry.getStatus()).isEqualTo(Status.POSTED);
         assertThat(entry.getReversalOf()).isNull();
@@ -213,9 +221,9 @@ class JournalEntryEntityTest {
 
     @Test
     void 입금을_역분개하면_차대를_뒤집은_새_전표가_원전표를_가리키고_원전표는_취소됨이_된다() {
-        JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
+        JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY), 10L);
 
-        JournalEntryEntity reversal = original.reverse(LATER);
+        JournalEntryEntity reversal = original.reverse(LATER, DAY.plusDays(3));
 
         assertThat(original.getStatus()).isEqualTo(Status.REVERSED);
         assertThat(original.getLines())
@@ -226,6 +234,8 @@ class JournalEntryEntityTest {
         assertThat(reversal.getStatus()).isEqualTo(Status.POSTED);
         assertThat(reversal.getReversalOf()).isEqualTo(10L);
         assertThat(reversal.getPostedAt()).isEqualTo(LATER);
+        assertThat(reversal.getAccountingDate()).as("취소한 날의 영업일").isEqualTo(DAY.plusDays(3));
+        assertThat(original.getAccountingDate()).isEqualTo(DAY);
         assertThat(lines(reversal))
                 .containsExactly(
                         tuple(LedgerAccount.CASH, Side.CREDIT, null, "1000"),
@@ -234,37 +244,39 @@ class JournalEntryEntityTest {
 
     @Test
     void 이체를_역분개하면_보낸_계좌로_돌아오는_전표가_된다() {
-        JournalEntryEntity original = saved(JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW), 10L);
+        JournalEntryEntity original = saved(JournalEntryEntity.transfer(7L, 8L, new BigDecimal("300"), NOW, DAY), 10L);
 
-        assertThat(original.reverse(LATER).getLines())
+        assertThat(original.reverse(LATER, DAY).getLines())
                 .extracting(JournalLineEntity::getSide, JournalLineEntity::getAccountId)
                 .containsExactly(tuple(Side.CREDIT, 7L), tuple(Side.DEBIT, 8L));
     }
 
     @Test
     void 이미_취소된_전표는_다시_취소할_수_없다() {
-        JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
-        original.reverse(LATER);
+        JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY), 10L);
+        original.reverse(LATER, DAY);
 
-        BusinessErrorAssertions.assertRejected(() -> original.reverse(LATER), ErrorCode.TRANSACTION_ALREADY_CANCELED);
+        BusinessErrorAssertions.assertRejected(
+                () -> original.reverse(LATER, DAY), ErrorCode.TRANSACTION_ALREADY_CANCELED);
     }
 
     @Test
     void 역분개_전표는_취소할_수_없고_상태도_그대로다() {
         JournalEntryEntity reversal = saved(
-                saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L)
-                        .reverse(LATER),
+                saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY), 10L)
+                        .reverse(LATER, DAY),
                 11L);
 
-        BusinessErrorAssertions.assertRejected(() -> reversal.reverse(LATER), ErrorCode.TRANSACTION_NOT_CANCELABLE);
+        BusinessErrorAssertions.assertRejected(
+                () -> reversal.reverse(LATER, DAY), ErrorCode.TRANSACTION_NOT_CANCELABLE);
         assertThat(reversal.getStatus()).isEqualTo(Status.POSTED);
     }
 
     @Test
     void 저장하지_않은_전표는_역분개할_수_없다() {
-        JournalEntryEntity unsaved = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
+        JournalEntryEntity unsaved = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
 
-        assertThatThrownBy(() -> unsaved.reverse(LATER)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> unsaved.reverse(LATER, DAY)).isInstanceOf(IllegalStateException.class);
         assertThat(unsaved.getStatus()).isEqualTo(Status.POSTED);
     }
 
@@ -274,7 +286,7 @@ class JournalEntryEntityTest {
                 new Line(LedgerAccount.CASH, null, Side.CREDIT, new BigDecimal("1000")),
                 new Line(LedgerAccount.CUSTOMER_DEPOSIT, 7L, Side.DEBIT, new BigDecimal("1000")));
 
-        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.REVERSAL, NOW, lines))
+        assertThatThrownBy(() -> JournalEntryEntity.of(EntryType.REVERSAL, NOW, DAY, lines))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -293,9 +305,9 @@ class JournalEntryEntityTest {
 
     @Test
     void 전표마다_밖에_내보낼_거래번호가_따로_생긴다() {
-        JournalEntryEntity first = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW), 10L);
-        JournalEntryEntity second = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW);
-        JournalEntryEntity reversal = first.reverse(LATER);
+        JournalEntryEntity first = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY), 10L);
+        JournalEntryEntity second = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
+        JournalEntryEntity reversal = first.reverse(LATER, DAY);
 
         assertThat(List.of(first.getPublicId(), second.getPublicId(), reversal.getPublicId()))
                 .doesNotContainNull()

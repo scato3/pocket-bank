@@ -24,6 +24,7 @@ import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -48,6 +49,7 @@ import org.springframework.transaction.support.TransactionTemplate;
     DailyTransferLimit.class,
     IdempotencyStore.class,
     LedgerReconciliation.class,
+    BusinessCalendar.class,
     AccountServiceTest.StepClockConfig.class
 })
 class AccountServiceTest {
@@ -146,6 +148,25 @@ class AccountServiceTest {
     @Test
     void 예금주_이름이_비어_있으면_개설되지_않는다() {
         assertRejected(() -> accountService.open("  "), ErrorCode.INVALID_OWNER_NAME);
+    }
+
+    // 거래 시각(2026-11-17)과 다른 날로 바꿔 달력 날짜가 아니라 현재 영업일이 들어가는지 본다
+    @Test
+    void 거래_전표의_회계일은_현재_영업일이다() {
+        String accountNumber = open(accountService);
+        jdbcClient
+                .sql("UPDATE business_day SET business_date = DATE '2000-01-04'")
+                .update();
+
+        TransactionResult result = accountService.deposit(newKey(), accountNumber, new BigDecimal("1000"));
+        entityManager.flush();
+
+        assertThat(jdbcClient
+                        .sql("SELECT accounting_date FROM journal_entries WHERE public_id = :id")
+                        .param("id", result.transactionId())
+                        .query(LocalDate.class)
+                        .single())
+                .isEqualTo(LocalDate.of(2000, 1, 4));
     }
 
     @Test

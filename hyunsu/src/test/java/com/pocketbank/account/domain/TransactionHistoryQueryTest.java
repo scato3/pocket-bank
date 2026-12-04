@@ -15,6 +15,7 @@ import com.pocketbank.shared.ErrorCode;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -182,7 +183,7 @@ class TransactionHistoryQueryTest {
                 .createQuery("SELECT e FROM JournalEntryEntity e ORDER BY e.id DESC", JournalEntryEntity.class)
                 .setMaxResults(1)
                 .getSingleResult();
-        journalEntryRepository.save(latest.reverse(Instant.now()));
+        journalEntryRepository.save(latest.reverse(Instant.now(), LocalDate.now(DailyTransferLimit.BANK_ZONE)));
         entityManager.flush();
     }
 
