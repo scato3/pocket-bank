@@ -36,7 +36,8 @@ class JournalTableConstraintTest {
                 .query(Long.class)
                 .single();
         entryId = jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSIT', now()) RETURNING id")
+                .sql(
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")
                 .query(Long.class)
                 .single();
     }
@@ -119,7 +120,8 @@ class JournalTableConstraintTest {
     @Test
     void 정의되지_않은_전표_종류는_DB가_거부한다() {
         assertViolates("ck_journal_entries_entry_type", () -> jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSITT', now())")
+                .sql(
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSITT', now(), CURRENT_DATE)")
                 .update());
     }
 
@@ -281,8 +283,9 @@ class JournalTableConstraintTest {
     // 줄 없는 전표라 커밋하면 차대 검사에 걸리지만, 테스트 트랜잭션이 롤백돼 검사가 돌지 않는다
     private long insertEntry(String entryType, Long reversalOf) {
         return jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at, reversal_of) VALUES (:type, now(), :of)"
-                        + " RETURNING id")
+                .sql(
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date, reversal_of) VALUES (:type, now(), CURRENT_DATE, :of)"
+                                + " RETURNING id")
                 .param("type", entryType)
                 .param("of", reversalOf)
                 .query(Long.class)

@@ -69,8 +69,8 @@ class JournalCommitTest {
                 "ck_journal_entry_balanced",
                 () -> transaction.executeWithoutResult(status -> {
                     long unbalancedEntryId = jdbcClient
-                            .sql("INSERT INTO journal_entries (entry_type, posted_at)"
-                                    + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ)) RETURNING id")
+                            .sql("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
+                                    + " VALUES ('DEPOSIT', CAST(:at AS TIMESTAMPTZ), CURRENT_DATE) RETURNING id")
                             .param("at", marker)
                             .query(Long.class)
                             .single();

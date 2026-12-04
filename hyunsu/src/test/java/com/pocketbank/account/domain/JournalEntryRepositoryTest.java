@@ -100,8 +100,8 @@ class JournalEntryRepositoryTest {
         // 역분개는 원전표를 가리켜야 해서 원전표를 하나 만들어 가리킨다
         Long reversalOf = type == JournalEntryEntity.EntryType.REVERSAL ? insertDepositEntry() : null;
         int inserted = entityManager
-                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, reversal_of)"
-                        + " VALUES (:type, now(), :reversalOf)")
+                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, accounting_date, reversal_of)"
+                        + " VALUES (:type, now(), CURRENT_DATE, :reversalOf)")
                 .setParameter("type", type.name())
                 .setParameter("reversalOf", reversalOf)
                 .executeUpdate();
@@ -113,8 +113,8 @@ class JournalEntryRepositoryTest {
     @EnumSource(JournalEntryEntity.Status.class)
     void 코드의_전표_상태는_모두_DB가_허용한다(JournalEntryEntity.Status status) {
         int inserted = entityManager
-                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, status)"
-                        + " VALUES ('DEPOSIT', now(), :status)")
+                .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, accounting_date, status)"
+                        + " VALUES ('DEPOSIT', now(), CURRENT_DATE, :status)")
                 .setParameter("status", status.name())
                 .executeUpdate();
 
@@ -123,8 +123,8 @@ class JournalEntryRepositoryTest {
 
     private long insertDepositEntry() {
         return ((Number) entityManager
-                        .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at)"
-                                + " VALUES ('DEPOSIT', now()) RETURNING id")
+                        .createNativeQuery("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
+                                + " VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")
                         .getSingleResult())
                 .longValue();
     }

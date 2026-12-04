@@ -341,7 +341,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ②~④ 사용자 결정: 거래가 Java에서 `FOR SHARE`로 영업일을 읽어 회계일로 넣는다, 전환은 앱 계정 UPDATE + Java 계산, 자정 예약 + 앱 시작 때 한 번(멱등), 12월에 내년 휴일이 없으면 Sentry 경고
   - ✅ ② 현재 영업일을 공유 잠금으로 읽기 (`BusinessCalendar.lockCurrentBusinessDate()`, `V17` 날짜 UPDATE 권한. `11b-business-day-2.md`)
   - ✅ ③-a 전표에 회계일 넣기 (엔티티 `accountingDate`, 네 거래 경로가 전표 직전에 `lockCurrentBusinessDate()`, 역분개는 취소한 때의 영업일. `11b-business-day-3.md`)
-  - ⬜ ③-b 회계일 DB 기본값 삭제(V18, 사용자 결정: 시점이 중요한 값이라 기본값을 두지 않는다)와 SQL 전표 테스트 정리
+  - ✅ ③-b 회계일 DB 기본값 삭제 (V18: 기본값·`current_business_date()` 삭제, 사용자 결정: 시점이 중요한 값이라 기본값을 두지 않는다. SQL 전표 테스트가 회계일을 직접 씀. `11b-business-day-4.md`)
   - ⬜ ④ 영업일 전환 작업과 휴일 누락 경고
 
 ### 11c. 일 마감 ⬜

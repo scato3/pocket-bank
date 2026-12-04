@@ -80,7 +80,8 @@ class LedgerReconciliationTest {
         entityManager.flush();
         long accountId = idOf(jdbcClient, accountNumber);
         long entryId = jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('WITHDRAWAL', now()) RETURNING id")
+                .sql(
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('WITHDRAWAL', now(), CURRENT_DATE) RETURNING id")
                 .query(Long.class)
                 .single();
         jdbcClient

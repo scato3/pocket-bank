@@ -65,25 +65,24 @@ class BusinessCalendarTableTest {
     }
 
     @Test
-    void 새_전표의_회계일은_현재_영업일이다() {
-        jdbcClient
-                .sql("UPDATE business_day SET business_date = DATE '2000-01-04'")
-                .update();
-
-        LocalDate accountingDate = jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSIT', now())"
-                        + " RETURNING accounting_date")
-                .query(LocalDate.class)
-                .single();
-
-        assertThat(accountingDate).isEqualTo(LocalDate.of(2000, 1, 4));
+    void 회계일_없이_넣은_전표는_DB가_거부한다() {
+        assertThat(jdbcClient
+                        .sql("SELECT to_regprocedure('current_business_date()') IS NULL")
+                        .query(Boolean.class)
+                        .single())
+                .as("기본값 함수가 지워졌다")
+                .isTrue();
+        assertViolates("accounting_date", () -> jdbcClient
+                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSIT', now())")
+                .update());
     }
 
     // 기존 전표의 회계일을 채우려고 마이그레이션 안에서 끈 트리거가 다시 켜졌는지 본다
     @Test
     void 원장_추가_전용_트리거가_켜져_있어_회계일을_바꿀_수_없다() {
         long entryId = jdbcClient
-                .sql("INSERT INTO journal_entries (entry_type, posted_at) VALUES ('DEPOSIT', now()) RETURNING id")
+                .sql(
+                        "INSERT INTO journal_entries (entry_type, posted_at, accounting_date) VALUES ('DEPOSIT', now(), CURRENT_DATE) RETURNING id")
                 .query(Long.class)
                 .single();
 
