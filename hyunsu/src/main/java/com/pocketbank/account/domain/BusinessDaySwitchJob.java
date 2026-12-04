@@ -1,7 +1,9 @@
 package com.pocketbank.account.domain;
 
+import com.pocketbank.shared.ErrorReporter;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.Month;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -17,10 +19,12 @@ class BusinessDaySwitchJob {
     private static final Logger log = LoggerFactory.getLogger(BusinessDaySwitchJob.class);
 
     private final BusinessCalendar businessCalendar;
+    private final ErrorReporter errorReporter;
     private final Clock clock;
 
-    BusinessDaySwitchJob(BusinessCalendar businessCalendar, Clock clock) {
+    BusinessDaySwitchJob(BusinessCalendar businessCalendar, ErrorReporter errorReporter, Clock clock) {
         this.businessCalendar = businessCalendar;
+        this.errorReporter = errorReporter;
         this.clock = clock;
     }
 
@@ -35,8 +39,18 @@ class BusinessDaySwitchJob {
         LocalDate target = businessCalendar.firstBusinessDayOnOrAfter(today);
         if (businessCalendar.advanceTo(target)) {
             log.info("business day switched to {}", target);
+            warnIfNextYearHolidaysMissing(today);
         } else {
             log.debug("business day unchanged (target {})", target);
+        }
+    }
+
+    // 영업일이 바뀔 때만 본다. 10분마다 보면 12월 내내 하루 144번 경고한다
+    private void warnIfNextYearHolidaysMissing(LocalDate today) {
+        int nextYear = today.getYear() + 1;
+        if (today.getMonth() == Month.DECEMBER && !businessCalendar.hasHolidaysIn(nextYear)) {
+            log.warn("holidays missing for next year nextYear={}", nextYear);
+            errorReporter.reportMissingHolidays(nextYear);
         }
     }
 }

@@ -48,4 +48,12 @@ public class ErrorReporter {
             scope.setFingerprint(List.of("journal-entry-unbalanced"));
         });
     }
+
+    // 다음 해 휴일 마이그레이션 누락. 돈이 틀어지진 않지만 휴일 거래의 회계일이 어긋나 WARNING 으로 보낸다
+    public void reportMissingHolidays(int year) {
+        scopes.captureMessage("holidays missing for next year", SentryLevel.WARNING, scope -> {
+            scope.setTag("holidayYear", String.valueOf(year));
+            scope.setFingerprint(List.of("holidays-missing"));
+        });
+    }
 }

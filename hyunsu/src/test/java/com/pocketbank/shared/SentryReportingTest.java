@@ -151,6 +151,18 @@ class SentryReportingTest {
     }
 
     @Test
+    void 내년_휴일_누락은_WARNING_으로_보내고_한_이슈로_묶는다() {
+        errorReporter.reportMissingHolidays(2028);
+
+        assertThat(transport.events).hasSize(1);
+        String event = transport.events.getFirst();
+        assertThat(JsonPath.<String>read(event, "$.level")).isEqualTo("warning");
+        assertThat(JsonPath.<String>read(event, "$.message.formatted")).isEqualTo("holidays missing for next year");
+        assertThat(JsonPath.<String>read(event, "$.tags.holidayYear")).isEqualTo("2028");
+        assertThat(JsonPath.<List<String>>read(event, "$.fingerprint")).containsExactly("holidays-missing");
+    }
+
+    @Test
     void 업무_오류_요청_검증_오류_락_충돌은_보내지_않는다() {
         // 응답 code 까지 본다. 경로가 틀려 404 가 나도 이벤트는 0건이라, 상태만 보면 아무것도 검증하지 않고 통과한다
         expectCode(restTestClient.get().uri("/test/accounts/{no}/business-error", ACCOUNT_NUMBER), "ACCOUNT_NOT_FOUND");

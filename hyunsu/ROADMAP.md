@@ -330,7 +330,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ② 대사 작업에 연결하고 알림 (`ReconciliationJob`이 시산표 → 계좌 대사 순, 불일치 시 Sentry `journal entries unbalanced` 건수 태그·고정 fingerprint + 로그 전표 id. `11a-trial-balance-2.md`, 레슨 정리 `11a-trial-balance.md`)
   - 미뤄 둔 것: 트리거 우회 테스트 헬퍼를 `TestAccounts`로 합치기, 원장 전체 스캔(11c 증분), 로그 id 목록 상한, 작업이 안 돈 날(Sentry Crons)
 
-### 11b. 영업일과 휴일 🟡
+### 11b. 영업일과 휴일 ✅
 - 선행: 3a
 - 개념: 시스템 날짜와 은행 영업일의 차이, 휴일 관리, 영업일 전환, 거래의 회계일(어느 영업일 장부에 들어가는가)
 - 재현: 휴일 밤에 들어온 거래가 달력 날짜로 기록되어 다음 영업일 마감과 맞지 않는다
@@ -343,7 +343,8 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ③-a 전표에 회계일 넣기 (엔티티 `accountingDate`, 네 거래 경로가 전표 직전에 `lockCurrentBusinessDate()`, 역분개는 취소한 때의 영업일. `11b-business-day-3.md`)
   - ✅ ③-b 회계일 DB 기본값 삭제 (V18: 기본값·`current_business_date()` 삭제, 사용자 결정: 시점이 중요한 값이라 기본값을 두지 않는다. SQL 전표 테스트가 회계일을 직접 씀. `11b-business-day-4.md`)
   - ✅ ④-a 영업일 전환 작업 (`BusinessDaySwitchJob` 10분마다 + 앱 시작, 앞으로만(사용자 제안: 종일 10분마다, unchanged 로그는 debug). 사용자 결정: 전환은 테이블 EXCLUSIVE 잠금 — 행 UPDATE는 공유 잠금이 이어지면 굶는 것을 실험으로 확인. V19 테이블 UPDATE 권한. `11b-business-day-5.md`)
-  - ⬜ ④-b 12월에 내년 휴일이 없으면 Sentry 경고
+  - ✅ ④-b 휴일 누락 경고 (영업일이 바뀐 실행에서 12월이면 내년 휴일 확인, 없으면 Sentry WARNING `holidays missing for next year`. `11b-business-day-6.md`, 레슨 정리 `11b-business-day.md`)
+  - 미뤄 둔 것: 취소 기간을 회계일 기준으로(11c), 일 마감과 10분 전환의 관계(11c), 테스트 SQL 전표의 `CURRENT_DATE`(11c), 시간대 상수 위치, 휴일 경고 시점(7월부터·올해 휴일 누락)
 
 ### 11c. 일 마감 ⬜
 - 선행: 11a, 11b

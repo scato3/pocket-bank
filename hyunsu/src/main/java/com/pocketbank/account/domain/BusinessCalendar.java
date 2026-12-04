@@ -55,4 +55,14 @@ class BusinessCalendar {
                         .update()
                 == 1;
     }
+
+    boolean hasHolidaysIn(int year) {
+        return jdbcClient
+                .sql(
+                        "SELECT EXISTS (SELECT 1 FROM holidays"
+                                + " WHERE holiday_date >= make_date(:year, 1, 1) AND holiday_date < make_date(:year + 1, 1, 1))")
+                .param("year", year)
+                .query(Boolean.class)
+                .single();
+    }
 }

@@ -1,7 +1,12 @@
 package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
+import com.pocketbank.shared.ErrorReporter;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -12,6 +17,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 // 테스트 트랜잭션 안에서 현재 영업일을 바꾸고 전환한다. 롤백돼 다른 테스트에 남지 않는다
+// 휴일 누락은 휴일이 들어올 일이 없는 2099년으로 본다. 다음 해 휴일 마이그레이션이 들어와도 테스트가 비지 않는다
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 class BusinessDaySwitchJobTest {
@@ -21,6 +27,8 @@ class BusinessDaySwitchJobTest {
 
     @Autowired
     JdbcClient jdbcClient;
+
+    final ErrorReporter errorReporter = mock(ErrorReporter.class);
 
     @Test
     void 자정에_평일이면_그날로_넘어간다() {
@@ -67,13 +75,49 @@ class BusinessDaySwitchJobTest {
         assertThat(businessDate()).isEqualTo(LocalDate.of(2026, 12, 4));
     }
 
+    @Test
+    void 십이월에_넘어갔는데_내년_휴일이_없으면_경고한다() {
+        setBusinessDate("2099-11-30"); // 월
+
+        switchAt("2099-12-01T00:00:00"); // 화. 2100년 휴일은 없다
+
+        verify(errorReporter).reportMissingHolidays(2100);
+    }
+
+    @Test
+    void 내년_휴일이_있으면_경고하지_않는다() {
+        setBusinessDate("2026-12-03");
+
+        switchAt("2026-12-04T00:00:00"); // 2027년 휴일은 있다
+
+        verify(errorReporter, never()).reportMissingHolidays(anyInt());
+    }
+
+    @Test
+    void 십이월이_아니면_보지_않는다() {
+        setBusinessDate("2099-11-27"); // 금
+
+        switchAt("2099-11-30T00:00:00"); // 월
+
+        verify(errorReporter, never()).reportMissingHolidays(anyInt());
+    }
+
+    @Test
+    void 영업일이_바뀌지_않으면_보지_않는다() {
+        setBusinessDate("2099-12-01");
+
+        switchAt("2099-12-01T09:10:00");
+
+        verify(errorReporter, never()).reportMissingHolidays(anyInt());
+    }
+
     private void switchAt(String kstDateTime) {
         Clock clock = Clock.fixed(
                 LocalDateTime.parse(kstDateTime)
                         .atZone(DailyTransferLimit.BANK_ZONE)
                         .toInstant(),
                 DailyTransferLimit.BANK_ZONE);
-        new BusinessDaySwitchJob(businessCalendar, clock).switchBusinessDay();
+        new BusinessDaySwitchJob(businessCalendar, errorReporter, clock).switchBusinessDay();
     }
 
     private void setBusinessDate(String date) {
