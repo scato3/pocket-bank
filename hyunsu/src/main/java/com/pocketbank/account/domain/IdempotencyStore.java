@@ -61,15 +61,10 @@ class IdempotencyStore {
                         + " FROM idempotency_records WHERE scope = :scope AND idempotency_key = :key")
                 .param("scope", scope.name())
                 .param("key", key)
-                .query((rs, row) -> new Stored(
-                        rs.getString("request_hash"),
-                        rs.getObject("transaction_id", UUID.class) == null ? null : snapshot(rs)))
+                .query((rs, row) -> new Stored(rs.getString("request_hash"), snapshot(rs)))
                 .single();
         if (!stored.requestHash().equals(requestHash)) {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
-        }
-        if (stored.snapshot() == null) {
-            throw new IllegalStateException("idempotency record committed without result: " + scope);
         }
         return Optional.of(stored.snapshot());
     }
@@ -125,7 +120,7 @@ class IdempotencyStore {
                 account);
     }
 
-    // snapshot: 저장된 결과. 선점만 하고 결과가 없으면 null
+    // 커밋된 기록에는 결과가 늘 있다. 선점과 complete() 가 한 트랜잭션이라 결과 없이 커밋되지 않는다
     private record Stored(String requestHash, TransactionResult snapshot) {}
 
     // 키의 범위. ck_idempotency_records_scope 와 같은 값이어야 한다

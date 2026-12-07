@@ -359,7 +359,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-d-1 중복 방어 정리: 원장 엔티티 (같은 계좌 이체·null·`Line` 검사, `reverse()` 안의 재검사 제거. `11c-closing-2d-1.md`)
   - ✅ ②-d-2 중복 방어 정리: 채널·공통 계층 (DTO `@Positive`, 반환값 검증 5xx 분기, traceId 대체값, 커서 null, 바인딩 오류 분기 제거. `11c-closing-2d-2.md`)
   - ✅ ②-d-3 중복 방어 정리: 계정계 도메인 (개설 null, 쪽 크기 범위, 계좌번호 범위, 거래 내역 `case null` 제거. 예금주 null은 유지. `11c-closing-2d-3.md`)
-  - ⬜ ②-d-4 중복 방어 정리: 결과 타입·멱등 저장, 업무 규칙과 겹치는 복잡한 CHECK 개별 검토
+  - ✅ ②-d-4 중복 방어 정리: 결과 타입·멱등 저장 (`TransactionResult` null·결과 없는 멱등 기록·`TransactionPage` 복사 제거, 업무 CHECK 3개는 유지. `11c-closing-2d-4.md`)
   - ⬜ ③ 마감 로직
 
 ### 11d. 거래 내역 캐시 — 조회 성능 심화 [심화] ⬜

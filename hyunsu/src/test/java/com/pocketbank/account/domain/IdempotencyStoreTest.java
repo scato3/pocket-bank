@@ -134,18 +134,6 @@ class IdempotencyStoreTest {
     }
 
     @Test
-    void 결과_없이_남은_기록은_서버_오류다() {
-        jdbcClient
-                .sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, created_at)"
-                        + " VALUES ('DEPOSIT', 'key-7', :hash, now())")
-                .param("hash", IdempotencyStore.hash(REQUEST))
-                .update();
-
-        assertThatThrownBy(() -> idempotencyStore.claim(Scope.DEPOSIT, "key-7", REQUEST))
-                .isInstanceOf(IllegalStateException.class);
-    }
-
-    @Test
     void 취소_결과에_원거래_번호가_없으면_DB가_거부한다() {
         idempotencyStore.claim(Scope.CANCEL, "key-8", REQUEST);
 
@@ -175,16 +163,6 @@ class IdempotencyStoreTest {
                         Scope.DEPOSIT,
                         "key-10",
                         new TransactionResult(UUID.randomUUID(), null, deposit.postedAt(), deposit.account())));
-    }
-
-    @Test
-    void 거래_결과에는_거래번호_거래_시각_계좌가_반드시_있다() {
-        assertThatThrownBy(() -> new TransactionResult(deposit.transactionId(), null, deposit.postedAt(), null))
-                .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new TransactionResult(null, null, deposit.postedAt(), deposit.account()))
-                .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new TransactionResult(deposit.transactionId(), null, null, deposit.account()))
-                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
