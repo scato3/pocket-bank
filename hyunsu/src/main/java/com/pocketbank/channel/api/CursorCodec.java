@@ -57,9 +57,6 @@ class CursorCodec {
 
     // 위조·변조·형식 오류·다른 계좌·모르는 버전은 모두 같은 업무 오류다. 어느 것인지 알려 주면 위조에 힌트가 된다
     long decode(String accountNumber, String cursor) {
-        if (cursor == null) {
-            throw new BusinessException(ErrorCode.INVALID_CURSOR);
-        }
         byte[] raw;
         try {
             raw = Base64.getUrlDecoder().decode(cursor);

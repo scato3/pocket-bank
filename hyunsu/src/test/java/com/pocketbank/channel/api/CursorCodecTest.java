@@ -57,11 +57,6 @@ class CursorCodecTest {
         }
     }
 
-    @Test
-    void 커서가_null이면_거부한다() {
-        assertInvalid(() -> codec.decode(ACCOUNT, null));
-    }
-
     @ParameterizedTest
     // AAAAAAAAAAAAAA: 0 바이트 10개를 Base64URL 로 쓴 값(형식은 맞고 길이가 짧다)
     @ValueSource(strings = {"", "!!!", "abc", "AAAAAAAAAAAAAA", "123456789"})

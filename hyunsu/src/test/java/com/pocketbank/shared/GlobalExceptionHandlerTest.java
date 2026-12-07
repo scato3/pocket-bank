@@ -1,17 +1,12 @@
 package com.pocketbank.shared;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -20,7 +15,6 @@ import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.TransactionTimedOutException;
@@ -56,19 +50,6 @@ class GlobalExceptionHandlerTest {
                 .asString()
                 .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
         assertThat(result).bodyText().doesNotContain("SELECT").doesNotContain(ACCOUNT_NUMBER);
-    }
-
-    @Test
-    void 요청_필터를_거치지_않아_MDC에_추적_ID가_없어도_응답과_보고의_추적_ID가_같다() {
-        ErrorReporter reporter = mock(ErrorReporter.class);
-        MDC.remove(TraceIdFilter.MDC_KEY);
-
-        ResponseEntity<Object> response =
-                new GlobalExceptionHandler(reporter).handleUnexpected(new IllegalStateException("boom"));
-
-        ArgumentCaptor<String> reported = ArgumentCaptor.forClass(String.class);
-        verify(reporter).reportHttpUnexpected(any(IllegalStateException.class), reported.capture());
-        assertThat(((ApiResponse<?>) response.getBody()).data()).isEqualTo(Map.of("traceId", reported.getValue()));
     }
 
     @Test

@@ -12,7 +12,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -119,17 +118,14 @@ class AccountController {
     // 빠진 값만 여기서 거부한다. 나머지 이름 규칙은 AccountEntity 한 곳에 있다
     record OpenAccountRequest(@NotNull String ownerName) {}
 
-    // 소수·최댓값은 AccountEntity 가 거부한다. 여기서는 0 이하만 막고 message 에 엔티티와 같은 코드 이름을 단다
-    record DepositRequest(
-            @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
+    // 빠진 값만 여기서 거부한다. 금액 규칙(양수·원 단위·최댓값)은 AccountEntity 한 곳에 있다
+    record DepositRequest(@NotNull BigDecimal amount) {}
 
-    record WithdrawalRequest(
-            @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
+    record WithdrawalRequest(@NotNull BigDecimal amount) {}
 
     record TransferRequest(
             @NotNull @ValidAccountNumber String toAccountNumber,
-
-            @NotNull @Positive(message = "INVALID_AMOUNT") BigDecimal amount) {}
+            @NotNull BigDecimal amount) {}
 
     // API 전용 enum 을 둔다. 계정계 enum 을 그대로 실으면 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다
     record AccountResponse(

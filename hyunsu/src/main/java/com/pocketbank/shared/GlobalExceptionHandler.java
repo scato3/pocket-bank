@@ -6,9 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -86,10 +84,6 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @Override
     protected ResponseEntity<Object> handleHandlerMethodValidationException(
             HandlerMethodValidationException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        // 반환값 검증 실패(5xx)는 서버 버그다. 요청 오류 코드로 덮지 않는다
-        if (status.is5xxServerError()) {
-            return unexpected(ex, status, headers);
-        }
         List<ErrorCode> codes = new ArrayList<>();
         List<String> violations = new ArrayList<>();
         for (ParameterValidationResult result : ex.getParameterValidationResults()) {
@@ -116,13 +110,10 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return json(status, headers, ApiResponse.failure(code));
     }
 
-    // 예: amount:Positive
+    // 예: toAccountNumber:ValidAccountNumber
     private static String describe(ObjectError error) {
         String target = error instanceof FieldError fieldError ? fieldError.getField() : error.getObjectName();
-        String constraint = error.contains(ConstraintViolation.class)
-                ? constraintName(error.unwrap(ConstraintViolation.class))
-                : error.getCode();
-        return target + ":" + constraint;
+        return target + ":" + constraintName(error.unwrap(ConstraintViolation.class));
     }
 
     private static String constraintName(ConstraintViolation<?> violation) {
@@ -133,14 +124,12 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .getSimpleName();
     }
 
-    // 함정: 타입 변환 실패 같은 바인딩 오류는 제약 위반이 아니다. 확인 없이 unwrap 하면 예외가 나 500 이 된다
+    // 본문 타입 오류는 HttpMessageNotReadableException 으로 따로 온다. @ModelAttribute 를 쓰면 바인딩 오류가 섞여 unwrap 이 실패한다
     private static ErrorCode codeOf(ObjectError error) {
-        return error.contains(ConstraintViolation.class)
-                ? codeOf(error.unwrap(ConstraintViolation.class))
-                : ErrorCode.INVALID_REQUEST;
+        return codeOf(error.unwrap(ConstraintViolation.class));
     }
 
-    // 제약 message 에 단 ErrorCode 이름(예: @Positive(message = "INVALID_AMOUNT"))을 코드로 쓴다. 아니면 형식 오류다
+    // 제약 message 에 단 ErrorCode 이름(예: @ValidAccountNumber 의 INVALID_ACCOUNT_NUMBER)을 코드로 쓴다. 아니면 형식 오류다
     private static ErrorCode codeOf(ConstraintViolation<?> violation) {
         String name = violation.getMessageTemplate();
         return Arrays.stream(ErrorCode.values())
@@ -179,8 +168,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     // 응답에는 고정 문구만 싣는다. 예외 메시지에 SQL·내부 값이 들어 있을 수 있다
     private ResponseEntity<Object> unexpected(Exception e, HttpStatusCode statusCode, HttpHeaders headers) {
-        String traceId = Objects.requireNonNullElseGet(
-                MDC.get(TraceIdFilter.MDC_KEY), () -> UUID.randomUUID().toString());
+        String traceId = MDC.get(TraceIdFilter.MDC_KEY);
         log.error("unexpected error traceId={}", traceId, e);
         errorReporter.reportHttpUnexpected(e, traceId);
         return json(statusCode, headers, ApiResponse.failure(ErrorCode.INTERNAL_ERROR, Map.of("traceId", traceId)));

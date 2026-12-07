@@ -149,7 +149,7 @@ class AccountControllerTest {
         assertThat(balanceOf(jdbcClient, accountNumber)).isEqualTo("0");
     }
 
-    // 0 이하는 요청 검증(@Positive)이, 소수·최댓값은 엔티티가 거부한다. 엔티티 거부를 업무 오류로 처리하지 않으면 500 이 된다
+    // null 만 요청 검증이, 0 이하·소수·최댓값은 엔티티가 거부한다. 엔티티 거부를 업무 오류로 처리하지 않으면 500 이 된다
     static Stream<Arguments> invalidAmounts() {
         return Stream.of(
                 arguments("null", "INVALID_REQUEST"),
@@ -307,7 +307,7 @@ class AccountControllerTest {
                 "{\"amount\": 300}",
                 "{\"toAccountNumber\": \"%s\"}",
                 // 위반이 여럿이고 코드가 다르면 형식 오류(INVALID_REQUEST)가 앞선다
-                "{\"toAccountNumber\": \" \", \"amount\": 0}"
+                "{\"toAccountNumber\": \" \"}"
             })
     void 받는_계좌나_금액이_없으면_400_INVALID_REQUEST를_돌려준다(String bodyTemplate) {
         String from = openAccount();
@@ -689,17 +689,23 @@ class AccountControllerTest {
         String account = openAccount();
 
         // 입력값은 추적 ID(UUID)에 우연히 나올 수 없는 모양으로 고른다('.' 포함, 하이픈 연속)
-        String traceId = depositTraceId(account, "{\"amount\": -98765.4}");
+        String traceId = traceIdOf(restTestClient
+                .post()
+                .uri("/api/accounts/" + account + "/transfers")
+                .header(IDEMPOTENCY_KEY, newKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"toAccountNumber\": \"98765.4\", \"amount\": 1000}"));
         String pathTraceId = traceIdOf(restTestClient.get().uri("/api/accounts/100--98765/transactions"));
         String brokenJsonTraceId = depositTraceId(account, "{\"amount\": ");
 
-        assertThat(lineWith(output, traceId, "code=")).contains("code=INVALID_AMOUNT", "amount:Positive");
+        assertThat(lineWith(output, traceId, "code="))
+                .contains("code=INVALID_ACCOUNT_NUMBER", "toAccountNumber:ValidAccountNumber");
         assertThat(lineWith(output, pathTraceId, "code="))
                 .contains("code=INVALID_ACCOUNT_NUMBER", "accountNumber:ValidAccountNumber");
         // 형식 오류는 예외 클래스 이름만(메시지에는 입력 조각이 들어 있을 수 있다)
         assertThat(lineWith(output, brokenJsonTraceId, "request rejected"))
                 .contains("status=400", "exception=HttpMessageNotReadableException");
-        assertThat(output.getOut()).doesNotContain("-98765.4").doesNotContain("100--98765");
+        assertThat(output.getOut()).doesNotContain("98765.4").doesNotContain("100--98765");
     }
 
     private String depositTraceId(String account, String body) {
