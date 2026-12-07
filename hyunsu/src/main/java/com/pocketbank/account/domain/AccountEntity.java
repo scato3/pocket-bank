@@ -14,7 +14,6 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Objects;
 
 // 계좌 엔티티. setter 없이 open() 으로만 만들고 잔액·상태는 도메인 메서드로만 바꾼다
 @Entity
@@ -49,9 +48,8 @@ class AccountEntity {
     protected AccountEntity() {}
 
     static AccountEntity open(String accountNumber, String ownerName, Instant openedAt) {
-        Objects.requireNonNull(openedAt, "openedAt");
         AccountEntity account = new AccountEntity();
-        account.accountNumber = Objects.requireNonNull(accountNumber, "accountNumber");
+        account.accountNumber = accountNumber;
         account.ownerName = normalizeOwnerName(ownerName);
         account.balance = BigDecimal.ZERO;
         account.status = AccountStatus.ACTIVE;

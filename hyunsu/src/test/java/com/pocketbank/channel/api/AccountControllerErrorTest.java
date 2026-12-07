@@ -34,9 +34,7 @@ class AccountControllerErrorTest {
 
     @Test
     void 서버_버그로_난_IllegalArgumentException은_500_INTERNAL_ERROR와_traceId로_응답한다() {
-        // 실제로 일어날 수 있는 버그: 계좌 시퀀스가 AccountNumber 의 자릿수를 넘음
-        given(accountApi.open(any()))
-                .willThrow(new IllegalArgumentException("account sequence out of range: 10000000000"));
+        given(accountApi.open(any())).willThrow(new IllegalArgumentException("boom"));
 
         MvcTestResult result = mockMvc.post()
                 .uri("/api/accounts")
@@ -53,7 +51,7 @@ class AccountControllerErrorTest {
                 .extractingPath("$.data.traceId")
                 .asString()
                 .isNotBlank();
-        assertThat(result).bodyText().doesNotContain("sequence").doesNotContain("10000000000");
+        assertThat(result).bodyText().doesNotContain("boom");
         // 헤더와 본문의 추적 ID 가 같아야 고객이 어느 쪽을 알려 줘도 같은 로그를 찾는다
         assertThat(result.getResponse().getHeader("X-Trace-Id")).isNotBlank();
         assertThat(result)

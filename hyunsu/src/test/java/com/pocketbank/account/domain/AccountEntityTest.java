@@ -2,7 +2,6 @@ package com.pocketbank.account.domain;
 
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.pocketbank.account.AccountStatus;
@@ -105,20 +104,6 @@ class AccountEntityTest {
         assertThat(AccountEntity.open("100-0000000001", " " + "가".repeat(50) + " ", NOW)
                         .getOwnerName())
                 .hasSize(50);
-    }
-
-    @Test
-    void 계좌번호가_없으면_개설할_수_없다() {
-        assertThatThrownBy(() -> AccountEntity.open(null, "홍길동", NOW))
-                .isInstanceOf(NullPointerException.class)
-                .hasMessageContaining("accountNumber");
-    }
-
-    @Test
-    void 개설_시각이_없으면_개설할_수_없다() {
-        assertThatThrownBy(() -> AccountEntity.open("100-0000000001", "홍길동", null))
-                .isInstanceOf(NullPointerException.class)
-                .hasMessageContaining("openedAt");
     }
 
     @Test

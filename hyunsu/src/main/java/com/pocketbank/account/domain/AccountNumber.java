@@ -11,9 +11,6 @@ final class AccountNumber {
     private AccountNumber() {}
 
     static String format(long sequence) {
-        if (sequence < 1 || sequence > MAX_SEQUENCE) {
-            throw new IllegalArgumentException("account sequence out of range: " + sequence);
-        }
         // Locale.ROOT 가 없으면 서버 언어가 페르시아어일 때 "100-۰۰۰۰۰۰۰۰۰۷" 처럼 다른 숫자 문자가 나온다
         return String.format(Locale.ROOT, "%s-%010d", BRANCH_CODE, sequence);
     }

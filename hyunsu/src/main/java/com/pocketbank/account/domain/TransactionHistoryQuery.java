@@ -34,9 +34,6 @@ public class TransactionHistoryQuery {
     // cursor 가 null 이면 최근 거래부터. 한 줄 더 읽어 다음 쪽이 있는지 안다
     @Transactional(readOnly = true)
     public TransactionPage findPage(String accountNumber, Long cursor, int size) {
-        if (size < 1 || size > TransactionPage.MAX_SIZE) {
-            throw new IllegalArgumentException("size must be between 1 and " + TransactionPage.MAX_SIZE);
-        }
         // 읽기만 하므로 락 없이 찾는다
         long accountId = accountRepository
                 .findByAccountNumber(accountNumber)
@@ -104,8 +101,6 @@ public class TransactionHistoryQuery {
                         ? TransactionPage.Type.TRANSFER_OUT_CANCELED
                         : TransactionPage.Type.TRANSFER_IN_CANCELED;
             case REVERSAL -> throw new IllegalStateException("reversal must not point to a reversal");
-            // 원거래가 없으면 DB 제약(fk_journal_entries_reversal_of)을 어긴 데이터다
-            case null -> throw new IllegalStateException("reversal must point to its original entry");
         };
     }
 }

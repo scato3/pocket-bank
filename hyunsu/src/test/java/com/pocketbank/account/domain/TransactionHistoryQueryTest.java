@@ -5,7 +5,6 @@ import static com.pocketbank.account.domain.AccountFixtures.deposit;
 import static com.pocketbank.account.domain.AccountFixtures.open;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
 import com.pocketbank.account.TransactionPage;
@@ -156,16 +155,6 @@ class TransactionHistoryQueryTest {
                 .extracting(item -> item.amount().toPlainString())
                 .containsExactly("100");
         assertThat(second.nextCursor()).isNull();
-    }
-
-    @Test
-    void 쪽_크기는_1부터_100까지다() {
-        String account = open(accountService);
-
-        for (int size : new int[] {0, -1, 101, Integer.MAX_VALUE}) {
-            assertThatThrownBy(() -> firstPage(account, size)).isInstanceOf(IllegalArgumentException.class);
-        }
-        assertThat(firstPage(account, 100).items()).isEmpty();
     }
 
     @Test

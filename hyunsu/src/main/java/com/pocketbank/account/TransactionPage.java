@@ -9,7 +9,7 @@ import java.util.UUID;
 // nextCursor 는 원장 줄 id(내부 id)다. 그대로 밖에 내보내지 않는다(채널계가 암호화)
 public record TransactionPage(List<Item> items, Long nextCursor) {
 
-    // 쪽 크기 상한. 채널계 요청 검증(@Max)과 계정계 검사가 같은 값을 쓴다
+    // 쪽 크기 상한. 범위는 채널계 요청 검증(@Min·@Max)만 거른다. 계정계는 다시 보지 않는다
     public static final int MAX_SIZE = 100;
 
     public TransactionPage {

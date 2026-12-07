@@ -1,7 +1,6 @@
 package com.pocketbank.account.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
@@ -33,12 +32,5 @@ class AccountNumberTest {
     void 만든_계좌번호는_DB_컬럼_길이_안에_들어간다() {
         assertThat(AccountNumber.format(AccountNumber.MAX_SEQUENCE))
                 .hasSizeLessThanOrEqualTo(AccountEntity.ACCOUNT_NUMBER_MAX_LENGTH);
-    }
-
-    @Test
-    void 범위를_벗어난_일련번호는_거부한다() {
-        assertThatThrownBy(() -> AccountNumber.format(0)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountNumber.format(-1)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> AccountNumber.format(10_000_000_000L)).isInstanceOf(IllegalArgumentException.class);
     }
 }
