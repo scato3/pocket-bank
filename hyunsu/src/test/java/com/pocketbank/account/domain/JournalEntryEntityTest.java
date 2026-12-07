@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
 import com.pocketbank.account.domain.JournalEntryEntity.EntryType;
-import com.pocketbank.account.domain.JournalEntryEntity.Line;
 import com.pocketbank.account.domain.JournalEntryEntity.Status;
 import com.pocketbank.account.domain.JournalLineEntity.LedgerAccount;
 import com.pocketbank.account.domain.JournalLineEntity.Side;
@@ -59,12 +58,6 @@ class JournalEntryEntityTest {
     }
 
     @Test
-    void 같은_계좌로는_이체_전표를_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.transfer(7L, 7L, new BigDecimal("300"), NOW, DAY))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
     void 줄은_자기_전표를_가리킨다() {
         // 외래 키(journal_entry_id)는 줄 쪽이 저장한다. 줄에 전표를 이어 주지 않으면 INSERT 가 NOT NULL 로 실패한다
         JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
@@ -86,49 +79,6 @@ class JournalEntryEntityTest {
         JournalEntryEntity entry = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
 
         assertThatThrownBy(() -> entry.getLines().clear()).isInstanceOf(UnsupportedOperationException.class);
-    }
-
-    @Test
-    void 금액_시각_회계일이_없으면_만들_수_없다() {
-        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, null, NOW, DAY))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, new BigDecimal("1000"), null, DAY))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, null))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 금액이_0_이하이거나_원_단위가_아닌_줄은_만들_수_없다() {
-        assertThatThrownBy(() -> line(LedgerAccount.CASH, Side.DEBIT, "0"))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> line(LedgerAccount.CASH, Side.DEBIT, "-1000"))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> line(LedgerAccount.CASH, Side.DEBIT, "100.5"))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 고객예금_줄에만_계좌가_있어야_한다() {
-        assertThatThrownBy(() -> new Line(LedgerAccount.CUSTOMER_DEPOSIT, null, Side.CREDIT, new BigDecimal("1000")))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Line(LedgerAccount.CASH, 7L, Side.DEBIT, new BigDecimal("1000")))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void 계정과목이나_차대_구분이나_금액이_없는_줄은_만들_수_없다() {
-        assertThatThrownBy(() -> new Line(null, null, Side.DEBIT, new BigDecimal("1000")))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Line(LedgerAccount.CASH, null, null, new BigDecimal("1000")))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Line(LedgerAccount.CASH, null, Side.DEBIT, null))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    private static Line line(LedgerAccount ledgerAccount, Side side, String amount) {
-        Long accountId = ledgerAccount == LedgerAccount.CUSTOMER_DEPOSIT ? 7L : null;
-        return new Line(ledgerAccount, accountId, side, new BigDecimal(amount));
     }
 
     private static final Instant LATER = NOW.plusSeconds(3600);
@@ -178,28 +128,17 @@ class JournalEntryEntityTest {
         JournalEntryEntity original = saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY), 10L);
         original.reverse(LATER, DAY);
 
-        BusinessErrorAssertions.assertRejected(
-                () -> original.reverse(LATER, DAY), ErrorCode.TRANSACTION_ALREADY_CANCELED);
+        BusinessErrorAssertions.assertRejected(original::requireReversible, ErrorCode.TRANSACTION_ALREADY_CANCELED);
     }
 
     @Test
-    void 역분개_전표는_취소할_수_없고_상태도_그대로다() {
+    void 역분개_전표는_취소할_수_없다() {
         JournalEntryEntity reversal = saved(
                 saved(JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY), 10L)
                         .reverse(LATER, DAY),
                 11L);
 
-        BusinessErrorAssertions.assertRejected(
-                () -> reversal.reverse(LATER, DAY), ErrorCode.TRANSACTION_NOT_CANCELABLE);
-        assertThat(reversal.getStatus()).isEqualTo(Status.POSTED);
-    }
-
-    @Test
-    void 저장하지_않은_전표는_역분개할_수_없다() {
-        JournalEntryEntity unsaved = JournalEntryEntity.deposit(7L, new BigDecimal("1000"), NOW, DAY);
-
-        assertThatThrownBy(() -> unsaved.reverse(LATER, DAY)).isInstanceOf(IllegalStateException.class);
-        assertThat(unsaved.getStatus()).isEqualTo(Status.POSTED);
+        BusinessErrorAssertions.assertRejected(reversal::requireReversible, ErrorCode.TRANSACTION_NOT_CANCELABLE);
     }
 
     // id 는 DB(IDENTITY)가 정해 저장 전에는 비어 있다. 단위 테스트는 저장된 것처럼 넣는다

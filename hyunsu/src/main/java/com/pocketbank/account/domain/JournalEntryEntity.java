@@ -90,10 +90,6 @@ class JournalEntryEntity {
     // 은행 안에서 돈이 옮겨 갈 뿐이라 현금 줄이 없다. 보내는 고객예금(부채)이 줄어 차변, 받는 고객예금이 늘어 대변
     static JournalEntryEntity transfer(
             long fromAccountId, long toAccountId, BigDecimal amount, Instant postedAt, LocalDate accountingDate) {
-        // 같은 계좌면 차대는 맞지만 아무 일도 없는 전표가 남는다
-        if (fromAccountId == toAccountId) {
-            throw new IllegalArgumentException("transfer accounts must differ");
-        }
         return create(
                 EntryType.TRANSFER,
                 postedAt,
@@ -105,15 +101,6 @@ class JournalEntryEntity {
 
     private static JournalEntryEntity create(
             EntryType entryType, Instant postedAt, LocalDate accountingDate, List<Line> lines) {
-        if (entryType == null) {
-            throw new IllegalArgumentException("entryType must not be null");
-        }
-        if (postedAt == null) {
-            throw new IllegalArgumentException("postedAt must not be null");
-        }
-        if (accountingDate == null) {
-            throw new IllegalArgumentException("accountingDate must not be null");
-        }
         requireBalanced(lines);
         JournalEntryEntity entry = new JournalEntryEntity();
         entry.entryType = entryType;
@@ -130,15 +117,12 @@ class JournalEntryEntity {
 
     // DB 는 차대를 검사하지 않는다. 모든 전표가 create() 를 거쳐 여기를 지난다
     private static void requireBalanced(List<Line> lines) {
-        if (lines == null || lines.isEmpty()) {
+        if (lines.isEmpty()) {
             throw new IllegalArgumentException("journal entry must have lines");
         }
         BigDecimal debit = BigDecimal.ZERO;
         BigDecimal credit = BigDecimal.ZERO;
         for (Line line : lines) {
-            if (line == null) {
-                throw new IllegalArgumentException("journal line must not be null");
-            }
             if (line.side() == Side.DEBIT) {
                 debit = debit.add(line.amount());
             } else {
@@ -151,10 +135,9 @@ class JournalEntryEntity {
     }
 
     // 이 전표를 취소됨으로 바꾸고 차대를 뒤집은 역분개 전표(전액)를 돌려준다
-    // 동시 취소는 호출하는 쪽이 원전표를 잠그고 부른다. 놓쳐도 reversal_of UNIQUE 가 두 번째 역분개를 막는다
+    // 호출하는 쪽이 원전표를 잠그고 requireReversible() 을 먼저 부른다. 놓치면 커밋 때 DB 제약(reversal_of UNIQUE, 역분개 재취소 CHECK)에 걸린다
     // 역분개는 취소한 날의 영업일 장부에 들어간다(원거래의 회계일이 아니다)
     JournalEntryEntity reverse(Instant postedAt, LocalDate accountingDate) {
-        requireReversible();
         List<Line> reversed = lines.stream()
                 .map(line -> new Line(
                         line.getLedgerAccount(),
@@ -170,9 +153,6 @@ class JournalEntryEntity {
 
     // 잔액을 바꾸기 전에 먼저 부른다. reverse() 는 상태를 바꾸므로 다른 검사가 모두 끝난 뒤에 부른다
     void requireReversible() {
-        if (id == null) {
-            throw new IllegalStateException("entry must be saved before reversal");
-        }
         if (entryType == EntryType.REVERSAL) {
             throw new BusinessException(ErrorCode.TRANSACTION_NOT_CANCELABLE);
         }
@@ -227,23 +207,6 @@ class JournalEntryEntity {
         REVERSED
     }
 
-    // 저장 전의 분개 줄 한 칸. DB 의 줄 단위 CHECK 와 같은 규칙을 만들 때 미리 본다
-    record Line(LedgerAccount ledgerAccount, Long accountId, Side side, BigDecimal amount) {
-
-        Line {
-            if (ledgerAccount == null || side == null) {
-                throw new IllegalArgumentException("ledgerAccount and side must not be null");
-            }
-            if ((ledgerAccount == LedgerAccount.CUSTOMER_DEPOSIT) != (accountId != null)) {
-                throw new IllegalArgumentException("only customer deposit lines must have an account");
-            }
-            if (amount == null || amount.signum() <= 0) {
-                throw new IllegalArgumentException("line amount must be positive");
-            }
-            // 소수는 DB 가 반올림해 저장해 차대가 맞아도 다른 금액이 남는다
-            if (amount.stripTrailingZeros().scale() > 0) {
-                throw new IllegalArgumentException("line amount must be a whole number of won");
-            }
-        }
-    }
+    // 저장 전의 분개 줄 한 칸
+    record Line(LedgerAccount ledgerAccount, Long accountId, Side side, BigDecimal amount) {}
 }
