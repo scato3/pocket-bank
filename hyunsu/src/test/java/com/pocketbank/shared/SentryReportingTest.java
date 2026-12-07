@@ -20,6 +20,7 @@ import jakarta.validation.constraints.NotNull;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -148,6 +149,19 @@ class SentryReportingTest {
         assertThat(JsonPath.<String>read(event, "$.message.formatted")).isEqualTo("journal entries unbalanced");
         assertThat(JsonPath.<String>read(event, "$.tags.unbalancedCount")).isEqualTo("2");
         assertThat(JsonPath.<List<String>>read(event, "$.fingerprint")).containsExactly("journal-entry-unbalanced");
+    }
+
+    @Test
+    void 마감_막힘은_날짜와_건수를_ERROR_로_보내고_한_이슈로_묶는다() {
+        errorReporter.reportClosingBlocked(LocalDate.of(2026, 12, 4), 2);
+
+        assertThat(transport.events).hasSize(1);
+        String event = transport.events.getFirst();
+        assertThat(JsonPath.<String>read(event, "$.level")).isEqualTo("error");
+        assertThat(JsonPath.<String>read(event, "$.message.formatted")).isEqualTo("daily closing blocked");
+        assertThat(JsonPath.<String>read(event, "$.tags.businessDate")).isEqualTo("2026-12-04");
+        assertThat(JsonPath.<String>read(event, "$.tags.unbalancedCount")).isEqualTo("2");
+        assertThat(JsonPath.<List<String>>read(event, "$.fingerprint")).containsExactly("daily-closing-blocked");
     }
 
     @Test

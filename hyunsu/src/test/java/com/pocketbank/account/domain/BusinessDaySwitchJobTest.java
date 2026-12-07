@@ -1,15 +1,21 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.account.domain.AccountFixtures.deposit;
+import static com.pocketbank.account.domain.AccountFixtures.open;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.pocketbank.shared.ErrorReporter;
+import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -18,6 +24,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 // 테스트 트랜잭션 안에서 현재 영업일을 바꾸고 전환한다. 롤백돼 다른 테스트에 남지 않는다
 // 휴일 누락은 휴일이 들어올 일이 없는 2099년으로 본다. 다음 해 휴일 마이그레이션이 들어와도 테스트가 비지 않는다
+// 전환만 보는 테스트는 마감을 가짜로 둔다. 진짜면 다른 테스트가 커밋한 전표의 회계일부터 2099년까지 매일 마감한다
+// 마감 테스트는 다른 테스트의 전표와 섞이지 않게 1990년에서 거래한다(1990-01-01 은 월요일)
 @DataJpaTest
 @Import(AccountDomainTestConfig.class)
 class BusinessDaySwitchJobTest {
@@ -26,9 +34,22 @@ class BusinessDaySwitchJobTest {
     BusinessCalendar businessCalendar;
 
     @Autowired
+    DailyClosing dailyClosing;
+
+    @Autowired
+    TrialBalance trialBalance;
+
+    @Autowired
+    AccountService accountService;
+
+    @Autowired
     JdbcClient jdbcClient;
 
+    @Autowired
+    EntityManager entityManager;
+
     final ErrorReporter errorReporter = mock(ErrorReporter.class);
+    final DailyClosing noClosing = mock(DailyClosing.class);
 
     @Test
     void 자정에_평일이면_그날로_넘어간다() {
@@ -111,16 +132,120 @@ class BusinessDaySwitchJobTest {
         verify(errorReporter, never()).reportMissingHolidays(anyInt());
     }
 
+    @Test
+    void 영업일이_바뀌면_지난_날을_마감한다() {
+        setBusinessDate("1990-01-01");
+        deposit(accountService, open(accountService), "1000");
+
+        job("1990-01-02T00:00:00", dailyClosing).switchBusinessDay();
+
+        assertThat(closedDates()).containsExactly(LocalDate.of(1990, 1, 1));
+    }
+
+    @Test
+    void 영업일이_그대로여도_밀린_날을_마감한다() {
+        setBusinessDate("1990-01-01");
+        deposit(accountService, open(accountService), "1000");
+        setBusinessDate("1990-01-02"); // 자정 마감이 일시 오류로 실패했다
+
+        job("1990-01-02T09:10:00", dailyClosing).switchBusinessDay();
+
+        assertThat(closedDates()).containsExactly(LocalDate.of(1990, 1, 1));
+    }
+
+    @Test
+    void 영업일이_그대로면_막힌_날을_다시_알리지_않는다() {
+        setBusinessDate("1990-01-01");
+        insertOneLineEntry(LocalDate.of(1990, 1, 1));
+        setBusinessDate("1990-01-02");
+
+        job("1990-01-02T09:10:00", dailyClosing).switchBusinessDay();
+
+        assertThat(closedDates()).isEmpty();
+        verify(errorReporter, never()).reportClosingBlocked(any(), anyInt());
+    }
+
+    @Test
+    void 앱_시작_때_마감이_실패해도_전환은_남고_알린다() {
+        setBusinessDate("1990-01-01");
+        RuntimeException failure = new IllegalStateException("closing failed");
+        DailyClosing failing = mock(DailyClosing.class);
+        when(failing.findDatesToClose()).thenThrow(failure);
+
+        job("1990-01-02T09:00:00", failing).switchAndCatchUpOnStartup();
+
+        assertThat(businessDate()).isEqualTo(LocalDate.of(1990, 1, 2));
+        verify(errorReporter).reportUnexpected(failure);
+    }
+
+    @Test
+    void 앱_시작_때는_영업일이_그대로여도_밀린_날을_마감한다() {
+        setBusinessDate("1990-01-01");
+        deposit(accountService, open(accountService), "1000");
+        setBusinessDate("1990-01-02"); // 1990-01-01 마감 전에 앱이 내려갔다
+
+        job("1990-01-02T09:00:00", dailyClosing).switchAndCatchUpOnStartup();
+
+        assertThat(closedDates()).containsExactly(LocalDate.of(1990, 1, 1));
+    }
+
+    @Test
+    void 차대가_안_맞는_날이_있으면_그날부터_마감하지_않고_알린다() {
+        setBusinessDate("1990-01-01");
+        String account = open(accountService);
+        deposit(accountService, account, "1000");
+        setBusinessDate("1990-01-02");
+        long unbalanced = insertOneLineEntry(LocalDate.of(1990, 1, 2));
+        setBusinessDate("1990-01-03");
+        deposit(accountService, account, "500");
+
+        job("1990-01-04T00:00:00", dailyClosing).switchBusinessDay();
+
+        // 1990-01-03 은 차대가 맞지만 전일 잔액(01-02 마감)이 없어 마감하지 않는다
+        assertThat(closedDates()).containsExactly(LocalDate.of(1990, 1, 1));
+        verify(errorReporter).reportClosingBlocked(LocalDate.of(1990, 1, 2), 1);
+        assertThat(trialBalance.findUnbalancedEntryIds(LocalDate.of(1990, 1, 2)))
+                .containsExactly(unbalanced);
+    }
+
     private void switchAt(String kstDateTime) {
+        job(kstDateTime, noClosing).switchBusinessDay();
+    }
+
+    private BusinessDaySwitchJob job(String kstDateTime, DailyClosing closing) {
         Clock clock = Clock.fixed(
                 LocalDateTime.parse(kstDateTime)
                         .atZone(DailyTransferLimit.BANK_ZONE)
                         .toInstant(),
                 DailyTransferLimit.BANK_ZONE);
-        new BusinessDaySwitchJob(businessCalendar, errorReporter, clock).switchBusinessDay();
+        return new BusinessDaySwitchJob(businessCalendar, closing, trialBalance, errorReporter, clock);
+    }
+
+    private long insertOneLineEntry(LocalDate accountingDate) {
+        long entryId = jdbcClient
+                .sql("INSERT INTO journal_entries (entry_type, posted_at, accounting_date)"
+                        + " VALUES ('DEPOSIT', now(), :date) RETURNING id")
+                .param("date", accountingDate)
+                .query(Long.class)
+                .single();
+        jdbcClient
+                .sql("INSERT INTO journal_lines (journal_entry_id, ledger_account, side, amount)"
+                        + " VALUES (:entry, 'CASH', 'DEBIT', 100)")
+                .param("entry", entryId)
+                .update();
+        return entryId;
+    }
+
+    private List<LocalDate> closedDates() {
+        return jdbcClient
+                .sql("SELECT business_date FROM daily_closings WHERE business_date < DATE '1991-01-01'"
+                        + " ORDER BY business_date")
+                .query(LocalDate.class)
+                .list();
     }
 
     private void setBusinessDate(String date) {
+        entityManager.flush();
         jdbcClient
                 .sql("UPDATE business_day SET business_date = CAST(:d AS DATE)")
                 .param("d", date)

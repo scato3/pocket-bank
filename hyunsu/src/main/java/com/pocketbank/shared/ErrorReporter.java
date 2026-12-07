@@ -3,6 +3,7 @@ package com.pocketbank.shared;
 import io.sentry.IScopes;
 import io.sentry.ScopesAdapter;
 import io.sentry.SentryLevel;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
@@ -46,6 +47,15 @@ public class ErrorReporter {
         scopes.captureMessage("journal entries unbalanced", SentryLevel.ERROR, scope -> {
             scope.setTag("unbalancedCount", String.valueOf(count));
             scope.setFingerprint(List.of("journal-entry-unbalanced"));
+        });
+    }
+
+    // 차대가 안 맞는 전표 때문에 그날부터 마감하지 못했다. 어느 전표인지는 로그에 전표 id 로 남긴다
+    public void reportClosingBlocked(LocalDate businessDate, int unbalancedCount) {
+        scopes.captureMessage("daily closing blocked", SentryLevel.ERROR, scope -> {
+            scope.setTag("businessDate", businessDate.toString());
+            scope.setTag("unbalancedCount", String.valueOf(unbalancedCount));
+            scope.setFingerprint(List.of("daily-closing-blocked"));
         });
     }
 

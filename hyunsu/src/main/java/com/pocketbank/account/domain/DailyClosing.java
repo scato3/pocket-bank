@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 // 일 마감: 지난 회계일 하루의 계정과목별 일계와 계좌별 마감 잔액을 남긴다
 // SQL 인 이유: 마감 테이블·계정과목표는 엔티티가 없고, 전날 마감 + 그날 원장 집계를 INSERT … SELECT 한 문장으로 넣는다
-// 함정: 날짜 순서대로, 영업일 전환이 커밋된 뒤에만 마감한다. 앞날이 비면 전일 잔액이 틀리고, 전환 전이면 그날 전표가 더 들어온다
+// 함정: 날짜 순서대로 마감한다. 앞날이 비면 전일 잔액이 틀린다
 @Component
 class DailyClosing {
 

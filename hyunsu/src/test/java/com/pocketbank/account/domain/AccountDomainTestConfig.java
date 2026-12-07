@@ -19,7 +19,8 @@ import org.springframework.context.annotation.Import;
     TransactionHistoryQuery.class,
     LedgerReconciliation.class,
     TrialBalance.class,
-    BusinessCalendar.class
+    BusinessCalendar.class,
+    DailyClosing.class
 })
 public class AccountDomainTestConfig {
 

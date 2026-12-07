@@ -3,6 +3,7 @@ package com.pocketbank.account.domain;
 import java.time.LocalDate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 // 은행 영업일(business_day)과 휴일(holidays)
 // SQL 인 이유: 둘 다 엔티티가 없는 설정성 테이블이다
@@ -40,6 +41,8 @@ class BusinessCalendar {
     // 함정: 행 UPDATE 만 하면 공유 잠금(FOR SHARE)이 끊이지 않을 때 끝내 잠금을 못 얻는다. 새 공유 잠금이 기다리는 UPDATE 를
     // 건너뛰어 합류하기 때문이다. 테이블 잠금은 순서대로 줄을 서 새 거래가 전환 뒤에 선다
     // 이미 넘어갔으면 잠그지 않고 끝낸다. 테이블 잠금 동안 새 거래가 줄을 서므로 바꿀 때만 잡는다
+    // 함정: 이 트랜잭션에서 계좌 등 다른 행을 잠그지 않는다. 거래는 계좌 → 영업일 순서로 잠가 데드락이 난다
+    @Transactional
     boolean advanceTo(LocalDate target) {
         LocalDate current = jdbcClient
                 .sql("SELECT business_date FROM business_day")

@@ -362,7 +362,7 @@ MSA와 Kafka는 **문제를 직접 재현한 뒤에** 도입한다. 처음부터
   - ✅ ②-d-4 중복 방어 정리: 결과 타입·멱등 저장 (`TransactionResult` null·결과 없는 멱등 기록·`TransactionPage` 복사 제거, 업무 CHECK 3개는 유지. `11c-closing-2d-4.md`)
   - ③ 사용자 결정: 계산은 SQL `INSERT … SELECT`, 하루 한 트랜잭션·날짜 순서·불일치 날에서 멈춤, 마감할 날짜는 영업일 + 전표가 있는 날(처음이면 가장 이른 회계일부터), 전환 작업이 전환 커밋 뒤에 부른다
   - ✅ ③-a 마감 계산 (`DailyClosing`: 마감할 날짜·마감 기록·계정과목별 일계·계좌별 마감 잔액, `TrialBalance.findUnbalancedEntryIds(date)`. `11c-closing-3a.md`)
-  - ⬜ ③-b 전환 작업에 연결 (전환 커밋 뒤 따라잡기, 불일치면 멈추고 ERROR + Sentry, 앱 시작 때도)
+  - ✅ ③-b 전환 작업에 연결 (전환 커밋 뒤 날짜 순서로 마감, 불균형 날에서 멈춤. 사용자 결정: 10분마다 시도·막힘 알림은 전환 때와 앱 시작 때만, 앱 시작 때 마감 실패는 ERROR + Sentry 후 앱은 뜬다. `11c-closing-3b.md`)
 
 ### 11d. 거래 내역 캐시 — 조회 성능 심화 [심화] ⬜
 - 선행: 7, 8a(역분개)

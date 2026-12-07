@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 // 전제: 마감 행(daily_closings)을 커밋해 남기는 테스트가 없다. 남으면 마감할 날짜가 그 다음 날부터라 1990년이 빠진다
 // 1990-01-01 은 월요일이다
 @DataJpaTest
-@Import({AccountDomainTestConfig.class, DailyClosing.class})
+@Import(AccountDomainTestConfig.class)
 class DailyClosingTest {
 
     static final LocalDate MON = LocalDate.of(1990, 1, 1);
