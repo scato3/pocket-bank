@@ -136,7 +136,6 @@ class JournalEntryEntity {
 
     // 이 전표를 취소됨으로 바꾸고 차대를 뒤집은 역분개 전표(전액)를 돌려준다
     // 호출하는 쪽이 원전표를 잠그고 requireReversible() 을 먼저 부른다. 놓치면 커밋 때 DB 제약(reversal_of UNIQUE, 역분개 재취소 CHECK)에 걸린다
-    // 역분개는 취소한 날의 영업일 장부에 들어간다(원거래의 회계일이 아니다)
     JournalEntryEntity reverse(Instant postedAt, LocalDate accountingDate) {
         List<Line> reversed = lines.stream()
                 .map(line -> new Line(

@@ -24,7 +24,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 거래 취소: 입금·출금·이체를 한국 날짜로 당일만 전액 취소한다(이체는 보낸 계좌만)
+// 거래 취소: 입금·출금·이체를 거래한 영업일에만 전액 취소한다(이체는 보낸 계좌만)
 @DataJpaTest
 @Import({
     TestcontainersConfiguration.class,
@@ -78,19 +78,14 @@ class AccountCancelTest {
     }
 
     @Test
-    void 역분개_전표는_취소한_때의_영업일을_회계일로_받고_원전표의_회계일은_그대로다() {
+    void 역분개_전표는_원전표와_같은_영업일에_들어간다() {
         String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
-        LocalDate depositDay = accountingDateOf(depositId);
-        jdbcClient
-                .sql("UPDATE business_day SET business_date = DATE '2000-01-05'")
-                .update();
 
         TransactionResult result = accountService.cancel(newKey(), account, depositId);
         entityManager.flush();
 
-        assertThat(accountingDateOf(result.transactionId())).isEqualTo(LocalDate.of(2000, 1, 5));
-        assertThat(accountingDateOf(depositId)).isEqualTo(depositDay).isNotEqualTo(LocalDate.of(2000, 1, 5));
+        assertThat(accountingDateOf(result.transactionId())).isEqualTo(accountingDateOf(depositId));
     }
 
     @Test
@@ -199,21 +194,20 @@ class AccountCancelTest {
     }
 
     @Test
-    void 한국_날짜가_바뀌면_취소할_수_없다() {
-        String account = openWith(accountService, "1000"); // 한국 11-17 18:00
+    void 영업일이_바뀌면_한국_날짜가_같아도_취소할_수_없다() {
+        String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
-        clock.reset(Instant.parse("2026-11-17T15:00:00Z")); // 한국 11-18 00:00
+        moveBusinessDateToNextDay();
 
         assertRejected(() -> accountService.cancel(newKey(), account, depositId), ErrorCode.CANCEL_PERIOD_EXPIRED);
         assertThat(statusOf(depositId)).isEqualTo("POSTED");
     }
 
     @Test
-    void UTC_날짜가_달라도_한국_날짜가_같으면_취소된다() {
-        clock.reset(Instant.parse("2026-11-16T15:00:00Z")); // 한국 11-17 00:00, UTC 로는 11-16
+    void 한국_날짜가_바뀌어도_영업일이_같으면_취소된다() {
         String account = openWith(accountService, "1000");
         UUID depositId = lastTransactionOf(account);
-        clock.reset(Instant.parse("2026-11-17T14:59:59Z")); // 한국 11-17 23:59:59
+        clock.reset(Instant.parse("2026-11-17T15:00:00Z")); // 한국 11-18 00:00, 전환은 아직 안 돌았다
 
         accountService.cancel(newKey(), account, depositId);
 
@@ -260,6 +254,13 @@ class AccountCancelTest {
                 .param("id", transactionId)
                 .query(LocalDate.class)
                 .single();
+    }
+
+    private void moveBusinessDateToNextDay() {
+        entityManager.flush();
+        jdbcClient
+                .sql("UPDATE business_day SET business_date = business_date + 1")
+                .update();
     }
 
     private UUID lastTransactionOf(String accountNumber) {

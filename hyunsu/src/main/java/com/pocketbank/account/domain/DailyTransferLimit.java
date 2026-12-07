@@ -22,7 +22,6 @@ import org.springframework.stereotype.Component;
 @EnableConfigurationProperties(TransferLimitProperties.class)
 class DailyTransferLimit {
 
-    // 은행 업무 날짜(한국). 거래 취소 기간(당일)도 이 날짜로 본다
     static final ZoneId BANK_ZONE = ZoneId.of("Asia/Seoul");
     private static final QJournalLineEntity line = QJournalLineEntity.journalLineEntity;
     private static final QJournalEntryEntity entry = QJournalEntryEntity.journalEntryEntity;

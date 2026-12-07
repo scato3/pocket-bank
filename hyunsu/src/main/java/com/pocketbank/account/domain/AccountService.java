@@ -170,8 +170,8 @@ public class AccountService {
         return toTransactionResult(entry, null, sender);
     }
 
-    // 거래 취소: 한국 날짜로 당일만, 전액. 이체는 보낸 계좌만 취소한다
-    // 잠금 순서: 원전표 → 관련 계좌(계좌번호 순서). 동시 취소는 원전표 잠금에서 줄을 서고 뒤 요청은 REVERSED 로 거부된다
+    // 거래 취소: 거래한 영업일(회계일)에만, 전액. 이체는 보낸 계좌만 취소한다
+    // 잠금 순서: 원전표 → 관련 계좌(계좌번호 순서) → 영업일. 동시 취소는 원전표 잠금에서 줄을 서고 뒤 요청은 REVERSED 로 거부된다
     private TransactionResult performCancel(String accountNumber, UUID transactionNumber) {
         JournalEntryEntity original = journalEntryRepository
                 .findForUpdateByPublicId(transactionNumber)
@@ -190,9 +190,10 @@ public class AccountService {
         for (String number : customerLines.keySet()) { // 계좌번호 순서로 잠근다(데드락 방지)
             accounts.put(number, lockAccount(number));
         }
-        // 계좌를 잠근 뒤 읽은 시각으로 기간을 보고 역분개 전표에도 쓴다. 락을 기다리는 사이 한국 자정을 넘기면 거부된다
-        Instant postedAt = Instant.now(clock);
-        requireSameBankDay(original.getPostedAt(), postedAt);
+        LocalDate accountingDate = businessCalendar.lockCurrentBusinessDate();
+        if (!original.getAccountingDate().equals(accountingDate)) {
+            throw new BusinessException(ErrorCode.CANCEL_PERIOD_EXPIRED);
+        }
         // 원거래의 대변 줄 계좌는 내보내고 차변 줄 계좌는 돌려받는다. 출금·입금과 같은 상태·잔액 규칙을 탄다
         for (Map.Entry<String, JournalLineEntity> entry : customerLines.entrySet()) {
             if (entry.getValue().getSide() == Side.CREDIT) {
@@ -205,8 +206,7 @@ public class AccountService {
                 accounts.get(entry.getKey()).deposit(entry.getValue().getAmount());
             }
         }
-        LocalDate accountingDate = businessCalendar.lockCurrentBusinessDate();
-        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(postedAt, accountingDate));
+        JournalEntryEntity reversal = journalEntryRepository.save(original.reverse(Instant.now(clock), accountingDate));
         return toTransactionResult(reversal, original.getPublicId(), accounts.get(accountNumber));
     }
 
@@ -234,13 +234,6 @@ public class AccountService {
                 throw rejected;
             }
             throw new BusinessException(ErrorCode.TRANSFER_CANCEL_REJECTED_BY_RECEIVER);
-        }
-    }
-
-    private static void requireSameBankDay(Instant originalPostedAt, Instant now) {
-        if (!LocalDate.ofInstant(originalPostedAt, DailyTransferLimit.BANK_ZONE)
-                .equals(LocalDate.ofInstant(now, DailyTransferLimit.BANK_ZONE))) {
-            throw new BusinessException(ErrorCode.CANCEL_PERIOD_EXPIRED);
         }
     }
 

@@ -137,20 +137,18 @@ class DailyClosingTest {
     }
 
     @Test
-    void 취소한_날에는_역분개가_그날_변동으로_들어간다() {
+    void 같은_날_취소한_거래는_원거래와_역분개가_그날_차변과_대변에_모두_들어간다() {
         businessDate(MON);
         String account = open(accountService);
         var original = accountService.deposit(newKey(), account, new BigDecimal("1000"));
-        businessDate(MON.plusDays(1));
         accountService.cancel(newKey(), account, original.transactionId());
-        businessDate(MON.plusDays(2));
+        businessDate(MON.plusDays(1));
 
         dailyClosing.close(MON);
-        dailyClosing.close(MON.plusDays(1));
 
-        assertThat(ledgerBalances(MON.plusDays(1)))
-                .containsExactly(tuple("CASH", 1000L, 0L, 1000L, 0L), tuple("CUSTOMER_DEPOSIT", 1000L, 1000L, 0L, 0L));
-        assertThat(accountBalances(MON.plusDays(1))).containsExactly(tuple(idOf(jdbcClient, account), 0L));
+        assertThat(ledgerBalances(MON))
+                .containsExactly(tuple("CASH", 0L, 1000L, 1000L, 0L), tuple("CUSTOMER_DEPOSIT", 0L, 1000L, 1000L, 0L));
+        assertThat(accountBalances(MON)).containsExactly(tuple(idOf(jdbcClient, account), 0L));
     }
 
     @Test
