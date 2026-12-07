@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -56,15 +57,31 @@ class TrialBalance {
     // 줄이 없는 전표는 차변·대변이 둘 다 0 이라 줄 수도 함께 본다
     @Transactional(readOnly = true)
     List<Long> findUnbalancedEntryIds() {
-        return jdbcClient.sql("""
-                        SELECT e.id
-                          FROM journal_entries e
-                          LEFT JOIN journal_lines l ON l.journal_entry_id = e.id
-                         GROUP BY e.id
-                        HAVING COUNT(l.id) = 0
-                            OR COALESCE(SUM(l.amount) FILTER (WHERE l.side = 'DEBIT'), 0)
-                               <> COALESCE(SUM(l.amount) FILTER (WHERE l.side = 'CREDIT'), 0)
-                         ORDER BY e.id
-                        """).query(Long.class).list();
+        return jdbcClient
+                .sql(UNBALANCED_ENTRIES.formatted(""))
+                .query(Long.class)
+                .list();
     }
+
+    // 회계일 하루치. 일 마감 전에 본다
+    @Transactional(readOnly = true)
+    List<Long> findUnbalancedEntryIds(LocalDate accountingDate) {
+        return jdbcClient
+                .sql(UNBALANCED_ENTRIES.formatted("WHERE e.accounting_date = :date"))
+                .param("date", accountingDate)
+                .query(Long.class)
+                .list();
+    }
+
+    private static final String UNBALANCED_ENTRIES = """
+            SELECT e.id
+              FROM journal_entries e
+              LEFT JOIN journal_lines l ON l.journal_entry_id = e.id
+             %s
+             GROUP BY e.id
+            HAVING COUNT(l.id) = 0
+                OR COALESCE(SUM(l.amount) FILTER (WHERE l.side = 'DEBIT'), 0)
+                   <> COALESCE(SUM(l.amount) FILTER (WHERE l.side = 'CREDIT'), 0)
+             ORDER BY e.id
+            """;
 }
