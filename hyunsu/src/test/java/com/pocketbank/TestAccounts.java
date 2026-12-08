@@ -35,16 +35,14 @@ public final class TestAccounts {
                     .param("no", accountNumber)
                     .param("ids", entryIds.isEmpty() ? List.of(-1L) : entryIds)
                     .update();
-            // 타행 송금 건은 계좌·전표를 가리켜 그보다 먼저 지운다. 멱등 기록은 송금 번호로 찾아 함께 지운다
+            // 보류는 계좌·전표를 가리켜 그보다 먼저 지운다. 송금 건은 계좌번호로 찾는다(외래 키 없음)
             jdbcClient
-                    .sql(
-                            "DELETE FROM idempotency_records WHERE interbank_transfer_id IN (SELECT public_id FROM interbank_transfers"
-                                    + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no))")
+                    .sql("DELETE FROM payment_holds"
+                            + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no)")
                     .param("no", accountNumber)
                     .update();
             jdbcClient
-                    .sql("DELETE FROM interbank_transfers"
-                            + " WHERE account_id = (SELECT id FROM accounts WHERE account_number = :no)")
+                    .sql("DELETE FROM interbank_transfers WHERE from_account_number = :no")
                     .param("no", accountNumber)
                     .update();
             if (!entryIds.isEmpty()) {

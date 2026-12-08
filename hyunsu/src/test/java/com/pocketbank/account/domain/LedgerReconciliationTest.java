@@ -5,8 +5,6 @@ import static com.pocketbank.account.domain.AccountFixtures.deposit;
 import static com.pocketbank.account.domain.AccountFixtures.open;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.pocketbank.TestIdempotencyKeys;
-import com.pocketbank.account.InterbankTransferOutcome;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -25,7 +23,7 @@ class LedgerReconciliationTest {
     AccountService accountService;
 
     @Autowired
-    InterbankTransferService interbankTransferService;
+    HoldService holdService;
 
     @Autowired
     LedgerReconciliation ledgerReconciliation;
@@ -58,22 +56,23 @@ class LedgerReconciliationTest {
     }
 
     @Test
-    void 보류_금액이_결과를_기다리는_송금_합계와_같으면_어긋나지_않는다() {
+    void 보류_금액이_묶인_보류_합계와_같으면_어긋나지_않는다() {
         String accountNumber = open(accountService);
         deposit(accountService, accountNumber, "1000");
-        UUID pending = requestInterbankTransfer(accountNumber, "300");
-        UUID unknown = requestInterbankTransfer(accountNumber, "200");
-        UUID succeeded = requestInterbankTransfer(accountNumber, "100");
-        interbankTransferService.completeInterbankTransfer(unknown, InterbankTransferOutcome.UNKNOWN);
-        interbankTransferService.completeInterbankTransfer(succeeded, InterbankTransferOutcome.SUCCEEDED);
+        holdService.place(UUID.randomUUID(), accountNumber, new BigDecimal("300"));
+        holdService.settle(holdService
+                .place(UUID.randomUUID(), accountNumber, new BigDecimal("200"))
+                .holdId());
+        holdService.release(holdService
+                .place(UUID.randomUUID(), accountNumber, new BigDecimal("100"))
+                .holdId());
         entityManager.flush();
 
-        assertThat(pending).isNotNull();
         assertThat(ledgerReconciliation.findHoldMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
     }
 
     @Test
-    void 결과를_기다리는_송금_없이_보류만_남은_계좌를_찾는다() {
+    void 묶인_보류_없이_보류_금액만_남은_계좌를_찾는다() {
         String accountNumber = open(accountService);
         deposit(accountService, accountNumber, "1000");
         entityManager.flush();
@@ -137,13 +136,5 @@ class LedgerReconciliationTest {
                 .param("balance", balance)
                 .param("no", accountNumber)
                 .update();
-    }
-
-    private UUID requestInterbankTransfer(String accountNumber, String amount) {
-        return interbankTransferService
-                .requestInterbankTransfer(
-                        TestIdempotencyKeys.newKey(), accountNumber, "088", "100-0000000001", new BigDecimal(amount))
-                .transfer()
-                .transactionId();
     }
 }

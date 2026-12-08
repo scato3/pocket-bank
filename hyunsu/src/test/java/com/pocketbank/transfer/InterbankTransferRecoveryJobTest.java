@@ -6,9 +6,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.pocketbank.account.AccountApi;
-import com.pocketbank.account.InterbankTransferStatus;
-import com.pocketbank.account.OpenInterbankTransfer;
 import com.pocketbank.shared.ErrorReporter;
 import java.time.Clock;
 import java.time.Duration;
@@ -23,7 +20,7 @@ class InterbankTransferRecoveryJobTest {
 
     private static final Instant NOW = Instant.parse("2026-12-08T01:00:00Z");
 
-    final AccountApi accountApi = mock(AccountApi.class);
+    final InterbankTransferStore store = mock(InterbankTransferStore.class);
     final InterbankTransferFlow flow = mock(InterbankTransferFlow.class);
     final ErrorReporter errorReporter = mock(ErrorReporter.class);
 
@@ -31,7 +28,7 @@ class InterbankTransferRecoveryJobTest {
     void 한_건이_실패해도_나머지를_조회하고_실패는_알린다() {
         OpenInterbankTransfer first = open();
         OpenInterbankTransfer second = open();
-        when(accountApi.openInterbankTransfers(any())).thenReturn(List.of(first, second));
+        when(store.findOpen(any())).thenReturn(List.of(first, second));
         RuntimeException failure = new IllegalStateException("boom");
         doThrow(failure).when(flow).resolve(first);
 
@@ -43,18 +40,18 @@ class InterbankTransferRecoveryJobTest {
 
     @Test
     void 요청한_지_minAge가_지난_송금만_가져온다() {
-        when(accountApi.openInterbankTransfers(any())).thenReturn(List.of());
+        when(store.findOpen(any())).thenReturn(List.of());
 
         job().recover();
 
-        verify(accountApi).openInterbankTransfers(NOW.minus(Duration.ofMinutes(1)));
+        verify(store).findOpen(NOW.minus(Duration.ofMinutes(1)));
     }
 
     private InterbankTransferRecoveryJob job() {
         InterbankRecoveryProperties properties =
                 new InterbankRecoveryProperties(Duration.ofMinutes(1), Duration.ofMinutes(11), Duration.ofMinutes(30));
         return new InterbankTransferRecoveryJob(
-                accountApi, flow, properties, errorReporter, Clock.fixed(NOW, ZoneOffset.UTC));
+                store, flow, properties, errorReporter, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static OpenInterbankTransfer open() {

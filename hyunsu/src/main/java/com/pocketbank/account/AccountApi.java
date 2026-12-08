@@ -1,11 +1,10 @@
 package com.pocketbank.account;
 
 import com.pocketbank.account.domain.AccountService;
-import com.pocketbank.account.domain.InterbankTransferService;
+import com.pocketbank.account.domain.HoldService;
 import com.pocketbank.account.domain.TransactionHistoryQuery;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -15,15 +14,13 @@ import org.springframework.stereotype.Component;
 public class AccountApi {
 
     private final AccountService accountService;
-    private final InterbankTransferService interbankTransferService;
+    private final HoldService holdService;
     private final TransactionHistoryQuery transactionHistoryQuery;
 
     AccountApi(
-            AccountService accountService,
-            InterbankTransferService interbankTransferService,
-            TransactionHistoryQuery transactionHistoryQuery) {
+            AccountService accountService, HoldService holdService, TransactionHistoryQuery transactionHistoryQuery) {
         this.accountService = accountService;
-        this.interbankTransferService = interbankTransferService;
+        this.holdService = holdService;
         this.transactionHistoryQuery = transactionHistoryQuery;
     }
 
@@ -61,31 +58,21 @@ public class AccountApi {
         return accountService.cancel(key, accountNumber, transactionNumber);
     }
 
-    // 타행 송금은 두 번 부른다. 요청(보류) → 트랜잭션 밖에서 상대 은행 호출 → 결과 반영
-    public InterbankTransferRequested requestInterbankTransfer(
-            IdempotencyKey key,
-            String fromAccountNumber,
-            String toBankCode,
-            String toAccountNumber,
-            BigDecimal amount) {
-        return interbankTransferService.requestInterbankTransfer(
-                key, fromAccountNumber, toBankCode, toAccountNumber, amount);
+    // 지급 보류(타행 송금 등). 보류 번호로 멱등하다
+    public HoldResult placeHold(UUID holdId, String accountNumber, BigDecimal amount) {
+        return holdService.place(holdId, accountNumber, amount);
     }
 
-    public InterbankTransferResult completeInterbankTransfer(UUID transactionId, InterbankTransferOutcome outcome) {
-        return interbankTransferService.completeInterbankTransfer(transactionId, outcome);
+    public HoldResult settleHold(UUID holdId) {
+        return holdService.settle(holdId);
     }
 
-    public List<OpenInterbankTransfer> openInterbankTransfers(Instant requestedBefore) {
-        return interbankTransferService.findOpenInterbankTransfers(requestedBefore);
+    public HoldResult releaseHold(UUID holdId) {
+        return holdService.release(holdId);
     }
 
-    public boolean markInterbankTransferForReview(UUID transactionId) {
-        return interbankTransferService.markInterbankTransferForReview(transactionId);
-    }
-
-    public InterbankTransferResult interbankTransfer(String accountNumber, UUID transactionId) {
-        return interbankTransferService.interbankTransfer(accountNumber, transactionId);
+    public Optional<HoldResult> findHold(UUID holdId) {
+        return holdService.find(holdId);
     }
 
     public TransactionPage transactions(String accountNumber, Long cursor, int size) {

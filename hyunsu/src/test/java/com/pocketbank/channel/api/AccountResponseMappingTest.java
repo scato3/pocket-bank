@@ -48,7 +48,7 @@ class AccountResponseMappingTest {
         assertThat(Arrays.stream(AccountResponse.Status.values()).map(Enum::name))
                 .containsExactly("ACTIVE", "SUSPENDED", "CLOSED");
         assertThat(Arrays.stream(InterbankTransferResponse.Status.values()).map(Enum::name))
-                .containsExactly("PENDING", "SUCCEEDED", "FAILED", "UNKNOWN", "MANUAL_REVIEW");
+                .containsExactly("REQUESTED", "PENDING", "SUCCEEDED", "FAILED", "UNKNOWN", "MANUAL_REVIEW");
         assertThat(Arrays.stream(TransactionsResponse.Type.values()).map(Enum::name))
                 .containsExactly(
                         "DEPOSIT",

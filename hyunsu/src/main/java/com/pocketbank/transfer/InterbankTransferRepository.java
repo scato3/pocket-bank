@@ -1,6 +1,5 @@
-package com.pocketbank.account.domain;
+package com.pocketbank.transfer;
 
-import com.pocketbank.account.InterbankTransferStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -14,11 +13,13 @@ interface InterbankTransferRepository extends JpaRepository<InterbankTransferEnt
 
     Optional<InterbankTransferEntity> findByPublicId(UUID publicId);
 
+    Optional<InterbankTransferEntity> findByIdempotencyKey(String idempotencyKey);
+
+    // 상태를 바꾸는 쪽(요청 스레드·복구 작업)이 이 행에서 줄을 선다
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<InterbankTransferEntity> findForUpdateByPublicId(UUID publicId);
+
     // 복구 작업용. 부분 인덱스(ix_interbank_transfers_open)를 쓴다
     List<InterbankTransferEntity> findTop100ByStatusInAndRequestedAtBeforeOrderByRequestedAt(
             Collection<InterbankTransferStatus> statuses, Instant requestedBefore);
-
-    // 결과 반영은 송금 건 → 계좌 순서로 잠근다. 같은 송금에 결과가 동시에 와도 하나만 보류를 확정·해제한다
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    Optional<InterbankTransferEntity> findForUpdateByPublicId(UUID publicId);
 }

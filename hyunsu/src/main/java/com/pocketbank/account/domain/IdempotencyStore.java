@@ -60,37 +60,6 @@ class IdempotencyStore {
         return Optional.of(stored.snapshot());
     }
 
-    // 타행 송금용. 결과 스냅샷 대신 송금 건 번호를 남기고 돌려준다(송금의 결과는 나중에 정해진다)
-    Optional<UUID> claimInterbankTransfer(String key, Record request) {
-        String requestHash = hash(request);
-        if (insertClaim(Scope.INTERBANK_TRANSFER, key, requestHash)) {
-            return Optional.empty();
-        }
-        StoredTransfer stored = jdbcClient
-                .sql("SELECT request_hash, interbank_transfer_id FROM idempotency_records"
-                        + " WHERE scope = :scope AND idempotency_key = :key")
-                .param("scope", Scope.INTERBANK_TRANSFER.name())
-                .param("key", key)
-                .query((rs, row) -> new StoredTransfer(
-                        rs.getString("request_hash"), rs.getObject("interbank_transfer_id", UUID.class)))
-                .single();
-        requireSameRequest(stored.requestHash(), requestHash);
-        return Optional.of(stored.transferId());
-    }
-
-    void completeInterbankTransfer(String key, UUID transferId) {
-        int updated = jdbcClient
-                .sql("UPDATE idempotency_records SET interbank_transfer_id = :transferId"
-                        + " WHERE scope = :scope AND idempotency_key = :key AND interbank_transfer_id IS NULL")
-                .param("transferId", transferId)
-                .param("scope", Scope.INTERBANK_TRANSFER.name())
-                .param("key", key)
-                .update();
-        if (updated != 1) {
-            throw new IllegalStateException("idempotency record not claimed or already completed: INTERBANK_TRANSFER");
-        }
-    }
-
     private boolean insertClaim(Scope scope, String key, String requestHash) {
         int inserted = jdbcClient
                 .sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, created_at)"
@@ -169,14 +138,11 @@ class IdempotencyStore {
     // 커밋된 기록에는 결과가 늘 있다. 선점과 complete() 가 한 트랜잭션이라 결과 없이 커밋되지 않는다
     private record Stored(String requestHash, TransactionResult snapshot) {}
 
-    private record StoredTransfer(String requestHash, UUID transferId) {}
-
     // 키의 범위. ck_idempotency_records_scope 와 같은 값이어야 한다
     enum Scope {
         DEPOSIT,
         WITHDRAWAL,
         TRANSFER,
-        CANCEL,
-        INTERBANK_TRANSFER
+        CANCEL
     }
 }

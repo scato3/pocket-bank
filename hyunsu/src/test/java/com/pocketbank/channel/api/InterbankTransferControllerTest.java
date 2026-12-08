@@ -68,7 +68,6 @@ class InterbankTransferControllerTest {
         String body = transfer(account, 200);
 
         assertThat(JsonPath.<String>read(body, "$.data.status")).isEqualTo("SUCCEEDED");
-        assertThat(JsonPath.<Integer>read(body, "$.data.balance")).isEqualTo(300);
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("300");
         String history = restTestClient
                 .get()
@@ -91,7 +90,12 @@ class InterbankTransferControllerTest {
         String body = transfer(account, 202);
 
         assertThat(JsonPath.<String>read(body, "$.data.status")).isEqualTo("UNKNOWN");
-        assertThat(JsonPath.<Integer>read(body, "$.data.availableBalance")).isEqualTo(300);
+        assertThat(jdbcClient
+                        .sql("SELECT held_amount::text FROM accounts WHERE account_number = :no")
+                        .param("no", account)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("700");
         assertThat(balanceOf(jdbcClient, account)).isEqualTo("1000");
         String transactionId = JsonPath.read(body, "$.data.transactionId");
         String status = restTestClient

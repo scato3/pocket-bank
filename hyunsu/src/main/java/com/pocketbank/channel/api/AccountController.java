@@ -4,14 +4,14 @@ import com.pocketbank.account.AccountApi;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.IdempotencyKey;
-import com.pocketbank.account.InterbankTransferResult;
-import com.pocketbank.account.InterbankTransferStatus;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ApiResponse;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import com.pocketbank.transfer.InterbankTransferFlow;
+import com.pocketbank.transfer.InterbankTransferResult;
+import com.pocketbank.transfer.InterbankTransferStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -109,7 +109,7 @@ class AccountController {
     ApiResponse<InterbankTransferResponse> interbankTransferStatus(
             @PathVariable @ValidAccountNumber String accountNumber, @PathVariable UUID transactionId) {
         return ApiResponse.success(
-                InterbankTransferResponse.from(accountApi.interbankTransfer(accountNumber, transactionId)));
+                InterbankTransferResponse.from(interbankTransferFlow.find(accountNumber, transactionId)));
     }
 
     @PostMapping("/{accountNumber}/suspend")
@@ -166,25 +166,16 @@ class AccountController {
             @NotNull @ValidAccountNumber String toAccountNumber,
             @NotNull BigDecimal amount) {}
 
-    record InterbankTransferResponse(
-            UUID transactionId,
-            Status status,
-            BigDecimal amount,
-            Instant requestedAt,
-            BigDecimal balance,
-            BigDecimal availableBalance) {
+    // 송금 건의 상태만 싣는다. 잔액은 계좌 API 에서 본다(송금 쪽은 잔액을 모른다)
+    record InterbankTransferResponse(UUID transactionId, Status status, BigDecimal amount, Instant requestedAt) {
 
         static InterbankTransferResponse from(InterbankTransferResult result) {
             return new InterbankTransferResponse(
-                    result.transactionId(),
-                    Status.from(result.status()),
-                    result.amount(),
-                    result.requestedAt(),
-                    result.balance(),
-                    result.availableBalance());
+                    result.transactionId(), Status.from(result.status()), result.amount(), result.requestedAt());
         }
 
         enum Status {
+            REQUESTED,
             PENDING,
             SUCCEEDED,
             FAILED,
@@ -193,6 +184,7 @@ class AccountController {
 
             static Status from(InterbankTransferStatus status) {
                 return switch (status) {
+                    case REQUESTED -> REQUESTED;
                     case PENDING -> PENDING;
                     case SUCCEEDED -> SUCCEEDED;
                     case FAILED -> FAILED;

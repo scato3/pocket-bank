@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Import;
     TestcontainersConfiguration.class,
     AccountApi.class,
     AccountService.class,
-    InterbankTransferService.class,
+    HoldService.class,
     DailyTransferLimit.class,
     IdempotencyStore.class,
     TransactionHistoryQuery.class,

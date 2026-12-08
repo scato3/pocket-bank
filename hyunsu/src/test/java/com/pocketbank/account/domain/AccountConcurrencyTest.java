@@ -15,7 +15,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestAccounts;
 import com.pocketbank.account.IdempotencyKey;
-import com.pocketbank.account.InterbankTransferOutcome;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
@@ -62,7 +61,7 @@ class AccountConcurrencyTest {
     AccountService accountService;
 
     @Autowired
-    InterbankTransferService interbankTransferService;
+    HoldService holdService;
 
     @Autowired
     LedgerReconciliation ledgerReconciliation;
@@ -345,7 +344,7 @@ class AccountConcurrencyTest {
     }
 
     @Test
-    void 잔액_천원에_칠백원_타행_송금과_칠백원_출금을_동시에_보내면_한_건만_성공한다() throws Exception {
+    void 잔액_천원에_칠백원_보류와_칠백원_출금을_동시에_보내면_한_건만_성공한다() throws Exception {
         accountNumber = openCommitted();
         deposit(accountService, accountNumber, "1000");
         AtomicInteger success = new AtomicInteger();
@@ -353,8 +352,7 @@ class AccountConcurrencyTest {
         List<Throwable> unexpected = runConcurrently(REQUESTS, Duration.ofSeconds(30), i -> {
             try {
                 if (i % 2 == 0) {
-                    interbankTransferService.requestInterbankTransfer(
-                            newKey(), accountNumber, "088", "100-0000000001", new BigDecimal("700"));
+                    holdService.place(UUID.randomUUID(), accountNumber, new BigDecimal("700"));
                 } else {
                     accountService.withdraw(newKey(), accountNumber, new BigDecimal("700"));
                 }
@@ -368,28 +366,29 @@ class AccountConcurrencyTest {
 
         assertThat(unexpected).isEmpty();
         assertThat(success.get()).isEqualTo(1);
-        // 송금이 이겼으면 잔액 1000·보류 700, 출금이 이겼으면 잔액 300·보류 0. 어느 쪽이든 지급 가능 잔액은 300
+        // 보류가 이겼으면 잔액 1000·보류 700, 출금이 이겼으면 잔액 300·보류 0. 어느 쪽이든 지급 가능 잔액은 300
         assertThat(availableBalance()).isEqualTo("300");
     }
 
     @Test
-    void 같은_타행_송금에_성공과_실패가_동시에_와도_보류는_한_번만_확정되거나_풀린다() throws Exception {
+    void 같은_보류에_확정과_해제가_동시에_와도_한쪽만_반영된다() throws Exception {
         accountNumber = openCommitted();
         deposit(accountService, accountNumber, "1000");
-        UUID transferId = interbankTransferService
-                .requestInterbankTransfer(newKey(), accountNumber, "088", "100-0000000001", new BigDecimal("700"))
-                .transfer()
-                .transactionId();
+        UUID holdId = holdService
+                .place(UUID.randomUUID(), accountNumber, new BigDecimal("700"))
+                .holdId();
 
-        List<Throwable> unexpected = runConcurrently(
-                REQUESTS,
-                Duration.ofSeconds(30),
-                i -> interbankTransferService.completeInterbankTransfer(
-                        transferId, i % 2 == 0 ? InterbankTransferOutcome.SUCCEEDED : InterbankTransferOutcome.FAILED));
+        List<Throwable> errors = runConcurrently(REQUESTS, Duration.ofSeconds(30), i -> {
+            if (i % 2 == 0) {
+                holdService.settle(holdId);
+            } else {
+                holdService.release(holdId);
+            }
+        });
 
-        assertThat(unexpected).isEmpty();
+        // 진 쪽은 끝난 보류를 반대로 바꾸려다 거부된다
+        assertThat(errors).allMatch(e -> e instanceof IllegalStateException);
         assertThat(heldAmount()).isEqualTo("0");
-        // 성공이 이겼으면 잔액 300·전표 1건, 실패가 이겼으면 잔액 1000·전표 0건
         long entries = entryCount("INTERBANK_TRANSFER");
         assertThat(balance()).isEqualTo(entries == 1 ? "300" : "1000");
         assertThat(entries).isLessThanOrEqualTo(1L);

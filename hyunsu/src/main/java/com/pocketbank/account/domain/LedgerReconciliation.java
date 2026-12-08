@@ -5,7 +5,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-// 대사: 계좌 잔액(accounts.balance)이 원장과, 보류 금액(accounts.held_amount)이 결과를 기다리는 송금과 어긋난 계좌를 찾는다
+// 대사: 계좌 잔액(accounts.balance)이 원장과, 보류 금액(accounts.held_amount)이 묶인 보류 합계와 어긋난 계좌를 찾는다
 // 결과는 로그·알림에 남기므로 계좌번호가 아니라 내부 id 로 돌려준다
 // SQL 인 이유: 계정과목표(ledger_accounts)는 엔티티가 없고, 부호 집계(CASE·HAVING)는 SQL 한 문장이 더 읽기 쉽다
 @Component
@@ -35,16 +35,15 @@ class LedgerReconciliation {
                         """).query(Long.class).list();
     }
 
-    // 보류는 PENDING·UNKNOWN·MANUAL_REVIEW 송금이 묶은 돈이다. 어긋나면 돈이 영원히 묶이거나(해제 누락) 보류 없이 송금이 나간다
+    // 어긋나면 돈이 영원히 묶이거나(해제 누락) 보류 없이 돈이 나간다
     @Transactional(readOnly = true)
     List<Long> findHoldMismatchedAccountIds() {
         return jdbcClient.sql("""
                         SELECT a.id
                           FROM accounts a
-                          LEFT JOIN interbank_transfers t
-                                 ON t.account_id = a.id AND t.status IN ('PENDING', 'UNKNOWN', 'MANUAL_REVIEW')
+                          LEFT JOIN payment_holds h ON h.account_id = a.id AND h.status = 'HELD'
                          GROUP BY a.id
-                        HAVING a.held_amount <> COALESCE(SUM(t.amount), 0)
+                        HAVING a.held_amount <> COALESCE(SUM(h.amount), 0)
                          ORDER BY a.id
                         """).query(Long.class).list();
     }
