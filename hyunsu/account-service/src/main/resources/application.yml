@@ -1,0 +1,82 @@
+spring:
+  application:
+    name: account-service
+
+  # 앱은 권한이 좁은 앱 계정, Flyway 는 테이블 소유자 계정으로 접속한다. 원장을 고치거나 지울 권한이 앱에 없다
+  # docker compose 자동 접속 정보는 계정을 하나만 줘서 끄고 여기 적는다
+  datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:55432}/${POSTGRES_DB}
+    username: pocketbank_app
+    password: ${POSTGRES_APP_PASSWORD}
+    hikari:
+      # 아래 provider_disables_autocommit 과 짝이다
+      auto-commit: false
+      # lock_timeout: 기본은 무한 대기라, 계좌를 오래 잠그면 같은 계좌 요청이 커넥션을 쥔 채 줄을 서 풀이 바닥난다
+      # 함정: connection-init-sql 로 걸면 Hikari 가 커밋하지 않아 auto-commit: false 에서 롤백 때 SET 이 되돌아간다. 접속 파라미터로 건다
+      # statement_timeout: 락이 아닌 이유로 멈춘 문장을 끊는다. 락 대기도 포함돼 lock_timeout 보다 길게 둔다(짧으면 409 대신 문장 초과)
+      # idle_in_transaction_session_timeout: 트랜잭션을 연 채 쉬는 세션을 끊어 락을 푼다. 트랜잭션 상한(default-timeout) 이상으로 둔다
+      data-source-properties:
+        options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s"
+      # 풀이 바닥났을 때 커넥션을 기다리는 상한(ms). 기본 30초는 너무 길다
+      connection-timeout: 3000
+      # 커넥션 생존 확인 상한(ms). connection-timeout 보다 짧아야 한다(Hikari 가 검사하지 않는다)
+      validation-timeout: 1000
+
+  transaction:
+    # 트랜잭션 전체 상한. 마감까지 남은 시간을 다음 문장의 실행 상한으로 건다. 문장 사이의 멈춤은 못 끊는다(idle_in_transaction 이 맡는다)
+    default-timeout: 10s
+
+  flyway:
+    user: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        connection:
+          provider_disables_autocommit: true
+
+  # 예약 작업 스레드. 영업일 전환·마감·대사가 서로를 기다리지 않게 둔다
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+  # bootRun 이 docker compose 와 같은 .env 를 읽는다. 없으면 환경변수만 본다
+  config:
+    import: optional:file:.env[.properties]
+
+server:
+  # 내부 API. 서비스 간 인증 전이라 이 컴퓨터에서만 받는다. 컨테이너에서는 compose 가 0.0.0.0 으로 열고 포트는 밖에 열지 않는다
+  address: ${ACCOUNT_SERVICE_BIND:127.0.0.1}
+  port: ${ACCOUNT_SERVICE_PORT:8081}
+
+logging:
+  pattern:
+    # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다
+    correlation: "[%X{traceId:-}] "
+
+sentry:
+  # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다
+  dsn: ${SENTRY_DSN:}
+  environment: ${SENTRY_ENVIRONMENT:local}
+
+pocketbank:
+  # 부른 서비스(채널계·대외계)가 넘긴 추적 ID 를 이어 쓴다
+  trace-id:
+    trust-incoming: true
+  transfer:
+    # 계좌당 하루(한국 날짜)에 보낼 수 있는 당행 이체 + 타행 송금 합계(원). 출금은 넣지 않는다
+    daily-limit: 5000000
+  reconciliation:
+    # 원장 ↔ 잔액 대사 시각(한국 시간, 초 분 시 일 월 요일). "-" 면 끈다
+    cron: "0 0 3 * * *"
+  business-day:
+    # 영업일 전환 주기(한국 시간). 자정 실행을 놓치거나 실패해도 10분 안에 따라잡는다
+    # 이미 넘어갔으면 잠그지 않고 끝난다. 앱 시작 때도 한 번 돈다
+    switch-cron: "0 */10 * * * *"

@@ -1,4 +1,5 @@
-# 로컬 PostgreSQL 과 가짜 상대 은행. ./gradlew bootRun 이 띄운다. 접속 정보는 application.yml 이 .env 에서 읽는다
+# 로컬 PostgreSQL(서비스별 database)과 가짜 상대 은행. 서비스의 ./gradlew :<서비스>:bootRun 이 띄운다
+# 세 서비스까지 컨테이너로 띄우려면: ./gradlew bootJar && docker compose --profile apps up
 services:
   postgres:
     # 테스트(TestcontainersConfiguration)와 같은 이미지여야 한다
@@ -8,6 +9,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?cp .env.example .env 를 먼저 실행하세요}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?cp .env.example .env 를 먼저 실행하세요}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?.env 에 POSTGRES_APP_PASSWORD 를 넣으세요(.env.example 참고)}
+      # 대외계 database 의 소유자(Flyway)·앱 계정 비밀번호(02-create-interbank-db.sh)
+      POSTGRES_INTERBANK_PASSWORD: ${POSTGRES_INTERBANK_PASSWORD:?.env 에 POSTGRES_INTERBANK_PASSWORD 를 넣으세요(.env.example 참고)}
+      POSTGRES_INTERBANK_APP_PASSWORD: ${POSTGRES_INTERBANK_APP_PASSWORD:?.env 에 POSTGRES_INTERBANK_APP_PASSWORD 를 넣으세요(.env.example 참고)}
       # TZ 는 DB 를 처음 만들 때(initdb)만 서버 설정에 들어간다
       TZ: UTC
       PGTZ: UTC
@@ -29,7 +33,7 @@ services:
       # 이 컴퓨터에서만 열어 둔다
       - '127.0.0.1:${POSTGRES_PORT:-55432}:5432'
 
-  # 가짜 상대 은행(타행 송금). jar 는 ./gradlew bootRun 이 먼저 만든다(:fake-bank:bootJar)
+  # 가짜 상대 은행(타행 송금). jar 는 대외계 bootRun 이 먼저 만든다(:fake-bank:bootJar)
   # 응답 지연: FAKE_BANK_RESPONSE_DELAY=5s 로 띄우면 "입금은 됐는데 응답을 못 받음"이 되고 복구 작업이 조회로 닫는다
   fake-bank:
     image: 'eclipse-temurin:25-jre'
@@ -43,6 +47,66 @@ services:
       org.springframework.boot.ignore: true
     ports:
       - '127.0.0.1:18080:8080'
+
+  # 세 서비스(profile apps). 계정계·대외계 내부 API 는 포트를 밖에 열지 않는다(서비스 간 인증 전). 채널계만 연다
+  account-service:
+    profiles: ['apps']
+    image: 'eclipse-temurin:25-jre'
+    command: ['java', '-Duser.timezone=UTC', '-jar', '/app/account-service.jar']
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      ACCOUNT_SERVICE_BIND: 0.0.0.0
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+    volumes:
+      - ./account-service/build/libs:/app:ro
+    labels:
+      org.springframework.boot.ignore: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  interbank-service:
+    profiles: ['apps']
+    image: 'eclipse-temurin:25-jre'
+    command: ['java', '-Duser.timezone=UTC', '-jar', '/app/interbank-service.jar']
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pocketbank_interbank
+      INTERBANK_SERVICE_BIND: 0.0.0.0
+      POSTGRES_INTERBANK_PASSWORD: ${POSTGRES_INTERBANK_PASSWORD}
+      POSTGRES_INTERBANK_APP_PASSWORD: ${POSTGRES_INTERBANK_APP_PASSWORD}
+      POCKETBANK_ACCOUNT_SERVICE_URL: http://account-service:8081
+      POCKETBANK_EXTERNAL_BANK_URL: http://fake-bank:8080
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+    volumes:
+      - ./interbank-service/build/libs:/app:ro
+    labels:
+      org.springframework.boot.ignore: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  channel-service:
+    profiles: ['apps']
+    image: 'eclipse-temurin:25-jre'
+    command: ['java', '-Duser.timezone=UTC', '-jar', '/app/channel-service.jar']
+    environment:
+      POCKETBANK_ACCOUNT_SERVICE_URL: http://account-service:8081
+      POCKETBANK_INTERBANK_SERVICE_URL: http://interbank-service:8082
+      POCKETBANK_CURSOR_KEY: ${POCKETBANK_CURSOR_KEY:?.env 에 POCKETBANK_CURSOR_KEY 를 넣으세요(.env.example 참고)}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+    volumes:
+      - ./channel-service/build/libs:/app:ro
+    labels:
+      org.springframework.boot.ignore: true
+    ports:
+      - '127.0.0.1:${CHANNEL_SERVICE_PORT:-8080}:8080'
 
 volumes:
   pgdata:

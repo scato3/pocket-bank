@@ -1,0 +1,157 @@
+package com.pocketbank.system;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import java.io.File;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
+
+// PostgreSQL(서비스별 database)·가짜 상대 은행(WireMock)·세 서비스 jar 를 띄운다. 테스트 클래스 하나가 한 벌을 쓴다
+// 요청 스레드는 채널계·대외계 모두 4개로 줄여 운영 200개일 때의 고갈을 빠르게 보인다
+// 함정: 서비스 작업 폴더를 임시 폴더로 둔다. 저장소 루트에서 띄우면 개발자의 .env 를 읽는다
+final class RunningServices implements AutoCloseable {
+
+    static final int REQUEST_THREADS = 4;
+
+    private static final String OWNER_PASSWORD = UUID.randomUUID().toString();
+    private static final String APP_PASSWORD = UUID.randomUUID().toString();
+    private static final String INTERBANK_OWNER_PASSWORD = UUID.randomUUID().toString();
+    private static final String INTERBANK_APP_PASSWORD = UUID.randomUUID().toString();
+
+    final WireMockServer bank =
+            new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    final int accountPort = freePort();
+    final int interbankPort = freePort();
+    final int channelPort = freePort();
+
+    private final PostgreSQLContainer postgres = new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
+            .withEnv("TZ", "UTC")
+            .withEnv("POSTGRES_APP_PASSWORD", APP_PASSWORD)
+            .withEnv("POSTGRES_INTERBANK_PASSWORD", INTERBANK_OWNER_PASSWORD)
+            .withEnv("POSTGRES_INTERBANK_APP_PASSWORD", INTERBANK_APP_PASSWORD)
+            .withPassword(OWNER_PASSWORD)
+            .withCopyFileToContainer(
+                    MountableFile.forHostPath(System.getProperty("pocketbank.initdb"), 0755),
+                    "/docker-entrypoint-initdb.d");
+    private final List<Process> processes = new ArrayList<>();
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    RunningServices start() throws Exception {
+        postgres.start();
+        bank.start();
+        Map<String, String> common = new HashMap<>();
+        common.put("SENTRY_DSN", "");
+        common.put("POSTGRES_PORT", String.valueOf(postgres.getFirstMappedPort()));
+        common.put("POCKETBANK_ACCOUNT_SERVICE_URL", "http://localhost:" + accountPort);
+        common.put("POCKETBANK_INTERBANK_SERVICE_URL", "http://localhost:" + interbankPort);
+
+        Map<String, String> account = new HashMap<>(common);
+        account.put("ACCOUNT_SERVICE_PORT", String.valueOf(accountPort));
+        account.put("POSTGRES_DB", postgres.getDatabaseName());
+        account.put("POSTGRES_USER", postgres.getUsername());
+        account.put("POSTGRES_PASSWORD", OWNER_PASSWORD);
+        account.put("POSTGRES_APP_PASSWORD", APP_PASSWORD);
+        launch("account-service", account, accountPort);
+
+        Map<String, String> interbank = new HashMap<>(common);
+        interbank.put("INTERBANK_SERVICE_PORT", String.valueOf(interbankPort));
+        interbank.put("POSTGRES_INTERBANK_PASSWORD", INTERBANK_OWNER_PASSWORD);
+        interbank.put("POSTGRES_INTERBANK_APP_PASSWORD", INTERBANK_APP_PASSWORD);
+        interbank.put("POCKETBANK_EXTERNAL_BANK_URL", bank.baseUrl());
+        // 상대 은행이 느린 동안 대외계 요청 스레드를 붙잡아 두려고 읽기 상한을 지연(5초)보다 길게 둔다
+        interbank.put("POCKETBANK_EXTERNALBANK_READTIMEOUT", "10s");
+        interbank.put("POCKETBANK_INTERBANKRECOVERY_CRON", "-");
+        interbank.put("POCKETBANK_HOLDRECONCILIATION_CRON", "-");
+        interbank.put("SERVER_TOMCAT_THREADS_MAX", String.valueOf(REQUEST_THREADS));
+        launch("interbank-service", interbank, interbankPort);
+
+        Map<String, String> channel = new HashMap<>(common);
+        channel.put("CHANNEL_SERVICE_PORT", String.valueOf(channelPort));
+        channel.put("POCKETBANK_CURSOR_KEY", newCursorKey());
+        channel.put("SERVER_TOMCAT_THREADS_MAX", String.valueOf(REQUEST_THREADS));
+        launch("channel-service", channel, channelPort);
+        return this;
+    }
+
+    URI channel(String path) {
+        return URI.create("http://localhost:" + channelPort + path);
+    }
+
+    URI account(String path) {
+        return URI.create("http://localhost:" + accountPort + path);
+    }
+
+    @Override
+    public void close() {
+        processes.forEach(Process::destroy);
+        bank.stop();
+        postgres.stop();
+    }
+
+    private void launch(String name, Map<String, String> env, int port) throws Exception {
+        Path workDir = Files.createTempDirectory(name);
+        File log = Path.of(System.getProperty("pocketbank.logs"), name + ".log").toFile();
+        log.getParentFile().mkdirs();
+        ProcessBuilder builder = new ProcessBuilder(
+                        System.getProperty("pocketbank.java"),
+                        "-Duser.timezone=UTC",
+                        "-jar",
+                        System.getProperty("pocketbank.jar." + name))
+                .directory(workDir.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(log);
+        builder.environment().putAll(env);
+        processes.add(builder.start());
+        awaitHealthy(name, port, log);
+    }
+
+    private void awaitHealthy(String name, int port, File log) throws Exception {
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(90));
+        HttpRequest health = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/health"))
+                .timeout(Duration.ofSeconds(2))
+                .build();
+        while (Instant.now().isBefore(deadline)) {
+            try {
+                if (client.send(health, HttpResponse.BodyHandlers.discarding()).statusCode() == 200) {
+                    return;
+                }
+            } catch (IOException notYet) {
+                // 아직 포트를 열지 않았다
+            }
+            Thread.sleep(500);
+        }
+        throw new IllegalStateException(name + " did not start. See " + log);
+    }
+
+    private static int freePort() {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String newCursorKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return Base64.getEncoder().encodeToString(key);
+    }
+}

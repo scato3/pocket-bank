@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: channel-service
+
+  # bootRun 이 docker compose 와 같은 .env 를 읽는다. 없으면 환경변수만 본다
+  config:
+    import: optional:file:.env[.properties]
+
+server:
+  # 공개 API. 고객 앱·웹이 부르는 유일한 포트다
+  port: ${CHANNEL_SERVICE_PORT:8080}
+
+logging:
+  pattern:
+    # 로그 줄마다 요청의 추적 ID(TraceIdFilter)를 찍는다
+    correlation: "[%X{traceId:-}] "
+
+sentry:
+  # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다
+  dsn: ${SENTRY_DSN:}
+  environment: ${SENTRY_ENVIRONMENT:local}
+
+pocketbank:
+  cursor:
+    # 거래 내역 커서 암호화 키(Base64, 32바이트). 환경변수로만 준다
+    key: ${POCKETBANK_CURSOR_KEY:}
+  account-service:
+    base-url: ${POCKETBANK_ACCOUNT_SERVICE_URL:http://localhost:8081}
+    connect-timeout: 1s
+    # 계정계 트랜잭션 상한(10초)보다 길다. 그 안에 끝나는 거래는 결과를 받는다
+    read-timeout: 12s
+  interbank-service:
+    base-url: ${POCKETBANK_INTERBANK_SERVICE_URL:http://localhost:8082}
+    connect-timeout: 1s
+    # 대외계가 계정계 보류(5초) + 상대 은행(1초 + 3초) + 계정계 확정(5초)을 순서대로 기다릴 수 있다
+    read-timeout: 20s
