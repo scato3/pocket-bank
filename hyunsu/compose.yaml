@@ -1,4 +1,4 @@
-# 로컬 PostgreSQL. ./gradlew bootRun 이 띄운다. 접속 정보는 application.yml 이 .env 에서 읽는다
+# 로컬 PostgreSQL 과 가짜 상대 은행. ./gradlew bootRun 이 띄운다. 접속 정보는 application.yml 이 .env 에서 읽는다
 services:
   postgres:
     # 테스트(TestcontainersConfiguration)와 같은 이미지여야 한다
@@ -28,6 +28,21 @@ services:
     ports:
       # 이 컴퓨터에서만 열어 둔다
       - '127.0.0.1:${POSTGRES_PORT:-55432}:5432'
+
+  # 가짜 상대 은행(타행 송금). jar 는 ./gradlew bootRun 이 먼저 만든다(:fake-bank:bootJar)
+  # 응답 지연: FAKE_BANK_RESPONSE_DELAY=5s 로 띄우면 "입금은 됐는데 응답을 못 받음"이 되고 복구 작업이 조회로 닫는다
+  fake-bank:
+    image: 'eclipse-temurin:25-jre'
+    command: ['java', '-jar', '/app/fake-bank.jar']
+    environment:
+      FAKE_BANK_RESPONSE_DELAY: ${FAKE_BANK_RESPONSE_DELAY:-0s}
+      FAKE_BANK_REJECT_SUFFIX: ${FAKE_BANK_REJECT_SUFFIX:-9999}
+    volumes:
+      - ./fake-bank/build/libs:/app:ro
+    labels:
+      org.springframework.boot.ignore: true
+    ports:
+      - '127.0.0.1:18080:8080'
 
 volumes:
   pgdata:

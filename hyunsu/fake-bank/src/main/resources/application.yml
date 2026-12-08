@@ -1,0 +1,7 @@
+server:
+  port: 8080
+
+fake-bank:
+  response-delay: ${FAKE_BANK_RESPONSE_DELAY:0s}
+  reject-suffix: ${FAKE_BANK_REJECT_SUFFIX:9999}
+  processing-cutoff: 10m

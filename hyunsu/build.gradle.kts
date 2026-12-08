@@ -81,6 +81,8 @@ tasks.withType<Test> {
 
 tasks.bootRun {
     jvmArgs("-Duser.timezone=UTC")
+    // compose 가 띄우는 가짜 상대 은행이 이 jar 를 쓴다
+    dependsOn(":fake-bank:bootJar")
 }
 
 // main() 은 @SpringBootTest 가 거치지 않아 측정할 수 없고, Q 클래스는 생성 코드라 커버리지에서 뺀다
