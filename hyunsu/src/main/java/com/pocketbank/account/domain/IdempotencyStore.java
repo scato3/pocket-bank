@@ -5,6 +5,7 @@ import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -43,15 +44,7 @@ class IdempotencyStore {
     // 다른 트랜잭션이 선점 중이면 INSERT 가 그쪽이 끝날 때까지 기다린다(lock_timeout). 그쪽이 롤백하면 이쪽이 선점한다
     Optional<TransactionResult> claim(Scope scope, String key, Record request) {
         String requestHash = hash(request);
-        int inserted = jdbcClient
-                .sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, created_at)"
-                        + " VALUES (:scope, :key, :hash, :createdAt) ON CONFLICT DO NOTHING")
-                .param("scope", scope.name())
-                .param("key", key)
-                .param("hash", requestHash)
-                .param("createdAt", Timestamp.from(Instant.now(clock)))
-                .update();
-        if (inserted == 1) {
+        if (insertClaim(scope, key, requestHash)) {
             return Optional.empty();
         }
         // READ COMMITTED 라 이 문장은 방금 기다린 트랜잭션이 커밋한 행을 본다
@@ -63,10 +56,57 @@ class IdempotencyStore {
                 .param("key", key)
                 .query((rs, row) -> new Stored(rs.getString("request_hash"), snapshot(rs)))
                 .single();
-        if (!stored.requestHash().equals(requestHash)) {
+        requireSameRequest(stored.requestHash(), requestHash);
+        return Optional.of(stored.snapshot());
+    }
+
+    // 타행 송금용. 결과 스냅샷 대신 송금 건 번호를 남기고 돌려준다(송금의 결과는 나중에 정해진다)
+    Optional<UUID> claimInterbankTransfer(String key, Record request) {
+        String requestHash = hash(request);
+        if (insertClaim(Scope.INTERBANK_TRANSFER, key, requestHash)) {
+            return Optional.empty();
+        }
+        StoredTransfer stored = jdbcClient
+                .sql("SELECT request_hash, interbank_transfer_id FROM idempotency_records"
+                        + " WHERE scope = :scope AND idempotency_key = :key")
+                .param("scope", Scope.INTERBANK_TRANSFER.name())
+                .param("key", key)
+                .query((rs, row) -> new StoredTransfer(
+                        rs.getString("request_hash"), rs.getObject("interbank_transfer_id", UUID.class)))
+                .single();
+        requireSameRequest(stored.requestHash(), requestHash);
+        return Optional.of(stored.transferId());
+    }
+
+    void completeInterbankTransfer(String key, UUID transferId) {
+        int updated = jdbcClient
+                .sql("UPDATE idempotency_records SET interbank_transfer_id = :transferId"
+                        + " WHERE scope = :scope AND idempotency_key = :key AND interbank_transfer_id IS NULL")
+                .param("transferId", transferId)
+                .param("scope", Scope.INTERBANK_TRANSFER.name())
+                .param("key", key)
+                .update();
+        if (updated != 1) {
+            throw new IllegalStateException("idempotency record not claimed or already completed: INTERBANK_TRANSFER");
+        }
+    }
+
+    private boolean insertClaim(Scope scope, String key, String requestHash) {
+        int inserted = jdbcClient
+                .sql("INSERT INTO idempotency_records (scope, idempotency_key, request_hash, created_at)"
+                        + " VALUES (:scope, :key, :hash, :createdAt) ON CONFLICT DO NOTHING")
+                .param("scope", scope.name())
+                .param("key", key)
+                .param("hash", requestHash)
+                .param("createdAt", Timestamp.from(Instant.now(clock)))
+                .update();
+        return inserted == 1;
+    }
+
+    private static void requireSameRequest(String storedHash, String requestHash) {
+        if (!storedHash.equals(requestHash)) {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
-        return Optional.of(stored.snapshot());
     }
 
     // 처음 처리한 결과를 스냅샷으로 남긴다. 비어 있는 행만 채운다: UPDATE 권한은 덮어쓰기도 허용해 이 조건이 결과를 지킨다
@@ -92,6 +132,12 @@ class IdempotencyStore {
         if (updated != 1) {
             throw new IllegalStateException("idempotency record not claimed or already completed: " + scope);
         }
+    }
+
+    // 요청 해시용 금액 표기. 1000 과 1000.00 은 같은 문자열(1E+3)이 된다
+    // 함정: toPlainString 금지. 해시는 금액 검증보다 먼저라 1E+100000000 이 1억 자 문자열이 돼 OOM 이 난다
+    static String normalizeAmount(BigDecimal amount) {
+        return amount == null ? null : amount.stripTrailingZeros().toString();
     }
 
     // record 를 JSON 으로 만들어 해시한다. 구분자로 이어 붙이면 값 안의 구분자 때문에 다른 요청이 같은 문자열이 된다
@@ -123,11 +169,14 @@ class IdempotencyStore {
     // 커밋된 기록에는 결과가 늘 있다. 선점과 complete() 가 한 트랜잭션이라 결과 없이 커밋되지 않는다
     private record Stored(String requestHash, TransactionResult snapshot) {}
 
+    private record StoredTransfer(String requestHash, UUID transferId) {}
+
     // 키의 범위. ck_idempotency_records_scope 와 같은 값이어야 한다
     enum Scope {
         DEPOSIT,
         WITHDRAWAL,
         TRANSFER,
-        CANCEL
+        CANCEL,
+        INTERBANK_TRANSFER
     }
 }

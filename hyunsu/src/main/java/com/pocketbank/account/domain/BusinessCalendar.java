@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -9,6 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 // SQL 인 이유: 둘 다 엔티티가 없는 설정성 테이블이다
 @Component
 class BusinessCalendar {
+
+    // 은행의 달력 시간대. 저장은 UTC 라 하루(이체 한도)·오늘(영업일 전환)은 이 시간대로 바꿔 센다
+    static final ZoneId BANK_ZONE = ZoneId.of("Asia/Seoul");
 
     private final JdbcClient jdbcClient;
 

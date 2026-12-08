@@ -15,6 +15,10 @@ interface AccountRepository extends JpaRepository<AccountEntity, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<AccountEntity> findForUpdateByAccountNumber(String accountNumber);
 
+    // 타행 송금 결과를 반영할 때 송금 건의 계좌 id 로 잠근다
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<AccountEntity> findForUpdateById(long id);
+
     // 계좌번호만 읽는다. 엔티티로 읽으면 위 잠금 조회가 그 오래된 엔티티를 돌려준다
     // 함정: @Query 없이 이름만 두면 find 와 By 사이(AccountNumber)는 무시되고 엔티티 전체를 읽는다
     @Query("SELECT a.accountNumber FROM AccountEntity a WHERE a.id = :id")

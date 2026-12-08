@@ -61,7 +61,7 @@ class BusinessDaySwitchJob {
     }
 
     private boolean switchToToday() {
-        LocalDate today = LocalDate.ofInstant(clock.instant(), DailyTransferLimit.BANK_ZONE);
+        LocalDate today = LocalDate.ofInstant(clock.instant(), BusinessCalendar.BANK_ZONE);
         LocalDate target = businessCalendar.firstBusinessDayOnOrAfter(today);
         if (!businessCalendar.advanceTo(target)) {
             log.debug("business day unchanged (target {})", target);

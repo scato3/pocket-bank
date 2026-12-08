@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.pocketbank.account.AccountApi;
 import com.pocketbank.shared.ErrorReporter;
+import com.pocketbank.transfer.InterbankTransferFlow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -31,6 +32,9 @@ class AccountControllerErrorTest {
 
     @MockitoBean
     AccountApi accountApi;
+
+    @MockitoBean
+    InterbankTransferFlow interbankTransferFlow;
 
     @Test
     void 서버_버그로_난_IllegalArgumentException은_500_INTERNAL_ERROR와_traceId로_응답한다() {

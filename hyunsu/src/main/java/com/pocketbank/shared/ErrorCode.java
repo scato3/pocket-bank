@@ -31,6 +31,8 @@ public enum ErrorCode {
     // 거래 취소. 422 인 이유는 INVALID_STATUS_TRANSITION 과 같다
     TRANSACTION_ALREADY_CANCELED(HttpStatus.UNPROCESSABLE_CONTENT, "이미 취소된 거래입니다"),
     TRANSACTION_NOT_CANCELABLE(HttpStatus.UNPROCESSABLE_CONTENT, "취소할 수 없는 거래입니다"),
+    // 상대 은행이 거절했거나 요청이 닿지 않았다. 보류는 풀렸다. 거절 이유(상대 계좌 사정)는 알리지 않는다
+    INTERBANK_TRANSFER_REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "받는 은행에서 송금을 처리하지 못했습니다"),
     CANCEL_PERIOD_EXPIRED(HttpStatus.UNPROCESSABLE_CONTENT, "거래한 영업일에만 취소할 수 있습니다"),
     // 이체 취소가 받은 계좌 때문에(잔액 부족, 정지·해지) 거부됐다. 이유를 나누지 않는다. 상대 계좌의 잔액·상태가 새어 나간다
     TRANSFER_CANCEL_REJECTED_BY_RECEIVER(HttpStatus.UNPROCESSABLE_CONTENT, "받은 계좌 사정으로 이체를 취소할 수 없습니다"),

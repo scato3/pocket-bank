@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-// 하루 한 번 시산표와 계좌 대사를 돌려, 원장 차대가 맞지 않거나 계좌 잔액이 원장과 어긋나면 알린다
+// 하루 한 번 시산표와 계좌 대사를 돌려, 원장 차대가 맞지 않거나 계좌 잔액·보류 금액이 어긋나면 알린다
 @Component
 class ReconciliationJob {
 
@@ -29,6 +29,7 @@ class ReconciliationJob {
     void run() {
         checkTrialBalance();
         reconcileAccounts();
+        reconcileHolds();
     }
 
     private void checkTrialBalance() {
@@ -55,5 +56,15 @@ class ReconciliationJob {
         }
         log.error("ledger balance mismatch count={} accountIds={}", accountIds.size(), accountIds);
         errorReporter.reportLedgerMismatch(accountIds.size());
+    }
+
+    private void reconcileHolds() {
+        List<Long> accountIds = ledgerReconciliation.findHoldMismatchedAccountIds();
+        if (accountIds.isEmpty()) {
+            log.info("hold reconciliation ok");
+            return;
+        }
+        log.error("hold mismatch count={} accountIds={}", accountIds.size(), accountIds);
+        errorReporter.reportHoldMismatch(accountIds.size());
     }
 }

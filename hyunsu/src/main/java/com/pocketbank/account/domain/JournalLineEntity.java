@@ -79,7 +79,8 @@ class JournalLineEntity {
     // 값을 추가하면 ledger_accounts 에 행을 넣는 마이그레이션도 함께 만든다
     enum LedgerAccount {
         CASH,
-        CUSTOMER_DEPOSIT
+        CUSTOMER_DEPOSIT,
+        INTERBANK_PAYABLE
     }
 
     enum Side {

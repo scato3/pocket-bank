@@ -63,6 +63,23 @@ class ReconciliationJobTest {
     }
 
     @Test
+    void 보류_금액이_송금_건과_어긋난_계좌가_있으면_건수를_알리고_로그에는_id만_남긴다(CapturedOutput output) {
+        String accountNumber = open(accountService);
+        entityManager.flush();
+        jdbcClient
+                .sql("UPDATE accounts SET balance = 1000, held_amount = 300 WHERE account_number = :no")
+                .param("no", accountNumber)
+                .update();
+
+        new ReconciliationJob(trialBalance, ledgerReconciliation, errorReporter).run();
+
+        verify(errorReporter).reportHoldMismatch(1);
+        assertThat(output.getOut())
+                .contains("hold mismatch count=1 accountIds=[" + idOf(jdbcClient, accountNumber) + "]")
+                .doesNotContain(accountNumber);
+    }
+
+    @Test
     void 원장과_잔액이_맞으면_알리지_않는다() {
         open(accountService);
         entityManager.flush();

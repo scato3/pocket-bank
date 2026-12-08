@@ -34,7 +34,7 @@ class BusinessDaySwitchJobCommitTest {
     @Test
     void 전환과_마감은_각각_트랜잭션으로_커밋된다() {
         JdbcClient owner = JdbcClient.create(TestcontainersConfiguration.ownerDataSource());
-        LocalDate today = LocalDate.ofInstant(clock.instant(), DailyTransferLimit.BANK_ZONE);
+        LocalDate today = LocalDate.ofInstant(clock.instant(), BusinessCalendar.BANK_ZONE);
         LocalDate target = businessCalendar.firstBusinessDayOnOrAfter(today);
         // 마지막 마감을 2주 전으로 둔다. 없으면 다른 테스트가 커밋한 가장 이른 회계일부터 매일 마감한다
         // 2주면 연휴가 있어도 그 사이에 영업일이 있다

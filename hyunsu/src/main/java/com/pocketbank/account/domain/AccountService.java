@@ -56,7 +56,7 @@ public class AccountService {
         return once(
                 Scope.DEPOSIT,
                 key,
-                new MoneyRequest(accountNumber, normalize(amount)),
+                new MoneyRequest(accountNumber, IdempotencyStore.normalizeAmount(amount)),
                 () -> performDeposit(accountNumber, amount));
     }
 
@@ -65,7 +65,7 @@ public class AccountService {
         return once(
                 Scope.WITHDRAWAL,
                 key,
-                new MoneyRequest(accountNumber, normalize(amount)),
+                new MoneyRequest(accountNumber, IdempotencyStore.normalizeAmount(amount)),
                 () -> performWithdrawal(accountNumber, amount));
     }
 
@@ -75,7 +75,7 @@ public class AccountService {
         return once(
                 Scope.TRANSFER,
                 key,
-                new TransferRequest(fromAccountNumber, toAccountNumber, normalize(amount)),
+                new TransferRequest(fromAccountNumber, toAccountNumber, IdempotencyStore.normalizeAmount(amount)),
                 () -> performTransfer(fromAccountNumber, toAccountNumber, amount));
     }
 
@@ -97,12 +97,6 @@ public class AccountService {
         TransactionResult result = work.get();
         idempotencyStore.complete(scope, key.value(), result);
         return result;
-    }
-
-    // 요청 해시용 금액 표기. 1000 과 1000.00 은 같은 문자열(1E+3)이 된다
-    // 함정: toPlainString 금지. 해시는 금액 검증보다 먼저라 1E+100000000 이 1억 자 문자열이 돼 OOM 이 난다
-    private static String normalize(BigDecimal amount) {
-        return amount == null ? null : amount.stripTrailingZeros().toString();
     }
 
     // 멱등 기록의 요청 내용. 필드 이름·순서가 해시에 들어가 바꾸면 예전 기록과 다른 요청이 된다
@@ -181,7 +175,9 @@ public class AccountService {
         if (requesterLine == null) {
             throw new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND);
         }
-        if (original.getEntryType() == EntryType.TRANSFER && requesterLine.getSide() == Side.CREDIT) {
+        // 받은 이체는 보낸 쪽이 취소한다. 타행 송금은 상대 은행에 간 돈이라 여기서 되돌리지 않는다
+        if ((original.getEntryType() == EntryType.TRANSFER && requesterLine.getSide() == Side.CREDIT)
+                || original.getEntryType() == EntryType.INTERBANK_TRANSFER) {
             throw new BusinessException(ErrorCode.TRANSACTION_NOT_CANCELABLE);
         }
         // 원전표만 보면 되는 검사는 계좌를 잠그기 전에 한다. 거부될 요청이 계좌 락을 잡지 않게 한다

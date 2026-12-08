@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.channel.api.AccountController.AccountResponse;
+import com.pocketbank.channel.api.AccountController.InterbankTransferResponse;
 import com.pocketbank.channel.api.AccountController.TransactionsResponse;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -33,7 +34,8 @@ class AccountResponseMappingTest {
         "DEPOSIT_CANCELED, DEPOSIT_CANCELED",
         "WITHDRAWAL_CANCELED, WITHDRAWAL_CANCELED",
         "TRANSFER_IN_CANCELED, TRANSFER_IN_CANCELED",
-        "TRANSFER_OUT_CANCELED, TRANSFER_OUT_CANCELED"
+        "TRANSFER_OUT_CANCELED, TRANSFER_OUT_CANCELED",
+        "INTERBANK_TRANSFER_OUT, INTERBANK_TRANSFER_OUT"
     })
     void 거래_종류를_API_값으로_옮긴다(TransactionPage.Type type, String expected) {
         assertThat(json.writeValueAsString(TransactionsResponse.Type.from(type)))
@@ -45,6 +47,8 @@ class AccountResponseMappingTest {
         // API 쪽에 상수를 더하거나 지우면 클라이언트 계약이 바뀐다. 이 목록을 함께 고쳐야 통과한다
         assertThat(Arrays.stream(AccountResponse.Status.values()).map(Enum::name))
                 .containsExactly("ACTIVE", "SUSPENDED", "CLOSED");
+        assertThat(Arrays.stream(InterbankTransferResponse.Status.values()).map(Enum::name))
+                .containsExactly("PENDING", "SUCCEEDED", "FAILED", "UNKNOWN", "MANUAL_REVIEW");
         assertThat(Arrays.stream(TransactionsResponse.Type.values()).map(Enum::name))
                 .containsExactly(
                         "DEPOSIT",
@@ -54,6 +58,7 @@ class AccountResponseMappingTest {
                         "DEPOSIT_CANCELED",
                         "WITHDRAWAL_CANCELED",
                         "TRANSFER_IN_CANCELED",
-                        "TRANSFER_OUT_CANCELED");
+                        "TRANSFER_OUT_CANCELED",
+                        "INTERBANK_TRANSFER_OUT");
     }
 }

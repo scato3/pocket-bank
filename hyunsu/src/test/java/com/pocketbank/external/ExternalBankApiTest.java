@@ -1,0 +1,150 @@
+package com.pocketbank.external;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.github.tomakehurst.wiremock.http.Fault;
+import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.net.ServerSocket;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
+// 상대 은행 HTTP 응답을 TransferOutcome 으로 옮기는지 본다. 응답을 못 받은 경우는 실패가 아니라 결과 모름이어야 한다
+class ExternalBankApiTest {
+
+    @RegisterExtension
+    static WireMockExtension bank = WireMockExtension.newInstance()
+            .options(wireMockConfig().dynamicPort())
+            .build();
+
+    private static final Duration READ_TIMEOUT = Duration.ofMillis(500);
+
+    private static final Instant REQUESTED_AT = Instant.parse("2026-12-08T01:00:00Z");
+
+    private final UUID requestId = UUID.randomUUID();
+
+    @Test
+    void 상대_은행이_완료하면_COMPLETED이고_요청_번호를_함께_보낸다() {
+        bank.stubFor(post("/transfers").willReturn(okJson("{\"status\":\"COMPLETED\"}")));
+
+        assertThat(send(bank.baseUrl())).isEqualTo(TransferOutcome.COMPLETED);
+        bank.verify(postRequestedFor(urlEqualTo("/transfers"))
+                .withRequestBody(equalToJson("{\"requestId\":\"" + requestId
+                        + "\",\"bankCode\":\"088\",\"accountNumber\":\"100-0000000001\",\"amount\":700,"
+                        + "\"requestedAt\":\"2026-12-08T01:00:00Z\"}")));
+    }
+
+    @Test
+    void 상대_은행이_거절하면_REJECTED() {
+        bank.stubFor(post("/transfers").willReturn(okJson("{\"status\":\"REJECTED\",\"reason\":\"NO_ACCOUNT\"}")));
+
+        assertThat(send(bank.baseUrl())).isEqualTo(TransferOutcome.REJECTED);
+    }
+
+    @Test
+    void 응답이_읽기_시간_상한보다_늦으면_실패가_아니라_UNKNOWN() {
+        bank.stubFor(post("/transfers")
+                .willReturn(okJson("{\"status\":\"COMPLETED\"}").withFixedDelay((int) READ_TIMEOUT.toMillis() * 3)));
+
+        assertThat(send(bank.baseUrl())).isEqualTo(TransferOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 상대_은행_5xx는_처리했는지_몰라_UNKNOWN() {
+        bank.stubFor(post("/transfers").willReturn(aResponse().withStatus(503)));
+
+        assertThat(send(bank.baseUrl())).isEqualTo(TransferOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 요청을_보낸_뒤_연결이_끊기면_UNKNOWN() {
+        bank.stubFor(post("/transfers").willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+        assertThat(send(bank.baseUrl())).isEqualTo(TransferOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 모르는_상태값은_UNKNOWN() {
+        bank.stubFor(post("/transfers").willReturn(okJson("{\"status\":\"PROCESSING\"}")));
+
+        assertThat(send(bank.baseUrl())).isEqualTo(TransferOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 연결조차_안_되면_요청이_닿지_않아_NOT_DELIVERED() throws IOException {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+
+        assertThat(send("http://localhost:" + closedPort)).isEqualTo(TransferOutcome.NOT_DELIVERED);
+    }
+
+    @Test
+    void 조회해서_완료면_COMPLETED_거절이면_REJECTED() {
+        bank.stubFor(get("/transfers/" + requestId).willReturn(okJson("{\"status\":\"COMPLETED\"}")));
+        assertThat(api(bank.baseUrl()).inquire(requestId)).isEqualTo(InquiryOutcome.COMPLETED);
+
+        bank.stubFor(get("/transfers/" + requestId).willReturn(okJson("{\"status\":\"REJECTED\"}")));
+        assertThat(api(bank.baseUrl()).inquire(requestId)).isEqualTo(InquiryOutcome.REJECTED);
+    }
+
+    @Test
+    void 상대_은행_규격의_404면_NOT_FOUND() {
+        bank.stubFor(get("/transfers/" + requestId)
+                .willReturn(aResponse()
+                        .withStatus(404)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"status\":\"NOT_FOUND\"}")));
+
+        assertThat(api(bank.baseUrl()).inquire(requestId)).isEqualTo(InquiryOutcome.NOT_FOUND);
+    }
+
+    @Test
+    void 규격_본문이_없는_404는_경로_설정_오류일_수_있어_UNKNOWN() {
+        bank.stubFor(get("/transfers/" + requestId).willReturn(aResponse().withStatus(404)));
+
+        assertThat(api(bank.baseUrl()).inquire(requestId)).isEqualTo(InquiryOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 조회가_늦거나_5xx면_UNKNOWN() {
+        bank.stubFor(get("/transfers/" + requestId)
+                .willReturn(okJson("{\"status\":\"COMPLETED\"}").withFixedDelay((int) READ_TIMEOUT.toMillis() * 3)));
+        assertThat(api(bank.baseUrl()).inquire(requestId)).isEqualTo(InquiryOutcome.UNKNOWN);
+
+        bank.stubFor(get("/transfers/" + requestId).willReturn(aResponse().withStatus(503)));
+        assertThat(api(bank.baseUrl()).inquire(requestId)).isEqualTo(InquiryOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 조회는_연결이_안_돼도_실패의_근거가_아니라_UNKNOWN() throws IOException {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+
+        assertThat(api("http://localhost:" + closedPort).inquire(requestId)).isEqualTo(InquiryOutcome.UNKNOWN);
+    }
+
+    private ExternalBankApi api(String baseUrl) {
+        return new ExternalBankApi(new ExternalBankProperties(baseUrl, Duration.ofMillis(500), READ_TIMEOUT));
+    }
+
+    private TransferOutcome send(String baseUrl) {
+        return api(baseUrl)
+                .send(new OutboundTransfer(requestId, "088", "100-0000000001", new BigDecimal("700"), REQUESTED_AT));
+    }
+}

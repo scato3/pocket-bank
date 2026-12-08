@@ -85,7 +85,8 @@ class JournalTableConstraintTest {
                                 "SELECT code || ':' || account_type || ':' || normal_side FROM ledger_accounts ORDER BY code")
                         .query(String.class)
                         .list())
-                .containsExactly("CASH:ASSET:DEBIT", "CUSTOMER_DEPOSIT:LIABILITY:CREDIT");
+                .containsExactly(
+                        "CASH:ASSET:DEBIT", "CUSTOMER_DEPOSIT:LIABILITY:CREDIT", "INTERBANK_PAYABLE:LIABILITY:CREDIT");
     }
 
     @Test

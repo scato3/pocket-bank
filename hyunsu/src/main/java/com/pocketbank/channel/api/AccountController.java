@@ -4,9 +4,14 @@ import com.pocketbank.account.AccountApi;
 import com.pocketbank.account.AccountResult;
 import com.pocketbank.account.AccountStatus;
 import com.pocketbank.account.IdempotencyKey;
+import com.pocketbank.account.InterbankTransferResult;
+import com.pocketbank.account.InterbankTransferStatus;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.BusinessException;
+import com.pocketbank.shared.ErrorCode;
+import com.pocketbank.transfer.InterbankTransferFlow;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -17,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,10 +43,12 @@ class AccountController {
     static final String IDEMPOTENCY_KEY_FORMAT = "[A-Za-z0-9_-]{1,255}";
 
     private final AccountApi accountApi;
+    private final InterbankTransferFlow interbankTransferFlow;
     private final CursorCodec cursorCodec;
 
-    AccountController(AccountApi accountApi, CursorCodec cursorCodec) {
+    AccountController(AccountApi accountApi, InterbankTransferFlow interbankTransferFlow, CursorCodec cursorCodec) {
         this.accountApi = accountApi;
+        this.interbankTransferFlow = interbankTransferFlow;
         this.cursorCodec = cursorCodec;
     }
 
@@ -76,6 +84,32 @@ class AccountController {
             @Valid @RequestBody TransferRequest request) {
         return ApiResponse.success(TransactionResponse.from(accountApi.transfer(
                 new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
+    }
+
+    // 성공 200, 결과를 아직 모르면 202(돈은 보류, 상태 조회로 확인), 상대 은행이 처리하지 못했으면 422(보류 해제)
+    @PostMapping("/{accountNumber}/interbank-transfers")
+    ResponseEntity<ApiResponse<InterbankTransferResponse>> interbankTransfer(
+            @RequestHeader(IDEMPOTENCY_KEY) @Pattern(regexp = IDEMPOTENCY_KEY_FORMAT) String idempotencyKey,
+            @PathVariable @ValidAccountNumber String accountNumber,
+            @Valid @RequestBody InterbankTransferRequest request) {
+        InterbankTransferResult result = interbankTransferFlow.transfer(
+                new IdempotencyKey(idempotencyKey),
+                accountNumber,
+                request.toBankCode(),
+                request.toAccountNumber(),
+                request.amount());
+        if (result.status() == InterbankTransferStatus.FAILED) {
+            throw new BusinessException(ErrorCode.INTERBANK_TRANSFER_REJECTED);
+        }
+        HttpStatus status = result.status() == InterbankTransferStatus.SUCCEEDED ? HttpStatus.OK : HttpStatus.ACCEPTED;
+        return ResponseEntity.status(status).body(ApiResponse.success(InterbankTransferResponse.from(result)));
+    }
+
+    @GetMapping("/{accountNumber}/interbank-transfers/{transactionId}")
+    ApiResponse<InterbankTransferResponse> interbankTransferStatus(
+            @PathVariable @ValidAccountNumber String accountNumber, @PathVariable UUID transactionId) {
+        return ApiResponse.success(
+                InterbankTransferResponse.from(accountApi.interbankTransfer(accountNumber, transactionId)));
     }
 
     @PostMapping("/{accountNumber}/suspend")
@@ -125,6 +159,49 @@ class AccountController {
     record TransferRequest(
             @NotNull @ValidAccountNumber String toAccountNumber,
             @NotNull BigDecimal amount) {}
+
+    // 은행 코드는 숫자 세 자리. 받는 계좌가 실제로 있는지는 상대 은행이 판단한다
+    record InterbankTransferRequest(
+            @NotNull @Pattern(regexp = "[0-9]{3}") String toBankCode,
+            @NotNull @ValidAccountNumber String toAccountNumber,
+            @NotNull BigDecimal amount) {}
+
+    record InterbankTransferResponse(
+            UUID transactionId,
+            Status status,
+            BigDecimal amount,
+            Instant requestedAt,
+            BigDecimal balance,
+            BigDecimal availableBalance) {
+
+        static InterbankTransferResponse from(InterbankTransferResult result) {
+            return new InterbankTransferResponse(
+                    result.transactionId(),
+                    Status.from(result.status()),
+                    result.amount(),
+                    result.requestedAt(),
+                    result.balance(),
+                    result.availableBalance());
+        }
+
+        enum Status {
+            PENDING,
+            SUCCEEDED,
+            FAILED,
+            UNKNOWN,
+            MANUAL_REVIEW;
+
+            static Status from(InterbankTransferStatus status) {
+                return switch (status) {
+                    case PENDING -> PENDING;
+                    case SUCCEEDED -> SUCCEEDED;
+                    case FAILED -> FAILED;
+                    case UNKNOWN -> UNKNOWN;
+                    case MANUAL_REVIEW -> MANUAL_REVIEW;
+                };
+            }
+        }
+    }
 
     // API 전용 enum 을 둔다. 계정계 enum 을 그대로 실으면 상수 이름을 바꿀 때 JSON 값이 함께 바뀐다
     record AccountResponse(
@@ -188,7 +265,8 @@ class AccountController {
             DEPOSIT_CANCELED,
             WITHDRAWAL_CANCELED,
             TRANSFER_IN_CANCELED,
-            TRANSFER_OUT_CANCELED;
+            TRANSFER_OUT_CANCELED,
+            INTERBANK_TRANSFER_OUT;
 
             static Type from(TransactionPage.Type type) {
                 return switch (type) {
@@ -200,6 +278,7 @@ class AccountController {
                     case WITHDRAWAL_CANCELED -> WITHDRAWAL_CANCELED;
                     case TRANSFER_IN_CANCELED -> TRANSFER_IN_CANCELED;
                     case TRANSFER_OUT_CANCELED -> TRANSFER_OUT_CANCELED;
+                    case INTERBANK_TRANSFER_OUT -> INTERBANK_TRANSFER_OUT;
                 };
             }
         }

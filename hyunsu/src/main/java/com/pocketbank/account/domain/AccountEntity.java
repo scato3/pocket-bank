@@ -38,6 +38,10 @@ class AccountEntity {
     @Column(name = "balance", nullable = false, precision = 19, scale = 0)
     private BigDecimal balance;
 
+    // 결과를 기다리는 타행 송금이 묶어 둔 금액. 나가는 돈은 balance 가 아니라 지급 가능 잔액(balance - heldAmount)으로 본다
+    @Column(name = "held_amount", nullable = false, precision = 19, scale = 0)
+    private BigDecimal heldAmount;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private AccountStatus status;
@@ -52,6 +56,7 @@ class AccountEntity {
         account.accountNumber = accountNumber;
         account.ownerName = normalizeOwnerName(ownerName);
         account.balance = BigDecimal.ZERO;
+        account.heldAmount = BigDecimal.ZERO;
         account.status = AccountStatus.ACTIVE;
         // TIMESTAMPTZ 는 마이크로초까지만 저장한다(그 아래는 반올림). 미리 자르지 않으면 저장 전 값과 다시 읽은 값이 다르다
         account.openedAt = openedAt.truncatedTo(ChronoUnit.MICROS);
@@ -119,11 +124,34 @@ class AccountEntity {
     // 잔액 확인과 차감은 같은 락 안에 있어야 한다. 호출하는 쪽이 계좌를 잠그고 읽는다
     BigDecimal withdraw(BigDecimal amount) {
         requireCanSend();
+        BigDecimal won = requireAvailable(amount);
+        this.balance = balance.subtract(won);
+        return won;
+    }
+
+    // 타행 송금 결과를 기다리는 동안 돈을 묶는다. 잔액과 원장은 결과가 확정될 때 바뀐다
+    BigDecimal hold(BigDecimal amount) {
+        requireCanSend();
+        BigDecimal won = requireAvailable(amount);
+        this.heldAmount = heldAmount.add(won);
+        return won;
+    }
+
+    // 송금 성공: 묶은 돈이 실제로 나간다. 보류 중에 계좌가 정지돼도 확정한다(상대 은행은 이미 입금했다)
+    void settleHold(BigDecimal amount) {
+        this.heldAmount = heldAmount.subtract(amount);
+        this.balance = balance.subtract(amount);
+    }
+
+    void releaseHold(BigDecimal amount) {
+        this.heldAmount = heldAmount.subtract(amount);
+    }
+
+    private BigDecimal requireAvailable(BigDecimal amount) {
         BigDecimal won = requireWholeWon(amount);
-        if (balance.compareTo(won) < 0) {
+        if (getAvailableBalance().compareTo(won) < 0) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE);
         }
-        this.balance = balance.subtract(won);
         return won;
     }
 
@@ -209,6 +237,10 @@ class AccountEntity {
 
     BigDecimal getBalance() {
         return balance;
+    }
+
+    BigDecimal getAvailableBalance() {
+        return balance.subtract(heldAmount);
     }
 
     AccountStatus getStatus() {

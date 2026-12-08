@@ -105,10 +105,15 @@ class DailyClosingTest {
 
         // (계정과목, 전일, 차변, 대변, 마감). 현금은 차변이, 고객예금은 대변이 정상 방향이다
         assertThat(ledgerBalances(MON))
-                .containsExactly(tuple("CASH", 0L, 1000L, 0L, 1000L), tuple("CUSTOMER_DEPOSIT", 0L, 0L, 1000L, 1000L));
+                .containsExactly(
+                        tuple("CASH", 0L, 1000L, 0L, 1000L),
+                        tuple("CUSTOMER_DEPOSIT", 0L, 0L, 1000L, 1000L),
+                        tuple("INTERBANK_PAYABLE", 0L, 0L, 0L, 0L));
         assertThat(ledgerBalances(MON.plusDays(1)))
                 .containsExactly(
-                        tuple("CASH", 1000L, 0L, 300L, 700L), tuple("CUSTOMER_DEPOSIT", 1000L, 500L, 200L, 700L));
+                        tuple("CASH", 1000L, 0L, 300L, 700L),
+                        tuple("CUSTOMER_DEPOSIT", 1000L, 500L, 200L, 700L),
+                        tuple("INTERBANK_PAYABLE", 0L, 0L, 0L, 0L));
         // 거래가 없던 b 는 첫날 행이 없다
         assertThat(accountBalances(MON)).containsExactly(tuple(idOf(jdbcClient, a), 1000L));
         assertThat(accountBalances(MON.plusDays(1)))
@@ -131,7 +136,10 @@ class DailyClosingTest {
 
         assertThat(closedDates()).containsExactly(MON, MON.plusDays(1), MON.plusDays(2), MON.plusDays(3));
         assertThat(ledgerBalances(MON.plusDays(2)))
-                .containsExactly(tuple("CASH", 1000L, 0L, 0L, 1000L), tuple("CUSTOMER_DEPOSIT", 1000L, 0L, 0L, 1000L));
+                .containsExactly(
+                        tuple("CASH", 1000L, 0L, 0L, 1000L),
+                        tuple("CUSTOMER_DEPOSIT", 1000L, 0L, 0L, 1000L),
+                        tuple("INTERBANK_PAYABLE", 0L, 0L, 0L, 0L));
         assertThat(accountBalances(MON.plusDays(2))).isEmpty();
         assertThat(accountBalances(MON.plusDays(3))).containsExactly(tuple(idOf(jdbcClient, account), 1050L));
     }
@@ -147,7 +155,10 @@ class DailyClosingTest {
         dailyClosing.close(MON);
 
         assertThat(ledgerBalances(MON))
-                .containsExactly(tuple("CASH", 0L, 1000L, 1000L, 0L), tuple("CUSTOMER_DEPOSIT", 0L, 1000L, 1000L, 0L));
+                .containsExactly(
+                        tuple("CASH", 0L, 1000L, 1000L, 0L),
+                        tuple("CUSTOMER_DEPOSIT", 0L, 1000L, 1000L, 0L),
+                        tuple("INTERBANK_PAYABLE", 0L, 0L, 0L, 0L));
         assertThat(accountBalances(MON)).containsExactly(tuple(idOf(jdbcClient, account), 0L));
     }
 

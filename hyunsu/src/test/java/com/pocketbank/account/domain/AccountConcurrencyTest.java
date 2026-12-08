@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.pocketbank.TestAccounts;
 import com.pocketbank.account.IdempotencyKey;
+import com.pocketbank.account.InterbankTransferOutcome;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
@@ -59,6 +60,9 @@ class AccountConcurrencyTest {
 
     @Autowired
     AccountService accountService;
+
+    @Autowired
+    InterbankTransferService interbankTransferService;
 
     @Autowired
     LedgerReconciliation ledgerReconciliation;
@@ -340,6 +344,58 @@ class AccountConcurrencyTest {
         return e.getClass().getSimpleName() + "(" + sqlState + ")";
     }
 
+    @Test
+    void 잔액_천원에_칠백원_타행_송금과_칠백원_출금을_동시에_보내면_한_건만_성공한다() throws Exception {
+        accountNumber = openCommitted();
+        deposit(accountService, accountNumber, "1000");
+        AtomicInteger success = new AtomicInteger();
+
+        List<Throwable> unexpected = runConcurrently(REQUESTS, Duration.ofSeconds(30), i -> {
+            try {
+                if (i % 2 == 0) {
+                    interbankTransferService.requestInterbankTransfer(
+                            newKey(), accountNumber, "088", "100-0000000001", new BigDecimal("700"));
+                } else {
+                    accountService.withdraw(newKey(), accountNumber, new BigDecimal("700"));
+                }
+                success.incrementAndGet();
+            } catch (BusinessException e) {
+                if (e.errorCode() != ErrorCode.INSUFFICIENT_BALANCE) {
+                    throw e;
+                }
+            }
+        });
+
+        assertThat(unexpected).isEmpty();
+        assertThat(success.get()).isEqualTo(1);
+        // 송금이 이겼으면 잔액 1000·보류 700, 출금이 이겼으면 잔액 300·보류 0. 어느 쪽이든 지급 가능 잔액은 300
+        assertThat(availableBalance()).isEqualTo("300");
+    }
+
+    @Test
+    void 같은_타행_송금에_성공과_실패가_동시에_와도_보류는_한_번만_확정되거나_풀린다() throws Exception {
+        accountNumber = openCommitted();
+        deposit(accountService, accountNumber, "1000");
+        UUID transferId = interbankTransferService
+                .requestInterbankTransfer(newKey(), accountNumber, "088", "100-0000000001", new BigDecimal("700"))
+                .transfer()
+                .transactionId();
+
+        List<Throwable> unexpected = runConcurrently(
+                REQUESTS,
+                Duration.ofSeconds(30),
+                i -> interbankTransferService.completeInterbankTransfer(
+                        transferId, i % 2 == 0 ? InterbankTransferOutcome.SUCCEEDED : InterbankTransferOutcome.FAILED));
+
+        assertThat(unexpected).isEmpty();
+        assertThat(heldAmount()).isEqualTo("0");
+        // 성공이 이겼으면 잔액 300·전표 1건, 실패가 이겼으면 잔액 1000·전표 0건
+        long entries = entryCount("INTERBANK_TRANSFER");
+        assertThat(balance()).isEqualTo(entries == 1 ? "300" : "1000");
+        assertThat(entries).isLessThanOrEqualTo(1L);
+        assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
+    }
+
     private List<Throwable> runConcurrently(Runnable request) throws InterruptedException {
         return runConcurrently(REQUESTS, Duration.ofSeconds(30), i -> request.run());
     }
@@ -387,6 +443,22 @@ class AccountConcurrencyTest {
 
     private String balance() {
         return balanceOf(jdbcClient, accountNumber);
+    }
+
+    private String heldAmount() {
+        return jdbcClient
+                .sql("SELECT held_amount::text FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(String.class)
+                .single();
+    }
+
+    private String availableBalance() {
+        return jdbcClient
+                .sql("SELECT (balance - held_amount)::text FROM accounts WHERE account_number = :no")
+                .param("no", accountNumber)
+                .query(String.class)
+                .single();
     }
 
     private long entryCount(String entryType) {

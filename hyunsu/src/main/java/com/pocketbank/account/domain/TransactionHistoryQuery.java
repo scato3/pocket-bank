@@ -87,6 +87,7 @@ public class TransactionHistoryQuery {
                         ? TransactionPage.Type.TRANSFER_OUT
                         : TransactionPage.Type.TRANSFER_IN;
             case REVERSAL -> canceledTypeOf(originalType, side);
+            case INTERBANK_TRANSFER -> TransactionPage.Type.INTERBANK_TRANSFER_OUT;
         };
     }
 
@@ -101,6 +102,7 @@ public class TransactionHistoryQuery {
                         ? TransactionPage.Type.TRANSFER_OUT_CANCELED
                         : TransactionPage.Type.TRANSFER_IN_CANCELED;
             case REVERSAL -> throw new IllegalStateException("reversal must not point to a reversal");
+            case INTERBANK_TRANSFER -> throw new IllegalStateException("interbank transfers are not reversed");
         };
     }
 }

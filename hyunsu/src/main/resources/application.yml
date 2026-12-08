@@ -41,6 +41,12 @@ spring:
         connection:
           provider_disables_autocommit: true
 
+  # 예약 작업 스레드. 기본 1개면 송금 복구(상대 은행 대기)가 영업일 전환·마감을 막는다
+  task:
+    scheduling:
+      pool:
+        size: 4
+
   # bootRun 이 docker compose 와 같은 .env 를 읽는다. 없으면 환경변수만 본다
   config:
     import: optional:file:.env[.properties]
@@ -63,7 +69,7 @@ sentry:
 
 pocketbank:
   transfer:
-    # 계좌당 하루(한국 날짜)에 보낼 수 있는 이체 합계(원). 출금은 넣지 않는다
+    # 계좌당 하루(한국 날짜)에 보낼 수 있는 당행 이체 + 타행 송금 합계(원). 출금은 넣지 않는다
     daily-limit: 5000000
   cursor:
     # 거래 내역 커서 암호화 키(Base64, 32바이트). 환경변수로만 준다
@@ -75,3 +81,16 @@ pocketbank:
     # 영업일 전환 주기(한국 시간). 자정 실행을 놓치거나 실패해도 10분 안에 따라잡는다
     # 이미 넘어갔으면 잠그지 않고 끝난다. 앱 시작 때도 한 번 돈다
     switch-cron: "0 */10 * * * *"
+  external-bank:
+    # 상대 은행(타행 송금). 로컬은 가짜 은행 앱
+    base-url: ${POCKETBANK_EXTERNAL_BANK_URL:http://localhost:18080}
+    connect-timeout: 1s
+    # 이 안에 응답이 없으면 결과 모름(보류 유지)이다. 실패가 아니다
+    read-timeout: 3s
+  interbank-recovery:
+    # 끝나지 않은 타행 송금 조회 주기(한국 시간). "-" 면 끈다
+    cron: "0 * * * * *"
+    min-age: 1m
+    # 상대 은행 처리 마감 10분 + 시계 차이 1분. 이 뒤의 "요청 없음"만 실패로 닫는다
+    not-found-final-after: 11m
+    manual-review-after: 30m

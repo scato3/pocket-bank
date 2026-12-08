@@ -215,9 +215,9 @@ class BusinessDaySwitchJobTest {
     private BusinessDaySwitchJob job(String kstDateTime, DailyClosing closing) {
         Clock clock = Clock.fixed(
                 LocalDateTime.parse(kstDateTime)
-                        .atZone(DailyTransferLimit.BANK_ZONE)
+                        .atZone(BusinessCalendar.BANK_ZONE)
                         .toInstant(),
-                DailyTransferLimit.BANK_ZONE);
+                BusinessCalendar.BANK_ZONE);
         return new BusinessDaySwitchJob(businessCalendar, closing, trialBalance, errorReporter, clock);
     }
 

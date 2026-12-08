@@ -42,6 +42,14 @@ public class ErrorReporter {
         });
     }
 
+    // 계좌의 보류 금액이 결과를 기다리는 송금 합계와 다르다. 어느 계좌인지는 로그에 내부 id 로 남긴다
+    public void reportHoldMismatch(int count) {
+        scopes.captureMessage("hold amount mismatch", SentryLevel.ERROR, scope -> {
+            scope.setTag("mismatchCount", String.valueOf(count));
+            scope.setFingerprint(List.of("hold-amount-mismatch"));
+        });
+    }
+
     // 어느 전표인지는 로그에 전표 id 로 남긴다
     public void reportUnbalancedJournalEntries(int count) {
         scopes.captureMessage("journal entries unbalanced", SentryLevel.ERROR, scope -> {
@@ -56,6 +64,20 @@ public class ErrorReporter {
             scope.setTag("businessDate", businessDate.toString());
             scope.setTag("unbalancedCount", String.valueOf(unbalancedCount));
             scope.setFingerprint(List.of("daily-closing-blocked"));
+        });
+    }
+
+    // 타행 송금 결과 모름. 돈은 보류돼 있고 조회로 닫아야 한다. 어느 송금인지는 로그에 요청 번호로 남는다
+    public void reportInterbankOutcomeUnknown() {
+        scopes.captureMessage("interbank transfer outcome unknown", SentryLevel.WARNING, scope -> {
+            scope.setFingerprint(List.of("interbank-outcome-unknown"));
+        });
+    }
+
+    // 어느 송금인지는 로그에 요청 번호로 남는다
+    public void reportInterbankManualReview() {
+        scopes.captureMessage("interbank transfer needs manual review", SentryLevel.ERROR, scope -> {
+            scope.setFingerprint(List.of("interbank-manual-review"));
         });
     }
 

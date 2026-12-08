@@ -99,6 +99,18 @@ class JournalEntryEntity {
                         new Line(LedgerAccount.CUSTOMER_DEPOSIT, toAccountId, Side.CREDIT, amount)));
     }
 
+    // 타행 송금 확정: 고객예금(부채)이 줄어 차변, 상대 은행에 줄 돈(타행환 미결제, 부채)이 늘어 대변. 현금은 차액 결제 때 나간다
+    static JournalEntryEntity interbankTransfer(
+            long accountId, BigDecimal amount, Instant postedAt, LocalDate accountingDate) {
+        return create(
+                EntryType.INTERBANK_TRANSFER,
+                postedAt,
+                accountingDate,
+                List.of(
+                        new Line(LedgerAccount.CUSTOMER_DEPOSIT, accountId, Side.DEBIT, amount),
+                        new Line(LedgerAccount.INTERBANK_PAYABLE, null, Side.CREDIT, amount)));
+    }
+
     private static JournalEntryEntity create(
             EntryType entryType, Instant postedAt, LocalDate accountingDate, List<Line> lines) {
         requireBalanced(lines);
@@ -197,7 +209,8 @@ class JournalEntryEntity {
         DEPOSIT,
         WITHDRAWAL,
         TRANSFER,
-        REVERSAL
+        REVERSAL,
+        INTERBANK_TRANSFER
     }
 
     // ck_journal_entries_status 와 같은 값. 원장에서 허용하는 UPDATE 는 POSTED → REVERSED 하나다(reverse())

@@ -25,6 +25,7 @@ public record TransactionPage(List<Item> items, Long nextCursor) {
         DEPOSIT_CANCELED,
         WITHDRAWAL_CANCELED,
         TRANSFER_IN_CANCELED,
-        TRANSFER_OUT_CANCELED
+        TRANSFER_OUT_CANCELED,
+        INTERBANK_TRANSFER_OUT
     }
 }

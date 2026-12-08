@@ -5,7 +5,11 @@ import static com.pocketbank.account.domain.AccountFixtures.deposit;
 import static com.pocketbank.account.domain.AccountFixtures.open;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.pocketbank.TestIdempotencyKeys;
+import com.pocketbank.account.InterbankTransferOutcome;
 import jakarta.persistence.EntityManager;
+import java.math.BigDecimal;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -19,6 +23,9 @@ class LedgerReconciliationTest {
 
     @Autowired
     AccountService accountService;
+
+    @Autowired
+    InterbankTransferService interbankTransferService;
 
     @Autowired
     LedgerReconciliation ledgerReconciliation;
@@ -48,6 +55,34 @@ class LedgerReconciliationTest {
         entityManager.flush();
 
         assertThat(ledgerReconciliation.findMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
+    }
+
+    @Test
+    void 보류_금액이_결과를_기다리는_송금_합계와_같으면_어긋나지_않는다() {
+        String accountNumber = open(accountService);
+        deposit(accountService, accountNumber, "1000");
+        UUID pending = requestInterbankTransfer(accountNumber, "300");
+        UUID unknown = requestInterbankTransfer(accountNumber, "200");
+        UUID succeeded = requestInterbankTransfer(accountNumber, "100");
+        interbankTransferService.completeInterbankTransfer(unknown, InterbankTransferOutcome.UNKNOWN);
+        interbankTransferService.completeInterbankTransfer(succeeded, InterbankTransferOutcome.SUCCEEDED);
+        entityManager.flush();
+
+        assertThat(pending).isNotNull();
+        assertThat(ledgerReconciliation.findHoldMismatchedAccountIds()).doesNotContain(idOf(jdbcClient, accountNumber));
+    }
+
+    @Test
+    void 결과를_기다리는_송금_없이_보류만_남은_계좌를_찾는다() {
+        String accountNumber = open(accountService);
+        deposit(accountService, accountNumber, "1000");
+        entityManager.flush();
+        jdbcClient
+                .sql("UPDATE accounts SET held_amount = 300 WHERE account_number = :no")
+                .param("no", accountNumber)
+                .update();
+
+        assertThat(ledgerReconciliation.findHoldMismatchedAccountIds()).contains(idOf(jdbcClient, accountNumber));
     }
 
     @Test
@@ -102,5 +137,13 @@ class LedgerReconciliationTest {
                 .param("balance", balance)
                 .param("no", accountNumber)
                 .update();
+    }
+
+    private UUID requestInterbankTransfer(String accountNumber, String amount) {
+        return interbankTransferService
+                .requestInterbankTransfer(
+                        TestIdempotencyKeys.newKey(), accountNumber, "088", "100-0000000001", new BigDecimal(amount))
+                .transfer()
+                .transactionId();
     }
 }

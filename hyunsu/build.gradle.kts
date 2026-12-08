@@ -55,6 +55,8 @@ dependencies {
     annotationProcessor("io.github.openfeign.querydsl:querydsl-apt:$querydslVersion:jpa")
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
     testImplementation("org.awaitility:awaitility")
+    // 상대 은행 HTTP 를 흉내 낸다(지연·실패·끊김). standalone 은 Jetty 등을 감춰 Boot 의존성과 섞이지 않는다
+    testImplementation("org.wiremock:wiremock-standalone:3.13.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
