@@ -126,11 +126,11 @@ class AccountControllerTest {
     void 계정계가_늦거나_5xx면_503이고_같은_멱등키로_다시_보내라고_안내한다() {
         accountService.stubFor(post("/internal/accounts/" + ACCOUNT + "/deposits")
                 .willReturn(okJson(success("{}")).withFixedDelay(1500)));
-        assertThat(JsonPath.<String>read(deposit("key-1", 503), "$.code")).isEqualTo("SERVICE_BUSY");
+        assertThat(JsonPath.<String>read(deposit("key-1", 503), "$.code")).isEqualTo("OUTCOME_UNKNOWN");
 
         accountService.stubFor(post("/internal/accounts/" + ACCOUNT + "/deposits")
                 .willReturn(aResponse().withStatus(500)));
-        assertThat(JsonPath.<String>read(deposit("key-1", 503), "$.code")).isEqualTo("SERVICE_BUSY");
+        assertThat(JsonPath.<String>read(deposit("key-1", 503), "$.code")).isEqualTo("OUTCOME_UNKNOWN");
     }
 
     @Test

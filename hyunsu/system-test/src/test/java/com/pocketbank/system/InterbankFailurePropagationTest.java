@@ -16,14 +16,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.IntFunction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 // 세 서비스를 실제 프로세스로 띄워 타행 송금을 끝까지 보내고, 상대 은행 장애가 어디까지 번지는지 본다
-// 요청 스레드는 채널계·대외계 4개씩(RunningServices). 송금 4건이 상대 은행을 기다리면 그 서비스의 스레드가 모두 잡힌다
+// 요청 스레드는 채널계·대외계 4개씩(RunningServices). 대외계에 송금 4건이 상대 은행을 기다리면 대외계 스레드가 모두 잡힌다
 class InterbankFailurePropagationTest {
 
     static final String SLOW_RECEIVER = "200-0000000001";
@@ -86,10 +86,12 @@ class InterbankFailurePropagationTest {
     }
 
     @Test
-    void 상대_은행이_느려_송금이_요청_스레드를_모두_잡아도_계정계_조회는_1초_안에_답한다() throws Exception {
+    void 상대_은행이_느려_송금이_대외계_요청_스레드를_모두_잡아도_계정계_조회는_1초_안에_답한다() throws Exception {
         String sender = openWith(1000);
         String other = openWith(0);
-        List<CompletableFuture<HttpResponse<String>>> slowTransfers = slowTransfers(sender);
+        // 채널계는 대외계 동시 호출을 상한까지만 보낸다. 대외계 스레드를 다 잡으려면 대외계를 직접 부른다
+        List<CompletableFuture<HttpResponse<String>>> slowTransfers =
+                slowTransfers(i -> services.interbank("/internal/accounts/" + sender + "/interbank-transfers"));
 
         HttpRequest query = HttpRequest.newBuilder(services.account("/internal/accounts/" + other + "/transactions"))
                 .timeout(Duration.ofSeconds(1))
@@ -104,15 +106,18 @@ class InterbankFailurePropagationTest {
             CompletableFuture.allOf(slowTransfers.toArray(CompletableFuture[]::new))
                     .join();
         }
+        // 송금이 검증에서 거절됐다면 대외계 스레드를 잡지 않았다. 모두 상대 은행까지 갔는지 본다
+        assertThat(slowTransfers)
+                .allSatisfy(t -> assertThat(t.join().statusCode()).isEqualTo(200));
     }
 
-    // 계정계는 격리됐지만 고객은 채널계를 거친다. 채널계 스레드가 느린 송금을 기다리면 같은 조회가 막힌다
-    @Disabled("재현: 채널계가 대외계 응답을 기다리며 스레드를 쥔다. 시간 상한·서킷 브레이커로 고친 뒤 켠다")
+    // 계정계는 격리됐지만 고객은 채널계를 거친다. 채널계가 대외계 동시 호출을 상한까지만 보내 나머지 스레드로 조회를 받는다
     @Test
     void 상대_은행이_느려도_채널계를_거친_계좌_조회는_1초_안에_답한다() throws Exception {
         String sender = openWith(1000);
         String other = openWith(0);
-        List<CompletableFuture<HttpResponse<String>>> slowTransfers = slowTransfers(sender);
+        List<CompletableFuture<HttpResponse<String>>> slowTransfers =
+                slowTransfers(i -> services.channel("/api/accounts/" + sender + "/interbank-transfers"));
 
         HttpRequest query = HttpRequest.newBuilder(services.channel("/api/accounts/" + other + "/transactions"))
                 .timeout(Duration.ofSeconds(1))
@@ -127,14 +132,19 @@ class InterbankFailurePropagationTest {
             CompletableFuture.allOf(slowTransfers.toArray(CompletableFuture[]::new))
                     .join();
         }
+        // 상한을 넘은 송금은 대외계로 보내지 않고 바로 거절됐다
+        assertThat(slowTransfers.stream().map(t -> t.join().body()).filter(body -> "SERVICE_BUSY"
+                        .equals(JsonPath.read(body, "$.code"))))
+                .hasSize(slowTransfers.size() - RunningServices.INTERBANK_CONCURRENT_CALLS);
     }
 
-    // 채널계를 거친 느린 송금 4건. 대외계·채널계 요청 스레드 4개를 모두 잡을 때까지 기다린다
-    private List<CompletableFuture<HttpResponse<String>>> slowTransfers(String sender) throws InterruptedException {
+    // 느린 송금을 요청 스레드 수만큼 보내고, 받는 쪽 스레드를 잡을 시간을 준다
+    private List<CompletableFuture<HttpResponse<String>>> slowTransfers(IntFunction<URI> uri)
+            throws InterruptedException {
         List<CompletableFuture<HttpResponse<String>>> transfers = new ArrayList<>();
         for (int i = 0; i < RunningServices.REQUEST_THREADS; i++) {
             transfers.add(client.sendAsync(
-                    interbankTransferRequest(sender, SLOW_RECEIVER, 100), HttpResponse.BodyHandlers.ofString()));
+                    postJson(uri.apply(i), transferBody(SLOW_RECEIVER, 100)), HttpResponse.BodyHandlers.ofString()));
         }
         Thread.sleep(1000);
         return transfers;
@@ -163,8 +173,11 @@ class InterbankFailurePropagationTest {
 
     private HttpRequest interbankTransferRequest(String account, String receiver, int amount) {
         return postJson(
-                services.channel("/api/accounts/" + account + "/interbank-transfers"),
-                "{\"toBankCode\":\"088\",\"toAccountNumber\":\"" + receiver + "\",\"amount\":" + amount + "}");
+                services.channel("/api/accounts/" + account + "/interbank-transfers"), transferBody(receiver, amount));
+    }
+
+    private static String transferBody(String receiver, int amount) {
+        return "{\"toBankCode\":\"088\",\"toAccountNumber\":\"" + receiver + "\",\"amount\":" + amount + "}";
     }
 
     private HttpResponse<String> send(HttpRequest request) throws Exception {

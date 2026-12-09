@@ -65,7 +65,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return failure(ErrorCode.SERVICE_BUSY);
     }
 
-    // 다른 우리 서비스가 답하지 않았다(타임아웃·끊김·5xx). 처리됐는지 모르지만 돈이 움직이는 요청은 멱등키가 있어 다시 보내도 된다
+    // 다른 우리 서비스가 답하지 않았다(타임아웃·끊김·5xx). 처리됐는지 모른다
     // 받는 쪽 5xx 는 그 서비스가 이미 Sentry 로 보냈다. 끊김·시간 초과·읽지 못한 응답은 받는 쪽에 기록이 없어 여기서 보낸다
     // 예외 메시지에는 주소(계좌번호)가 있어 로그에는 클래스 이름만 남긴다. Sentry 쪽은 SentryEventScrubber 가 메시지를 지운다
     @ExceptionHandler(RestClientException.class)
@@ -74,7 +74,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (!(e instanceof HttpServerErrorException)) {
             errorReporter.reportHttpUnexpected(e, MDC.get(TraceIdFilter.MDC_KEY));
         }
-        return failure(ErrorCode.SERVICE_BUSY);
+        return failure(ErrorCode.OUTCOME_UNKNOWN);
     }
 
     @ExceptionHandler(Exception.class)
@@ -87,7 +87,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         List<ErrorCode> codes = ex.getBindingResult().getAllErrors().stream()
-                .map(GlobalExceptionHandler::codeOf)
+                .map(GlobalExceptionHandler::codeOfError)
                 .toList();
         List<String> violations = ex.getBindingResult().getAllErrors().stream()
                 .map(GlobalExceptionHandler::describe)
@@ -103,7 +103,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         for (ParameterValidationResult result : ex.getParameterValidationResults()) {
             for (MessageSourceResolvable error : result.getResolvableErrors()) {
                 if (error instanceof ObjectError objectError) {
-                    codes.add(codeOf(objectError));
+                    codes.add(codeOfError(objectError));
                     violations.add(describe(objectError));
                 } else {
                     ConstraintViolation<?> violation = result.unwrap(error, ConstraintViolation.class);
@@ -139,7 +139,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     // 본문 타입 오류는 HttpMessageNotReadableException 으로 따로 온다. @ModelAttribute 를 쓰면 바인딩 오류가 섞여 unwrap 이 실패한다
-    private static ErrorCode codeOf(ObjectError error) {
+    private static ErrorCode codeOfError(ObjectError error) {
         return codeOf(error.unwrap(ConstraintViolation.class));
     }
 

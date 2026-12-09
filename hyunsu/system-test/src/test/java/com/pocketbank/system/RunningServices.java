@@ -26,10 +26,13 @@ import org.testcontainers.utility.MountableFile;
 
 // PostgreSQL(서비스별 database)·가짜 상대 은행(WireMock)·세 서비스 jar 를 띄운다. 테스트 클래스 하나가 한 벌을 쓴다
 // 요청 스레드는 채널계·대외계 모두 4개로 줄여 운영 200개일 때의 고갈을 빠르게 보인다
+// 채널계 동시 호출 상한도 운영(application.yml)과 비슷한 비율로 줄인다
 // 함정: 서비스 작업 폴더를 임시 폴더로 둔다. 저장소 루트에서 띄우면 개발자의 .env 를 읽는다
 final class RunningServices implements AutoCloseable {
 
     static final int REQUEST_THREADS = 4;
+    static final int ACCOUNT_CONCURRENT_CALLS = 2;
+    static final int INTERBANK_CONCURRENT_CALLS = 1;
 
     private static final String OWNER_PASSWORD = UUID.randomUUID().toString();
     private static final String APP_PASSWORD = UUID.randomUUID().toString();
@@ -69,7 +72,7 @@ final class RunningServices implements AutoCloseable {
         account.put("POSTGRES_USER", postgres.getUsername());
         account.put("POSTGRES_PASSWORD", OWNER_PASSWORD);
         account.put("POSTGRES_APP_PASSWORD", APP_PASSWORD);
-        launch("account-service", account, accountPort);
+        launch("account-service", account, accountPort, List.of());
 
         Map<String, String> interbank = new HashMap<>(common);
         interbank.put("INTERBANK_SERVICE_PORT", String.valueOf(interbankPort));
@@ -81,18 +84,30 @@ final class RunningServices implements AutoCloseable {
         interbank.put("POCKETBANK_INTERBANKRECOVERY_CRON", "-");
         interbank.put("POCKETBANK_HOLDRECONCILIATION_CRON", "-");
         interbank.put("SERVER_TOMCAT_THREADS_MAX", String.valueOf(REQUEST_THREADS));
-        launch("interbank-service", interbank, interbankPort);
+        launch("interbank-service", interbank, interbankPort, List.of());
 
         Map<String, String> channel = new HashMap<>(common);
         channel.put("CHANNEL_SERVICE_PORT", String.valueOf(channelPort));
         channel.put("POCKETBANK_CURSOR_KEY", newCursorKey());
         channel.put("SERVER_TOMCAT_THREADS_MAX", String.valueOf(REQUEST_THREADS));
-        launch("channel-service", channel, channelPort);
+        launch(
+                "channel-service",
+                channel,
+                channelPort,
+                List.of(
+                        "--resilience4j.bulkhead.instances.account-service.max-concurrent-calls="
+                                + ACCOUNT_CONCURRENT_CALLS,
+                        "--resilience4j.bulkhead.instances.interbank-service.max-concurrent-calls="
+                                + INTERBANK_CONCURRENT_CALLS));
         return this;
     }
 
     URI channel(String path) {
         return URI.create("http://localhost:" + channelPort + path);
+    }
+
+    URI interbank(String path) {
+        return URI.create("http://localhost:" + interbankPort + path);
     }
 
     URI account(String path) {
@@ -106,15 +121,17 @@ final class RunningServices implements AutoCloseable {
         postgres.stop();
     }
 
-    private void launch(String name, Map<String, String> env, int port) throws Exception {
+    private void launch(String name, Map<String, String> env, int port, List<String> args) throws Exception {
         Path workDir = Files.createTempDirectory(name);
         File log = Path.of(System.getProperty("pocketbank.logs"), name + ".log").toFile();
         log.getParentFile().mkdirs();
-        ProcessBuilder builder = new ProcessBuilder(
-                        System.getProperty("pocketbank.java"),
-                        "-Duser.timezone=UTC",
-                        "-jar",
-                        System.getProperty("pocketbank.jar." + name))
+        List<String> command = new ArrayList<>(List.of(
+                System.getProperty("pocketbank.java"),
+                "-Duser.timezone=UTC",
+                "-jar",
+                System.getProperty("pocketbank.jar." + name)));
+        command.addAll(args);
+        ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(workDir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(log);

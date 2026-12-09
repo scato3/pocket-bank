@@ -6,7 +6,13 @@ plugins {
     id("pocketbank.spring-service")
 }
 
+val resilience4jVersion = "2.4.0"
+
 dependencies {
+    // 내부 서비스 호출의 서킷 브레이커·동시 호출 상한. 설정은 application.yml 의 resilience4j
+    implementation("io.github.resilience4j:resilience4j-spring-boot4:$resilience4jVersion")
+    implementation("io.github.resilience4j:resilience4j-circuitbreaker:$resilience4jVersion")
+    implementation("io.github.resilience4j:resilience4j-bulkhead:$resilience4jVersion")
     testImplementation("org.wiremock:wiremock-standalone:3.13.1")
 }
 

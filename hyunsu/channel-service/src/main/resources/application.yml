@@ -34,3 +34,37 @@ pocketbank:
     connect-timeout: 1s
     # 대외계가 계정계 보류(5초) + 상대 은행(1초 + 3초) + 계정계 확정(5초)을 순서대로 기다릴 수 있다
     read-timeout: 20s
+
+# 내부 서비스 호출 보호(DownstreamClient)
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        slow-call-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        # 결과 모름(응답 없음·5xx)만 실패로 센다. 그 밖의 예외(업무 거절 등)는 서비스가 답했으니 성공으로 센다
+        record-exceptions: org.springframework.web.client.RestClientException
+        # 상한에 걸려 보내지 않은 호출은 세지 않는다. 성공으로 세면 몰린 시간에 실패율이 묽어진다
+        ignore-exceptions: io.github.resilience4j.bulkhead.BulkheadFullException
+    instances:
+      account-service:
+        # 정상이어도 커넥션 풀 대기(3초)와 락 대기(3초)가 겹칠 수 있다. 그보다 길면 느린 호출이다
+        slow-call-duration-threshold: 8s
+      interbank-service:
+        # 정상 최악(보류 5초 + 상대 은행 4초 + 확정 5초 + 대외계 커넥션 풀 대기 3초)보다 길면 느린 호출이다
+        slow-call-duration-threshold: 18s
+  bulkhead:
+    instances:
+      # 요청 스레드 200개(Tomcat 기본) 가운데 한 서비스가 쓸 수 있는 수. 차면 기다리지 않고 거절한다
+      # 합이 요청 스레드보다 작아야 한다. 어긋나면 앱이 뜨지 않는다(DownstreamClients)
+      account-service:
+        max-concurrent-calls: 100
+        max-wait-duration: 0
+      interbank-service:
+        max-concurrent-calls: 40
+        max-wait-duration: 0

@@ -22,7 +22,9 @@ dependencies {
 val serviceJars = listOf("account-service", "interbank-service", "channel-service")
 
 tasks.test {
-    serviceJars.forEach { dependsOn(":$it:bootJar") }
+    // 서비스 jar·DB 초기화 스크립트를 입력으로 둔다. 경로만 넘기면 Gradle 이 바뀐 줄 몰라 서비스 코드를 고쳐도 이 테스트를 건너뛴다
+    serviceJars.forEach { inputs.files(project(":$it").tasks.named("bootJar")) }
+    inputs.dir(rootProject.file("docker/postgres/initdb"))
     // 서비스 jar 와 같은 JDK 로 띄운다
     val launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     doFirst {

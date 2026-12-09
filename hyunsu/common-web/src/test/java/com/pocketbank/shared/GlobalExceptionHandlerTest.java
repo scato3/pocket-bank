@@ -101,13 +101,13 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void 다른_서비스가_답하지_않으면_503_SERVICE_BUSY이고_주소를_응답에_싣지_않는다() {
+    void 다른_서비스가_답하지_않으면_503_OUTCOME_UNKNOWN이고_주소를_응답에_싣지_않는다() {
         MvcTestResult result = mockMvc.get()
                 .uri("/test/accounts/{no}/downstream-timeout", ACCOUNT_NUMBER)
                 .exchange();
 
         assertThat(result).hasStatus(HttpStatus.SERVICE_UNAVAILABLE);
-        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("SERVICE_BUSY");
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("OUTCOME_UNKNOWN");
         assertThat(result).bodyText().doesNotContain("account-service").doesNotContain(ACCOUNT_NUMBER);
     }
 

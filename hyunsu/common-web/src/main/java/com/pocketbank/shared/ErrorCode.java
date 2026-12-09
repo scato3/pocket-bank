@@ -42,8 +42,12 @@ public enum ErrorCode {
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "같은 멱등키로 다른 요청을 보낼 수 없습니다"),
     // 요청 하나가 트랜잭션 하나라 롤백이 보장돼 다시 보내도 된다. 여러 트랜잭션으로 나뉘는 흐름에는 쓰지 않는다
     CONCURRENT_TRANSACTION(HttpStatus.CONFLICT, "처리 중인 다른 거래가 있습니다. 잠시 후 다시 시도해 주세요"),
-    // DB 시간 상한(문장·트랜잭션)을 넘겼거나(통째로 롤백) 다른 우리 서비스가 답하지 않았다(멱등키로 다시 보내면 첫 결과를 받는다)
-    SERVICE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요"),
+    // 이번 요청은 처리되지 않았다: 한 트랜잭션짜리 요청이 DB 시간 상한을 넘겨 통째로 롤백됐거나, 서킷·동시 호출 상한에 걸려 보내지 않았다
+    // 함정: 앞서 같은 키로 보낸 요청의 결과까지 말하지 않는다(그 요청은 결과 모름이었을 수 있다). 다시 보낼 때도 같은 멱등키를 쓴다
+    SERVICE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "지금은 처리할 수 없습니다. 잠시 후 같은 요청으로 다시 시도해 주세요"),
+    // 다른 우리 서비스가 답하지 않았다. 처리됐을 수 있다
+    // 함정: 실패로 안내하면 고객이 새 멱등키로 다시 보내 두 번 처리된다. 같은 키로 다시 보내면 첫 결과를 받는다
+    OUTCOME_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE, "처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 보내 주세요"),
     // 내부 API 전용(대외계 ↔ 계정계). 대외계 복구 작업이 "보류 없음"을 확인하며 무효로 표시한 보류 번호로 늦게 묶으려 했다
     HOLD_VOIDED(HttpStatus.CONFLICT, "취소된 보류 번호입니다"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 발생했습니다");
