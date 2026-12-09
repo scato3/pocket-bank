@@ -8,6 +8,7 @@ plugins {
 
 // 나온 지 2주가 넘은 안정판을 고른다
 val sentryVersion = "8.64.0"
+val shedlockVersion = "7.12.0"
 
 dependencyManagement {
     imports {
@@ -21,6 +22,9 @@ dependencies {
     api("io.sentry:sentry-spring-boot-4-starter:$sentryVersion")
     // 락 충돌·DB 시간 초과 예외 타입만 쓴다. DB 가 없는 서비스에도 있어도 되는 작은 jar 다
     implementation("org.springframework:spring-tx")
+    // 예약 작업 잠금. 잠금 설정(SchedulerLockConfig)은 DB 가 있는 서비스에서만 켜진다
+    api("net.javacrumbs.shedlock:shedlock-spring:$shedlockVersion")
+    implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:$shedlockVersion")
     testFixturesImplementation("org.assertj:assertj-core")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-resttestclient")

@@ -18,7 +18,13 @@ import org.springframework.transaction.annotation.Transactional;
 // 함정: auto-commit 이 꺼져 있어 @Transactional 이 빠지면 문장이 커넥션 반납 때 롤백돼 조용히 사라진다
 // 전날로 되돌려 두고 전환하므로, 끝나면 실행 전과 같은 "오늘 이후 첫 영업일"이 남는다
 @DataJpaTest
-@Import({AccountDomainTestConfig.class, BusinessDaySwitchJob.class, ErrorReporter.class, AccountAlerts.class})
+@Import({
+    AccountDomainTestConfig.class,
+    BusinessDaySwitchJob.class,
+    PendingDaysCloser.class,
+    ErrorReporter.class,
+    AccountAlerts.class
+})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class BusinessDaySwitchJobCommitTest {
 

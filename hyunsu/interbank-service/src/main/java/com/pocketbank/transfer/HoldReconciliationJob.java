@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,6 +41,7 @@ class HoldReconciliationJob {
 
     // 함정: 방금 묶인 보류는 송금 건이 아직 REQUESTED 라 열린 것으로 보인다. 오래된 것만 본다(minAge)
     @Scheduled(cron = "${pocketbank.hold-reconciliation.cron}", zone = "Asia/Seoul")
+    @SchedulerLock(name = "hold-reconciliation", lockAtMostFor = "PT30M")
     void run() {
         List<UUID> held = accountHolds.heldBefore(Instant.now(clock).minus(minAge));
         List<UUID> mismatched = held.isEmpty() ? List.of() : store.findClosedOrMissing(held);

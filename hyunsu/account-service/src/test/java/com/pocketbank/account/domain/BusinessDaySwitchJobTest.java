@@ -219,7 +219,8 @@ class BusinessDaySwitchJobTest {
                         .atZone(BusinessCalendar.BANK_ZONE)
                         .toInstant(),
                 BusinessCalendar.BANK_ZONE);
-        return new BusinessDaySwitchJob(businessCalendar, closing, trialBalance, errorReporter, alerts, clock);
+        return new BusinessDaySwitchJob(
+                businessCalendar, new PendingDaysCloser(closing, trialBalance, alerts), errorReporter, alerts, clock);
     }
 
     private long insertOneLineEntry(LocalDate accountingDate) {

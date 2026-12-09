@@ -16,7 +16,7 @@
 1. 11c 마무리(레슨 정리 문서)
 2. 지급 보류(12a)와 가짜 외부 은행 HTTP 타행 송금 최소 구현(13~15)
 3. 채널계·계정계·대외계 MSA 분리, 서비스별 DB 소유권 분리(16)
-4. ShedLock으로 예약 작업 중복 실행 막기
+4. ShedLock으로 예약 작업 중복 실행 막기 ✅ (16d)
 5. Resilience4j와 서비스 간 장애 대응(17)
 6. Transactional Outbox와 Kafka 이벤트 처리(20·21)
 7. Redisson 분산락
@@ -543,6 +543,13 @@ HTTP 타행 송금(13~15)에서 "결과 모름 · 재시도 · 보상"을 먼저
   - ✅ A 장애 전파 재현 (요청 스레드 4개 + 상대 은행 5초 지연 송금 4건 → 다른 계좌 조회가 1초 안에 답하지 못함. 지연 0이면 통과. 분리 뒤 account-service 조회로 옮겨 켠다. `16-service-split-a.md`)
   - ✅ B 모놀리스 안에서 경계 먼저 (V25 `payment_holds`·송금 건의 멱등키, `HoldService` 멱등 보류 API, 송금 모듈이 송금 건 소유, 늦은 보류 방어. `16-service-split-b.md`)
   - ✅ C 물리 분리 (Gradle 서비스 3개 + `common-web` + `buildSrc`, 대외계 전용 database·계정과 CONNECT 분리, 서비스 간 HTTP 응답 3분류(반영·업무 거절·모름), 보류 무효 기록 V27, 송금 건 ↔ 보류 교차 대사, compose `apps` 프로필, `system-test`에서 계정계 조회 격리 확인. 채널계를 거친 조회는 아직 막혀 17의 재현으로 남김. `16-service-split-c.md`)
+
+### 16d. 예약 작업 중복 실행 — ShedLock ✅
+- 개념: 인스턴스가 여럿이면 `@Scheduled`가 인스턴스마다 돈다. DB 잠금 테이블로 한 곳에서만 돌리기, `lockAtMostFor`(죽은 인스턴스의 잠금 해제)·`lockAtLeastFor`(시계 어긋남), DB 시각
+- 재현: 두 인스턴스가 같은 시각에 영업일 전환 → 같은 날 마감이 겹쳐 늦은 쪽이 PK 위반으로 실패 / 송금 복구가 같은 송금을 상대 은행에 두 번 조회
+- 통과 기준: 같은 재현에서 오류 없이 한 번만 마감하고 조회도 한 번
+  - ✅ common-web 자동 설정(DB 있는 서비스만), 서비스별 `shedlock` 테이블(V29·대외계 V2), 작업 4개에 잠금. 앱 시작 때 전환은 잠금 밖·마감만 잠그고 바로 풀기, 복구 한 회차 4분 상한. `16d-scheduler-lock.md`
+  - 미뤄 둔 것: 작업이 안 돈 날 알림(Sentry Crons), 복구 병렬 처리(`SKIP LOCKED`)
 
 ### 17. 서비스 간 호출 — 타임아웃 · 서킷 브레이커 ⬜
 - 개념: `RestClient` 타임아웃, 서킷 브레이커(Resilience4j), 결과 모름 처리를 서비스 경계에서도

@@ -4,7 +4,7 @@ import com.pocketbank.shared.ErrorReporter;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.Month;
-import java.util.List;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -21,42 +21,42 @@ class BusinessDaySwitchJob {
     private static final Logger log = LoggerFactory.getLogger(BusinessDaySwitchJob.class);
 
     private final BusinessCalendar businessCalendar;
-    private final DailyClosing dailyClosing;
-    private final TrialBalance trialBalance;
+    private final PendingDaysCloser pendingDaysCloser;
     private final ErrorReporter errorReporter;
     private final AccountAlerts alerts;
     private final Clock clock;
 
     BusinessDaySwitchJob(
             BusinessCalendar businessCalendar,
-            DailyClosing dailyClosing,
-            TrialBalance trialBalance,
+            PendingDaysCloser pendingDaysCloser,
             ErrorReporter errorReporter,
             AccountAlerts alerts,
             Clock clock) {
         this.businessCalendar = businessCalendar;
-        this.dailyClosing = dailyClosing;
-        this.trialBalance = trialBalance;
+        this.pendingDaysCloser = pendingDaysCloser;
         this.errorReporter = errorReporter;
         this.alerts = alerts;
         this.clock = clock;
     }
 
     // 마감은 매번 시도해 일시 오류나 고친 불일치를 10분 안에 따라잡는다. 막힌 날 알림은 넘어간 실행에서만 보낸다
+    // 인스턴스 하나에서만 돈다. 넘어갔는지로 막힌 날 알림 여부를 정해 같은 잠금 안에서 마감한다
     @Scheduled(cron = "${pocketbank.business-day.switch-cron}", zone = "Asia/Seoul")
+    @SchedulerLock(name = PendingDaysCloser.LOCK, lockAtMostFor = "PT9M")
     void switchBusinessDay() {
         boolean switched = switchToToday();
-        closePendingDays(switched);
+        pendingDaysCloser.close(switched);
     }
 
     // 자정에 앱이 내려가 있었으면 전날 영업일에 머물러 그 사이 거래가 전날 장부에 들어간다. 마감도 밀려 있을 수 있다
     // 전환이 실패하면 앱이 뜨지 않는다. 영업일이 틀린 채 거래를 받는 것보다 낫다
     // 마감이 실패해도 앱은 뜬다. 영업일은 이미 맞고, 사후 집계 때문에 거래를 멈추지 않는다. 10분 뒤 다시 시도한다
+    // 전환은 잠금 없이 늘 한다. 동시에 돌아도 조건부 UPDATE·테이블 잠금으로 한 곳만 바꾸고, 다른 인스턴스가 잠금을 쥐어도 시작 검증이 빠지지 않는다
     @EventListener(ApplicationReadyEvent.class)
     void switchAndCatchUpOnStartup() {
         switchToToday();
         try {
-            closePendingDays(true);
+            pendingDaysCloser.close(true);
         } catch (RuntimeException e) {
             log.error("daily closing failed on startup", e);
             errorReporter.reportUnexpected(e);
@@ -73,28 +73,6 @@ class BusinessDaySwitchJob {
         log.info("business day switched to {}", target);
         warnIfNextYearHolidaysMissing(today);
         return true;
-    }
-
-    // 날짜 순서대로 하루씩 마감한다. 차대가 안 맞는 날에서 멈춘다. 그 뒤 날은 전일 잔액(그날 마감)이 없다
-    private void closePendingDays(boolean alertIfBlocked) {
-        for (LocalDate date : dailyClosing.findDatesToClose()) {
-            List<Long> entryIds = trialBalance.findUnbalancedEntryIds(date);
-            if (!entryIds.isEmpty()) {
-                if (!alertIfBlocked) {
-                    log.debug("daily closing still blocked businessDate={}", date);
-                    return;
-                }
-                log.error(
-                        "daily closing blocked businessDate={} unbalancedEntryCount={} entryIds={}",
-                        date,
-                        entryIds.size(),
-                        entryIds);
-                alerts.reportClosingBlocked(date, entryIds.size());
-                return;
-            }
-            dailyClosing.close(date);
-            log.info("daily closed businessDate={}", date);
-        }
     }
 
     // 영업일이 바뀔 때만 본다. 10분마다 보면 12월 내내 하루 144번 경고한다

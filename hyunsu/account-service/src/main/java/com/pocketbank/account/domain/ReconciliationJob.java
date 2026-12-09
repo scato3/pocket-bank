@@ -1,6 +1,7 @@
 package com.pocketbank.account.domain;
 
 import java.util.List;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,6 +25,7 @@ class ReconciliationJob {
 
     // 쿼리마다 한 문장이라 한 시점의 스냅샷을 읽는다. 도는 중에 들어온 거래 때문에 거짓 경보가 나지 않는다
     @Scheduled(cron = "${pocketbank.reconciliation.cron}", zone = "Asia/Seoul")
+    @SchedulerLock(name = "reconciliation", lockAtMostFor = "PT30M")
     void run() {
         checkTrialBalance();
         reconcileAccounts();
