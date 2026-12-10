@@ -22,6 +22,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.DomainEvents;
 
 // 원장 전표. 추가만 한다. 만든 뒤 바꾸는 건 취소 표시(status)뿐이고, 취소는 차대를 뒤집은 새 전표(역분개)로 남긴다
 @Entity
@@ -63,6 +64,13 @@ class JournalEntryEntity {
     private List<JournalLineEntity> lines = new ArrayList<>();
 
     protected JournalEntryEntity() {}
+
+    // 저장(save)할 때 Spring Data 가 낸다(TransactionEventPublisher 가 받는다)
+    // 함정: 전표는 한 번만 save 한다. 원전표의 취소 표시는 변경 감지로 저장돼 이벤트가 다시 나가지 않는다
+    @DomainEvents
+    List<TransactionPosted> postedEvents() {
+        return List.of(new TransactionPosted(publicId));
+    }
 
     // 고객이 맡긴 돈은 은행이 돌려줘야 할 부채라 대변 고객예금, 들어온 현금은 자산이라 차변
     static JournalEntryEntity deposit(long accountId, BigDecimal amount, Instant postedAt, LocalDate accountingDate) {

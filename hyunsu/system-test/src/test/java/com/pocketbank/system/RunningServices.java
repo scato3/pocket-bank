@@ -20,11 +20,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
-// PostgreSQL(서비스별 database)·가짜 상대 은행(WireMock)·세 서비스 jar 를 띄운다. 테스트 클래스 하나가 한 벌을 쓴다
+// PostgreSQL(서비스별 database)·Kafka·가짜 상대 은행(WireMock)·서비스 jar 를 띄운다. 테스트 클래스 하나가 한 벌을 쓴다
 // 요청 스레드는 채널계·대외계 모두 4개로 줄여 운영 200개일 때의 고갈을 빠르게 보인다
 // 채널계 동시 호출 상한도 운영(application.yml)과 비슷한 비율로 줄인다
 // 함정: 서비스 작업 폴더를 임시 폴더로 둔다. 저장소 루트에서 띄우면 개발자의 .env 를 읽는다
@@ -38,33 +39,42 @@ final class RunningServices implements AutoCloseable {
     private static final String APP_PASSWORD = UUID.randomUUID().toString();
     private static final String INTERBANK_OWNER_PASSWORD = UUID.randomUUID().toString();
     private static final String INTERBANK_APP_PASSWORD = UUID.randomUUID().toString();
+    private static final String NOTIFICATION_OWNER_PASSWORD = UUID.randomUUID().toString();
+    private static final String NOTIFICATION_APP_PASSWORD = UUID.randomUUID().toString();
 
     final WireMockServer bank =
             new WireMockServer(WireMockConfiguration.options().dynamicPort());
     final int accountPort = freePort();
     final int interbankPort = freePort();
     final int channelPort = freePort();
+    final int notificationPort = freePort();
 
     private final PostgreSQLContainer postgres = new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
             .withEnv("TZ", "UTC")
             .withEnv("POSTGRES_APP_PASSWORD", APP_PASSWORD)
             .withEnv("POSTGRES_INTERBANK_PASSWORD", INTERBANK_OWNER_PASSWORD)
             .withEnv("POSTGRES_INTERBANK_APP_PASSWORD", INTERBANK_APP_PASSWORD)
+            .withEnv("POSTGRES_NOTIFICATION_PASSWORD", NOTIFICATION_OWNER_PASSWORD)
+            .withEnv("POSTGRES_NOTIFICATION_APP_PASSWORD", NOTIFICATION_APP_PASSWORD)
             .withPassword(OWNER_PASSWORD)
             .withCopyFileToContainer(
                     MountableFile.forHostPath(System.getProperty("pocketbank.initdb"), 0755),
                     "/docker-entrypoint-initdb.d");
+    private final KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.0"));
     private final List<Process> processes = new ArrayList<>();
     private final HttpClient client = HttpClient.newHttpClient();
 
     RunningServices start() throws Exception {
         postgres.start();
+        kafka.start();
         bank.start();
         Map<String, String> common = new HashMap<>();
         common.put("SENTRY_DSN", "");
         common.put("POSTGRES_PORT", String.valueOf(postgres.getFirstMappedPort()));
         common.put("POCKETBANK_ACCOUNT_SERVICE_URL", "http://localhost:" + accountPort);
         common.put("POCKETBANK_INTERBANK_SERVICE_URL", "http://localhost:" + interbankPort);
+        common.put("POCKETBANK_NOTIFICATION_SERVICE_URL", "http://localhost:" + notificationPort);
+        common.put("KAFKA_BOOTSTRAP_SERVERS", kafka.getBootstrapServers());
 
         Map<String, String> account = new HashMap<>(common);
         account.put("ACCOUNT_SERVICE_PORT", String.valueOf(accountPort));
@@ -72,7 +82,15 @@ final class RunningServices implements AutoCloseable {
         account.put("POSTGRES_USER", postgres.getUsername());
         account.put("POSTGRES_PASSWORD", OWNER_PASSWORD);
         account.put("POSTGRES_APP_PASSWORD", APP_PASSWORD);
+        // 누락 대사는 끈다. 커밋 뒤 발행만으로 알림이 가는지 본다
+        account.put("POCKETBANK_TRANSACTIONEVENTS_RECONCILIATION_CRON", "-");
         launch("account-service", account, accountPort, List.of());
+
+        Map<String, String> notification = new HashMap<>(common);
+        notification.put("NOTIFICATION_SERVICE_PORT", String.valueOf(notificationPort));
+        notification.put("POSTGRES_NOTIFICATION_PASSWORD", NOTIFICATION_OWNER_PASSWORD);
+        notification.put("POSTGRES_NOTIFICATION_APP_PASSWORD", NOTIFICATION_APP_PASSWORD);
+        launch("notification-service", notification, notificationPort, List.of());
 
         Map<String, String> interbank = new HashMap<>(common);
         interbank.put("INTERBANK_SERVICE_PORT", String.valueOf(interbankPort));
@@ -110,6 +128,10 @@ final class RunningServices implements AutoCloseable {
         return URI.create("http://localhost:" + interbankPort + path);
     }
 
+    URI notification(String path) {
+        return URI.create("http://localhost:" + notificationPort + path);
+    }
+
     URI account(String path) {
         return URI.create("http://localhost:" + accountPort + path);
     }
@@ -118,6 +140,7 @@ final class RunningServices implements AutoCloseable {
     public void close() {
         processes.forEach(Process::destroy);
         bank.stop();
+        kafka.stop();
         postgres.stop();
     }
 

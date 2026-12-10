@@ -22,24 +22,25 @@ public class TestcontainersConfiguration {
     private static final String APP_PASSWORD = UUID.randomUUID().toString();
     private static final String ACCOUNT_APP_PASSWORD = UUID.randomUUID().toString();
 
-    // static 하나로 공유한다. 컨텍스트 하나가 닫히면 컨테이너도 멈추므로 @DirtiesContext 금지
+    // JVM 에 하나만 띄운다. 빈으로 두지 않는 이유는 계정계 TestcontainersConfiguration 과 같다(컨텍스트가 닫힐 때 멈춘다)
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
             .withEnv("TZ", "UTC")
             .withEnv("PGTZ", "UTC")
             .withEnv("POSTGRES_APP_PASSWORD", ACCOUNT_APP_PASSWORD)
             .withEnv("POSTGRES_INTERBANK_PASSWORD", OWNER_PASSWORD)
             .withEnv("POSTGRES_INTERBANK_APP_PASSWORD", APP_PASSWORD)
+            .withEnv("POSTGRES_NOTIFICATION_PASSWORD", UUID.randomUUID().toString())
+            .withEnv("POSTGRES_NOTIFICATION_APP_PASSWORD", UUID.randomUUID().toString())
             .withCopyFileToContainer(
                     MountableFile.forHostPath(System.getProperty("pocketbank.initdb"), 0755),
                     "/docker-entrypoint-initdb.d");
 
-    @Bean
-    PostgreSQLContainer postgresContainer() {
-        return POSTGRES;
+    static {
+        POSTGRES.start();
     }
 
     @Bean
-    DynamicPropertyRegistrar databaseProperties(PostgreSQLContainer postgres) {
+    DynamicPropertyRegistrar databaseProperties() {
         return registry -> {
             registry.add("spring.datasource.url", () -> jdbcUrl(DATABASE));
             registry.add("spring.datasource.username", () -> APP_USER);

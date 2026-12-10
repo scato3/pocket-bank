@@ -1,0 +1,67 @@
+spring:
+  application:
+    name: notification-service
+
+  # 앱은 권한이 좁은 앱 계정, Flyway 는 테이블 소유자 계정으로 접속한다. 다른 서비스와 다른 database·계정이다
+  datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:55432}/pocketbank_notification
+    username: pocketbank_notification_app
+    password: ${POSTGRES_NOTIFICATION_APP_PASSWORD}
+    hikari:
+      auto-commit: false
+      # 이유는 계정계 application.yml 과 같다(락·문장·유휴 트랜잭션 상한을 접속 파라미터로 건다)
+      data-source-properties:
+        options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s"
+      connection-timeout: 3000
+      validation-timeout: 1000
+
+  transaction:
+    default-timeout: 10s
+
+  flyway:
+    user: pocketbank_notification
+    password: ${POSTGRES_NOTIFICATION_PASSWORD}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      # 처음 뜰 때(오프셋이 없을 때) 쌓여 있던 이벤트부터 받는다. latest 면 그 사이 거래의 알림이 빠진다
+      auto-offset-reset: earliest
+      properties:
+        # 토픽을 만드는 쪽은 계정계다. 알림이 먼저 구독해 브로커가 파티션 1개로 자동 생성하면 뒤에 3개로 만들지 못한다
+        allow.auto.create.topics: false
+    # DLT 로 보낼 때만 쓴다. 기본값이면 브로커가 없을 때 소비 스레드가 한 레코드에 2분씩 묶인다
+    producer:
+      acks: all
+      properties:
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 15000
+
+  config:
+    import: optional:file:.env[.properties]
+
+server:
+  # 내부 API. 서비스 간 인증 전이라 이 컴퓨터에서만 받는다. 컨테이너에서는 compose 가 0.0.0.0 으로 연다
+  address: ${NOTIFICATION_SERVICE_BIND:127.0.0.1}
+  port: ${NOTIFICATION_SERVICE_PORT:8083}
+
+logging:
+  pattern:
+    correlation: "[%X{traceId:-}] "
+
+sentry:
+  # 비어 있으면 SDK 가 꺼져 아무것도 보내지 않는다
+  dsn: ${SENTRY_DSN:}
+  environment: ${SENTRY_ENVIRONMENT:local}
+
+pocketbank:
+  trace-id:
+    trust-incoming: true
+  transaction-events:
+    topic: pocketbank.account.transaction-posted
+    retry:
+      initial-interval: 1s
+      max-interval: 30s
+      # 1+2+4+8 = 15초 넘게 다시 시도하면 알린다
+      alert-from-attempt: 5

@@ -74,4 +74,16 @@ class AccountAlertsTest {
                         "holidays-missing",
                         Map.of("holidayYear", "2028"));
     }
+
+    @Test
+    void 다시_보낸_거래_이벤트는_건수를_WARNING으로_보낸다() {
+        alerts.reportTransactionEventsRepublished(3);
+
+        verify(reporter)
+                .reportAlert(
+                        "transaction events republished",
+                        SentryLevel.WARNING,
+                        "transaction-events-republished",
+                        Map.of("republishedCount", "3"));
+    }
 }

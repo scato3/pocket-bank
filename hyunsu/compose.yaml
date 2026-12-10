@@ -1,5 +1,5 @@
-# 로컬 PostgreSQL(서비스별 database)과 가짜 상대 은행. 서비스의 ./gradlew :<서비스>:bootRun 이 띄운다
-# 세 서비스까지 컨테이너로 띄우려면: ./gradlew bootJar && docker compose --profile apps up
+# 로컬 PostgreSQL(서비스별 database)·Kafka·가짜 상대 은행. 서비스는 ./gradlew :<서비스>:bootRun 으로 띄운다
+# 서비스까지 컨테이너로 띄우려면: ./gradlew bootJar && docker compose --profile apps up
 services:
   postgres:
     # 테스트(TestcontainersConfiguration)와 같은 이미지여야 한다
@@ -12,6 +12,8 @@ services:
       # 대외계 database 의 소유자(Flyway)·앱 계정 비밀번호(02-create-interbank-db.sh)
       POSTGRES_INTERBANK_PASSWORD: ${POSTGRES_INTERBANK_PASSWORD:?.env 에 POSTGRES_INTERBANK_PASSWORD 를 넣으세요(.env.example 참고)}
       POSTGRES_INTERBANK_APP_PASSWORD: ${POSTGRES_INTERBANK_APP_PASSWORD:?.env 에 POSTGRES_INTERBANK_APP_PASSWORD 를 넣으세요(.env.example 참고)}
+      POSTGRES_NOTIFICATION_PASSWORD: ${POSTGRES_NOTIFICATION_PASSWORD:?.env 에 POSTGRES_NOTIFICATION_PASSWORD 를 넣으세요(.env.example 참고)}
+      POSTGRES_NOTIFICATION_APP_PASSWORD: ${POSTGRES_NOTIFICATION_APP_PASSWORD:?.env 에 POSTGRES_NOTIFICATION_APP_PASSWORD 를 넣으세요(.env.example 참고)}
       # TZ 는 DB 를 처음 만들 때(initdb)만 서버 설정에 들어간다
       TZ: UTC
       PGTZ: UTC
@@ -48,7 +50,29 @@ services:
     ports:
       - '127.0.0.1:18080:8080'
 
-  # 세 서비스(profile apps). 계정계·대외계 내부 API 는 포트를 밖에 열지 않는다(서비스 간 인증 전). 채널계만 연다
+  # 거래 이벤트(계정계 → 알림). 브로커 하나(KRaft, ZooKeeper 없음)
+  # 리스너 둘: 이 컴퓨터의 bootRun 은 localhost:9092, compose 안의 서비스는 kafka:19092 로 붙는다
+  kafka:
+    image: 'apache/kafka:4.2.0'
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: HOST://:9092,INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # 브로커가 하나라 내부 토픽 복제 수를 1로 둔다
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    labels:
+      org.springframework.boot.ignore: true
+    ports:
+      - '127.0.0.1:9092:9092'
+
+  # 서비스(profile apps). 계정계·대외계 내부 API 는 포트를 밖에 열지 않는다(서비스 간 인증 전). 채널계만 연다
   account-service:
     profiles: ['apps']
     image: 'eclipse-temurin:25-jre'
@@ -60,6 +84,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      POCKETBANK_NOTIFICATION_SERVICE_URL: http://notification-service:8083
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
     volumes:
@@ -69,6 +95,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      kafka:
+        condition: service_started
 
   interbank-service:
     profiles: ['apps']
@@ -107,6 +135,28 @@ services:
       org.springframework.boot.ignore: true
     ports:
       - '127.0.0.1:${CHANNEL_SERVICE_PORT:-8080}:8080'
+
+  notification-service:
+    profiles: ['apps']
+    image: 'eclipse-temurin:25-jre'
+    command: ['java', '-Duser.timezone=UTC', '-jar', '/app/notification-service.jar']
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pocketbank_notification
+      NOTIFICATION_SERVICE_BIND: 0.0.0.0
+      POSTGRES_NOTIFICATION_PASSWORD: ${POSTGRES_NOTIFICATION_PASSWORD}
+      POSTGRES_NOTIFICATION_APP_PASSWORD: ${POSTGRES_NOTIFICATION_APP_PASSWORD}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+    volumes:
+      - ./notification-service/build/libs:/app:ro
+    labels:
+      org.springframework.boot.ignore: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
 
 volumes:
   pgdata:

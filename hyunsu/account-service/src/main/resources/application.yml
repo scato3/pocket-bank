@@ -29,6 +29,9 @@ spring:
   flyway:
     user: ${POSTGRES_USER}
     password: ${POSTGRES_PASSWORD}
+    # 함정: Flyway 가 잠금을 트랜잭션으로 쥐면 CREATE INDEX CONCURRENTLY(V31)가 그 트랜잭션이 끝나길 기다려 영영 멈춘다
+    postgresql:
+      transactional-lock: false
 
   jpa:
     open-in-view: false
@@ -41,11 +44,22 @@ spring:
         connection:
           provider_disables_autocommit: true
 
-  # 예약 작업 스레드. 영업일 전환·마감·대사가 서로를 기다리지 않게 둔다
+  # 예약 작업 스레드. 영업일 전환·마감·대사·거래 이벤트 대사가 서로를 기다리지 않게 둔다
   task:
     scheduling:
       pool:
-        size: 2
+        size: 3
+
+  # 거래 이벤트(알림) 발행. 발행은 커밋 뒤 별도 스레드라 여기 상한이 거래 응답을 늦추지 않는다
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        # 브로커가 없을 때 send() 가 메타데이터를 기다리는 상한. 기본 60초면 발행 스레드가 오래 묶인다
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 15000
 
   # bootRun 이 docker compose 와 같은 .env 를 읽는다. 없으면 환경변수만 본다
   config:
@@ -80,3 +94,16 @@ pocketbank:
     # 영업일 전환 주기(한국 시간). 자정 실행을 놓치거나 실패해도 10분 안에 따라잡는다
     # 이미 넘어갔으면 잠그지 않고 끝난다. 앱 시작 때도 한 번 돈다
     switch-cron: "0 */10 * * * *"
+  transaction-events:
+    topic: pocketbank.account.transaction-posted
+    reconciliation:
+      # 커밋 뒤 발행에서 빠진 거래를 알림 서비스의 받은 기록과 대조해 다시 보낸다(한국 시간). "-" 면 끈다
+      cron: "30 * * * * *"
+      # 함정: 트랜잭션이 커밋될 수 있는 시간보다 길어야 한다(TransactionEventReconciliationJob)
+      lag: 1m
+      # 한 번에 보는 구간. 주기(1분)보다 길어 밀린 구간을 따라잡고, 잠금(5분) 안에 끝날 만큼 짧다
+      max-window: 2m
+    notification-service:
+      base-url: ${POCKETBANK_NOTIFICATION_SERVICE_URL:http://localhost:8083}
+      connect-timeout: 1s
+      read-timeout: 5s

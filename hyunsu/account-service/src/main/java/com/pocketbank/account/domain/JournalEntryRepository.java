@@ -1,6 +1,8 @@
 package com.pocketbank.account.domain;
 
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Lock;
@@ -17,4 +19,9 @@ interface JournalEntryRepository extends Repository<JournalEntryEntity, Long> {
     // 앱 계정은 status 컬럼 UPDATE 권한만 있어도 FOR UPDATE 잠금이 된다
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<JournalEntryEntity> findForUpdateByPublicId(UUID publicId);
+
+    // 거래 이벤트 누락 대사가 구간의 거래 번호만 읽는다(ix_journal_entries_posted_at)
+    List<PublicId> findByPostedAtGreaterThanAndPostedAtLessThanEqual(Instant fromExclusive, Instant toInclusive);
+
+    record PublicId(UUID publicId) {}
 }

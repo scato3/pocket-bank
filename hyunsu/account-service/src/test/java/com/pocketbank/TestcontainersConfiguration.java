@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistrar;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
@@ -22,17 +23,20 @@ public class TestcontainersConfiguration {
     // 비밀번호는 저장소에 두지 않고 테스트 JVM 마다 새로 만든다
     private static final String APP_PASSWORD = UUID.randomUUID().toString();
 
-    // static 하나로 공유한다. 컨텍스트 하나가 닫히면 컨테이너도 멈추므로 @DirtiesContext 금지,
-    // 실제로 커밋한 테스트는 데이터를 직접 지운다(안 지우면 다음 테스트 클래스에 남는다)
+    // JVM 에 하나만 띄워 모든 테스트 컨텍스트가 같이 쓴다. 실제로 커밋한 테스트는 데이터를 직접 지운다
+    // 함정: 컨테이너를 빈(@Bean)으로 두지 않는다. 빈이면 그 컨텍스트가 닫힐 때(테스트 컨텍스트 캐시에서 밀려날 때 포함)
+    // 컨테이너도 멈춰 뒤의 모든 테스트가 DB 를 잃는다. JVM 이 끝나면 Testcontainers 가 정리한다
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
             // TZ 는 initdb 때 DB timezone 이 된다. 없으면 now()::date 같은 SQL 결과가 이미지 기본값에 달린다
             .withEnv("TZ", "UTC")
             // PGTZ 는 psql 같은 libpq 만 읽는다. JDBC 는 JVM user.timezone 을 쓴다
             .withEnv("PGTZ", "UTC")
             .withEnv("POSTGRES_APP_PASSWORD", APP_PASSWORD)
-            // 로컬 compose 와 같은 초기화 스크립트를 모두 돌린다(대외계 database 도 생긴다. 계정계 테스트는 쓰지 않는다)
+            // 로컬 compose 와 같은 초기화 스크립트를 모두 돌린다(다른 서비스 database 도 생긴다. 계정계 테스트는 쓰지 않는다)
             .withEnv("POSTGRES_INTERBANK_PASSWORD", UUID.randomUUID().toString())
             .withEnv("POSTGRES_INTERBANK_APP_PASSWORD", UUID.randomUUID().toString())
+            .withEnv("POSTGRES_NOTIFICATION_PASSWORD", UUID.randomUUID().toString())
+            .withEnv("POSTGRES_NOTIFICATION_APP_PASSWORD", UUID.randomUUID().toString())
             .withCopyFileToContainer(
                     MountableFile.forHostPath(System.getProperty("pocketbank.initdb"), 0755),
                     "/docker-entrypoint-initdb.d");
@@ -50,21 +54,29 @@ public class TestcontainersConfiguration {
         return new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
     }
 
-    @Bean
-    PostgreSQLContainer postgresContainer() {
-        return POSTGRES;
+    // 거래 이벤트를 받는 브로커
+    static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.0"));
+
+    static {
+        POSTGRES.start();
+        KAFKA.start();
+    }
+
+    public static String kafkaBootstrapServers() {
+        return KAFKA.getBootstrapServers();
     }
 
     // 운영처럼 앱은 권한이 좁은 계정, Flyway 는 소유자로 접속한다. @ServiceConnection 은 둘을 나누지 못한다
     @Bean
-    DynamicPropertyRegistrar databaseProperties(PostgreSQLContainer postgres, Environment environment) {
+    DynamicPropertyRegistrar containerProperties(Environment environment) {
         boolean asOwner = environment.getProperty("pocketbank.test.connect-as-owner", Boolean.class, false);
         return registry -> {
-            registry.add("spring.datasource.url", postgres::getJdbcUrl);
-            registry.add("spring.datasource.username", () -> asOwner ? postgres.getUsername() : APP_USER);
-            registry.add("spring.datasource.password", () -> asOwner ? postgres.getPassword() : APP_PASSWORD);
-            registry.add("spring.flyway.user", postgres::getUsername);
-            registry.add("spring.flyway.password", postgres::getPassword);
+            registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+            registry.add("spring.datasource.username", () -> asOwner ? POSTGRES.getUsername() : APP_USER);
+            registry.add("spring.datasource.password", () -> asOwner ? POSTGRES.getPassword() : APP_PASSWORD);
+            registry.add("spring.flyway.user", POSTGRES::getUsername);
+            registry.add("spring.flyway.password", POSTGRES::getPassword);
+            registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         };
     }
 }

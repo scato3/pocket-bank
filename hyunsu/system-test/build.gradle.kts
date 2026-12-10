@@ -15,11 +15,13 @@ dependencies {
     testImplementation("org.assertj:assertj-core")
     testImplementation("com.jayway.jsonpath:json-path")
     testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-kafka")
+    testImplementation("org.awaitility:awaitility")
     testImplementation("org.wiremock:wiremock-standalone:3.13.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-val serviceJars = listOf("account-service", "interbank-service", "channel-service")
+val serviceJars = listOf("account-service", "interbank-service", "channel-service", "notification-service")
 
 tasks.test {
     // 서비스 jar·DB 초기화 스크립트를 입력으로 둔다. 경로만 넘기면 Gradle 이 바뀐 줄 몰라 서비스 코드를 고쳐도 이 테스트를 건너뛴다

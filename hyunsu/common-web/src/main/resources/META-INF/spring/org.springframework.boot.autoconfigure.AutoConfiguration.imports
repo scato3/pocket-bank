@@ -1,1 +1,2 @@
 com.pocketbank.shared.SchedulerLockConfig
+com.pocketbank.shared.KafkaLogSafetyConfig

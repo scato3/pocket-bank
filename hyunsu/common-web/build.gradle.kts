@@ -25,10 +25,13 @@ dependencies {
     // 예약 작업 잠금. 잠금 설정(SchedulerLockConfig)은 DB 가 있는 서비스에서만 켜진다
     api("net.javacrumbs.shedlock:shedlock-spring:$shedlockVersion")
     implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:$shedlockVersion")
+    // Kafka 를 쓰는 서비스에서만 켜지는 로그 설정(KafkaLogSafetyConfig)
+    compileOnly("org.springframework.boot:spring-boot-kafka")
     testFixturesImplementation("org.assertj:assertj-core")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-resttestclient")
     testImplementation("org.awaitility:awaitility")
     testImplementation("org.wiremock:wiremock-standalone:3.13.1")
+    testImplementation("org.springframework.boot:spring-boot-kafka")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

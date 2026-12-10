@@ -58,4 +58,13 @@ class AccountAlerts {
                 "holidays-missing",
                 Map.of("holidayYear", String.valueOf(year)));
     }
+
+    // 알림 서비스가 받지 못한 거래를 다시 보냈다. 원인은 발행 실패(브로커 장애·앱 종료)이거나 알림 소비 지연이다
+    void reportTransactionEventsRepublished(int count) {
+        errorReporter.reportAlert(
+                "transaction events republished",
+                SentryLevel.WARNING,
+                "transaction-events-republished",
+                Map.of("republishedCount", String.valueOf(count)));
+    }
 }
