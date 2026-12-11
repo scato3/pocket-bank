@@ -34,10 +34,12 @@ class FakeBankController {
     private final Map<String, Processed> processed = new ConcurrentHashMap<>();
     private final FakeBankProperties properties;
     private final Clock clock;
+    private final Instant startedAt;
 
     FakeBankController(FakeBankProperties properties, Clock clock) {
         this.properties = properties;
         this.clock = clock;
+        this.startedAt = Instant.now(clock);
     }
 
     @PostMapping("/transfers")
@@ -63,9 +65,14 @@ class FakeBankController {
 
     // 머리(H, 정산일) · 완료한 송금(D, 요청 번호, 금액) · 꼬리(T, 건수, 합계). 받는 쪽은 꼬리로 파일이 잘리지 않았는지 본다
     // 함정: 그날 마지막 요청도 처리 마감까지는 처리될 수 있어, 그 전에 주면 빠진 파일이 된다
+    // 함정: 그날 0시보다 늦게 떴으면 그 전에 받은 송금이 지워졌다. 빈 파일을 주면 거래가 없는 날로 보여 410 으로 가른다
     @GetMapping("/settlements/{date}")
     ResponseEntity<String> settlement(@PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        Instant dayStart = date.atStartOfDay(SETTLEMENT_ZONE).toInstant();
         Instant dayEnd = date.plusDays(1).atStartOfDay(SETTLEMENT_ZONE).toInstant();
+        if (startedAt.isAfter(dayStart)) {
+            return ResponseEntity.status(HttpStatus.GONE).contentType(MediaType.TEXT_PLAIN).body("RECORDS_LOST");
+        }
         if (Instant.now(clock).isBefore(dayEnd.plus(properties.processingCutoff()))) {
             return ResponseEntity.notFound().build();
         }
