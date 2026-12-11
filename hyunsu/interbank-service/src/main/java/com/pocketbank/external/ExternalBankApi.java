@@ -1,10 +1,13 @@
 package com.pocketbank.external;
 
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -102,6 +105,30 @@ public class ExternalBankApi {
             log.warn("interbank inquiry failed requestId={} error={}", requestId, e.getClass());
             return InquiryOutcome.UNKNOWN;
         }
+    }
+
+    // 상대 은행의 그날 정산 파일 본문을 target 에 그대로 쓴다. 아직 없거나(404)·maxBytes 를 넘거나·받다 끊기면 예외를 던진다
+    // 함정: 예외가 나도 target 에는 받은 데까지 쓰여 있다. 부르는 쪽이 검사하기 전에는 쓰지 않는다
+    public void downloadSettlementFile(LocalDate date, long maxBytes, OutputStream target) {
+        restClient.get().uri("/settlements/{date}", date).exchange((request, response) -> {
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                throw new IllegalStateException("settlement file unavailable status="
+                        + response.getStatusCode().value());
+            }
+            try (InputStream body = response.getBody()) {
+                byte[] buffer = new byte[8192];
+                long received = 0;
+                for (int read = body.read(buffer); read != -1; read = body.read(buffer)) {
+                    received += read;
+                    if (received > maxBytes) {
+                        throw new IllegalStateException("settlement file larger than " + maxBytes + " bytes");
+                    }
+                    target.write(buffer, 0, read);
+                }
+            }
+            return null;
+        });
+        log.info("settlement file downloaded date={}", date);
     }
 
     private static boolean isBankNotFound(HttpClientErrorException.NotFound e) {

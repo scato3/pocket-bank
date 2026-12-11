@@ -15,7 +15,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-// 대외계 앱 계정으로 직접 로그인해 송금 건의 번호·멱등키를 고치거나 스키마를 바꿀 수 없는지, 서비스끼리 남의 DB 에 못 들어가는지 본다
+// 대외계 앱 계정으로 직접 로그인해 송금 건의 번호·멱등키, 정산 대사 기록·작업 이력을 고치거나 스키마를 바꿀 수 없는지, 서비스끼리 남의 DB 에 못 들어가는지 본다
 @JdbcTest
 @Import(TestcontainersConfiguration.class)
 class AppDbRolePrivilegeTest {
@@ -40,6 +40,15 @@ class AppDbRolePrivilegeTest {
                 "TRUNCATE interbank_transfers",
                 "CREATE TABLE t (id int)",
                 "DROP TABLE interbank_transfers",
+                "UPDATE settlement_mismatches SET kind = 'AMOUNT_DIFFERS'",
+                "DELETE FROM settlement_mismatches",
+                "UPDATE settlement_lines SET amount = 1",
+                "DELETE FROM settlement_lines",
+                "DELETE FROM batch_job_execution",
+                "UPDATE batch_job_instance SET version = 1",
+                "UPDATE batch_job_execution_params SET identifying = 'N'",
+                "UPDATE settlement_files SET sha256 = repeat('0', 64)",
+                "DELETE FROM settlement_files",
                 "SELECT * FROM flyway_schema_history"
             })
     void 앱_계정은_송금_건의_식별값을_고치거나_스키마를_바꿀_수_없다(String sql) {

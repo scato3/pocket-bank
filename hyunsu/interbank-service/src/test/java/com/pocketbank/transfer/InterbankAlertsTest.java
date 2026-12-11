@@ -49,4 +49,28 @@ class InterbankAlertsTest {
                         "interbank-hold-mismatch",
                         Map.of("mismatchCount", "4"));
     }
+
+    @Test
+    void 정산_대사_불일치는_건수만_ERROR로_보낸다() {
+        alerts.reportSettlementMismatch(3);
+
+        verify(reporter)
+                .reportAlert(
+                        "settlement mismatch", SentryLevel.ERROR, "settlement-mismatch", Map.of("mismatchCount", "3"));
+    }
+
+    @Test
+    void 정산_파일이_바뀐_것은_ERROR로_보낸다() {
+        alerts.reportSettlementFileChanged();
+
+        verify(reporter).reportAlert("settlement file changed", SentryLevel.ERROR, "settlement-file-changed", Map.of());
+    }
+
+    @Test
+    void 정산_대사_작업_실패는_WARNING으로_보낸다() {
+        alerts.reportSettlementFailed();
+
+        verify(reporter)
+                .reportAlert("settlement reconciliation failed", SentryLevel.WARNING, "settlement-failed", Map.of());
+    }
 }

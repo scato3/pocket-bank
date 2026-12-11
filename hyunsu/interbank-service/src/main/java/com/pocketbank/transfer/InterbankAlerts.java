@@ -34,4 +34,24 @@ class InterbankAlerts {
                 "interbank-hold-mismatch",
                 Map.of("mismatchCount", String.valueOf(count)));
     }
+
+    // 정산 파일과 우리 송금 건이 다르다. 어느 건인지는 settlement_mismatches 에 있다
+    void reportSettlementMismatch(int count) {
+        errorReporter.reportAlert(
+                "settlement mismatch",
+                SentryLevel.ERROR,
+                "settlement-mismatch",
+                Map.of("mismatchCount", String.valueOf(count)));
+    }
+
+    // 다시 받은 정산 파일이 처음 검사한 파일과 다르다. 이어 싣지 않고 멈춘다. 사람이 상대 은행에 확인해야 풀린다
+    void reportSettlementFileChanged() {
+        errorReporter.reportAlert("settlement file changed", SentryLevel.ERROR, "settlement-file-changed", Map.of());
+    }
+
+    // 정산 파일을 받지 못했거나 깨졌거나 대사 작업이 실패했다. 다음 회차가 같은 정산일을 다시 돌린다
+    void reportSettlementFailed() {
+        errorReporter.reportAlert(
+                "settlement reconciliation failed", SentryLevel.WARNING, "settlement-failed", Map.of());
+    }
 }

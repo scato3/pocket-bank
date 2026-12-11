@@ -9,14 +9,18 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -137,6 +141,34 @@ class ExternalBankApiTest {
         }
 
         assertThat(api("http://localhost:" + closedPort).inquire(requestId)).isEqualTo(InquiryOutcome.UNKNOWN);
+    }
+
+    @Test
+    void 정산_파일을_그대로_내려받고_아직_없으면_예외() {
+        bank.stubFor(get("/settlements/2026-12-07").willReturn(aResponse().withBody("H,2026-12-07\nT,0,0\n")));
+        bank.stubFor(get("/settlements/2026-12-08").willReturn(aResponse().withStatus(404)));
+        ByteArrayOutputStream target = new ByteArrayOutputStream();
+
+        api(bank.baseUrl()).downloadSettlementFile(LocalDate.parse("2026-12-07"), 1_000, target);
+        assertThat(target.toString(StandardCharsets.UTF_8)).isEqualTo("H,2026-12-07\nT,0,0\n");
+
+        assertThatThrownBy(() -> api(bank.baseUrl())
+                        .downloadSettlementFile(LocalDate.parse("2026-12-08"), 1_000, new ByteArrayOutputStream()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("status=404");
+    }
+
+    @Test
+    void 정산_파일이_상한을_넘으면_받다가_멈춘다() {
+        String body = "H,2026-12-07\nT,0,0\n";
+        bank.stubFor(get("/settlements/2026-12-07").willReturn(aResponse().withBody(body)));
+        int size = body.getBytes(StandardCharsets.UTF_8).length;
+
+        api(bank.baseUrl()).downloadSettlementFile(LocalDate.parse("2026-12-07"), size, new ByteArrayOutputStream());
+        assertThatThrownBy(() -> api(bank.baseUrl())
+                        .downloadSettlementFile(LocalDate.parse("2026-12-07"), size - 1, new ByteArrayOutputStream()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("larger than " + (size - 1));
     }
 
     private ExternalBankApi api(String baseUrl) {

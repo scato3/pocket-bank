@@ -41,6 +41,11 @@ spring:
       pool:
         size: 2
 
+  # 대사 작업은 예약 작업(SettlementReconciliation)이 정산일을 넣어 돌린다. 앱이 뜰 때 돌리지 않는다
+  batch:
+    job:
+      enabled: false
+
   config:
     import: optional:file:.env[.properties]
 
@@ -84,3 +89,11 @@ pocketbank:
     cron: "0 30 3 * * *"
     # 이보다 오래 묶인 보류만 본다. 송금은 수동 확인 전까지 30분 안에 닫힌다
     min-age: 1h
+  settlement-reconciliation:
+    # 정산 파일 대사(한국 시간). 매시 돌지만 끝난 정산일은 다시 돌지 않고, 실패한 정산일은 다음 시각에 다시 받는다. "-" 면 끈다
+    # 01:30 부터 돈다. 자정 직전 송금이 복구 작업으로 닫히기 전에 비교하면 우리 쪽 미확정을 불일치로 알린다
+    cron: "0 30 1-23 * * *"
+    lookback-days: 7
+    # 한 줄 약 50바이트. 하루 100만 건이 넘으면 늘린다
+    max-file-size: 50MB
+    work-dir: ${POCKETBANK_SETTLEMENT_WORK_DIR:${java.io.tmpdir}/pocketbank-settlements}
