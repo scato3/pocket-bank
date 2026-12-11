@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistrar;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -57,9 +58,17 @@ public class TestcontainersConfiguration {
     // 거래 이벤트를 받는 브로커
     static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.0"));
 
+    static final GenericContainer<?> REDIS =
+            new GenericContainer<>(DockerImageName.parse("redis:8.6-alpine")).withExposedPorts(6379);
+
     static {
         POSTGRES.start();
         KAFKA.start();
+        REDIS.start();
+    }
+
+    public static String redisAddress() {
+        return "redis://" + REDIS.getHost() + ":" + REDIS.getMappedPort(6379);
     }
 
     public static String kafkaBootstrapServers() {
@@ -77,6 +86,7 @@ public class TestcontainersConfiguration {
             registry.add("spring.flyway.user", POSTGRES::getUsername);
             registry.add("spring.flyway.password", POSTGRES::getPassword);
             registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+            registry.add("pocketbank.account-lock.redis-address", TestcontainersConfiguration::redisAddress);
         };
     }
 }

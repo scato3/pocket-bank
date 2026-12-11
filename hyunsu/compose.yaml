@@ -1,4 +1,4 @@
-# 로컬 PostgreSQL(서비스별 database)·Kafka·가짜 상대 은행. 서비스는 ./gradlew :<서비스>:bootRun 으로 띄운다
+# 로컬 PostgreSQL(서비스별 database)·Kafka·Redis·가짜 상대 은행. 서비스는 ./gradlew :<서비스>:bootRun 으로 띄운다
 # 서비스까지 컨테이너로 띄우려면: ./gradlew bootJar && docker compose --profile apps up
 services:
   postgres:
@@ -72,6 +72,15 @@ services:
     ports:
       - '127.0.0.1:9092:9092'
 
+  # 계정계 계좌 락. 데이터를 남기지 않는다(락만 둔다)
+  redis:
+    image: 'redis:8.6-alpine'
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    labels:
+      org.springframework.boot.ignore: true
+    ports:
+      - '127.0.0.1:6379:6379'
+
   # 서비스(profile apps). 계정계·대외계 내부 API 는 포트를 밖에 열지 않는다(서비스 간 인증 전). 채널계만 연다
   account-service:
     profiles: ['apps']
@@ -85,6 +94,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      POCKETBANK_ACCOUNT_LOCK_REDIS_ADDRESS: redis://redis:6379
       POCKETBANK_NOTIFICATION_SERVICE_URL: http://notification-service:8083
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
@@ -96,6 +106,8 @@ services:
       postgres:
         condition: service_healthy
       kafka:
+        condition: service_started
+      redis:
         condition: service_started
 
   interbank-service:

@@ -86,4 +86,16 @@ class AccountAlertsTest {
                         "transaction-events-republished",
                         Map.of("republishedCount", "3"));
     }
+
+    @Test
+    void 계좌_락을_못_쓰면_원인_종류만_WARNING으로_보낸다() {
+        alerts.reportAccountLockUnavailable("RedisConnectionException");
+
+        verify(reporter)
+                .reportAlert(
+                        "account lock unavailable",
+                        SentryLevel.WARNING,
+                        "account-lock-unavailable",
+                        Map.of("cause", "RedisConnectionException"));
+    }
 }

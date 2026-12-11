@@ -2,6 +2,7 @@ package com.pocketbank.account.domain;
 
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.account.AccountApi;
+import com.pocketbank.shared.ErrorReporter;
 import java.time.Clock;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -21,7 +22,11 @@ import org.springframework.context.annotation.Import;
     LedgerReconciliation.class,
     TrialBalance.class,
     BusinessCalendar.class,
-    DailyClosing.class
+    DailyClosing.class,
+    AccountLocks.class,
+    AccountLockConfig.class,
+    AccountAlerts.class,
+    ErrorReporter.class
 })
 public class AccountDomainTestConfig {
 

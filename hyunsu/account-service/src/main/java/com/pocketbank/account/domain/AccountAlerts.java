@@ -67,4 +67,10 @@ class AccountAlerts {
                 "transaction-events-republished",
                 Map.of("republishedCount", String.valueOf(count)));
     }
+
+    // 계좌 Redis 락(AccountLocks)을 못 써 DB 락만으로 거래하고 있다
+    void reportAccountLockUnavailable(String cause) {
+        errorReporter.reportAlert(
+                "account lock unavailable", SentryLevel.WARNING, "account-lock-unavailable", Map.of("cause", cause));
+    }
 }

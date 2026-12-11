@@ -12,6 +12,8 @@ dependencies {
     // 거래 이벤트(알림)를 Kafka 로 보낸다
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.flywaydb:flyway-database-postgresql")
+    // 계좌 락(AccountLocks)
+    implementation("org.redisson:redisson:4.8.0")
     developmentOnly("org.springframework.boot:spring-boot-docker-compose")
     runtimeOnly("org.postgresql:postgresql")
     implementation("io.github.openfeign.querydsl:querydsl-jpa:$querydslVersion") {

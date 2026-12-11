@@ -94,6 +94,15 @@ pocketbank:
     # 영업일 전환 주기(한국 시간). 자정 실행을 놓치거나 실패해도 10분 안에 따라잡는다
     # 이미 넘어갔으면 잠그지 않고 끝난다. 앱 시작 때도 한 번 돈다
     switch-cron: "0 */10 * * * *"
+  account-lock:
+    redis-address: ${POCKETBANK_ACCOUNT_LOCK_REDIS_ADDRESS:redis://localhost:6379}
+    # 같은 계좌 앞 거래를 기다리는 상한. 넘기면 409(CONCURRENT_TRANSACTION)
+    # 함정: 트랜잭션 상한(10초) 밖에서 더해진다. 채널계 읽기 상한(12초)을 넘지 않게 짧게 둔다
+    wait-time: 1s
+    # 락이 남는 최대 시간. 트랜잭션 상한(10초)보다 길게. 인스턴스가 락을 쥔 채 죽으면 이만큼 그 계좌가 409 를 받는다
+    lease-time: 15s
+    # Redis 응답·접속 상한. Redis 장애 동안 거래마다 이만큼 늦어진다
+    redis-timeout: 500ms
   transaction-events:
     topic: pocketbank.account.transaction-posted
     reconciliation:

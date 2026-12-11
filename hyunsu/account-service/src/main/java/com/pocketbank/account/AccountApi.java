@@ -1,5 +1,6 @@
 package com.pocketbank.account;
 
+import com.pocketbank.account.domain.AccountLocks;
 import com.pocketbank.account.domain.AccountService;
 import com.pocketbank.account.domain.HoldService;
 import com.pocketbank.account.domain.TransactionHistoryQuery;
@@ -17,12 +18,17 @@ public class AccountApi {
     private final AccountService accountService;
     private final HoldService holdService;
     private final TransactionHistoryQuery transactionHistoryQuery;
+    private final AccountLocks accountLocks;
 
     AccountApi(
-            AccountService accountService, HoldService holdService, TransactionHistoryQuery transactionHistoryQuery) {
+            AccountService accountService,
+            HoldService holdService,
+            TransactionHistoryQuery transactionHistoryQuery,
+            AccountLocks accountLocks) {
         this.accountService = accountService;
         this.holdService = holdService;
         this.transactionHistoryQuery = transactionHistoryQuery;
+        this.accountLocks = accountLocks;
     }
 
     // 쓰기 요청(개설·돈이 움직이는 거래)은 멱등키가 있어야만 부를 수 있다. 같은 키로 다시 오면 첫 결과를 돌려준다
@@ -31,16 +37,19 @@ public class AccountApi {
     }
 
     public TransactionResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
-        return accountService.deposit(key, accountNumber, amount);
+        return accountLocks.withAccounts(() -> accountService.deposit(key, accountNumber, amount), accountNumber);
     }
 
     public TransactionResult withdraw(IdempotencyKey key, String accountNumber, BigDecimal amount) {
-        return accountService.withdraw(key, accountNumber, amount);
+        return accountLocks.withAccounts(() -> accountService.withdraw(key, accountNumber, amount), accountNumber);
     }
 
     public TransactionResult transfer(
             IdempotencyKey key, String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
-        return accountService.transfer(key, fromAccountNumber, toAccountNumber, amount);
+        return accountLocks.withAccounts(
+                () -> accountService.transfer(key, fromAccountNumber, toAccountNumber, amount),
+                fromAccountNumber,
+                toAccountNumber);
     }
 
     public AccountResult suspend(String accountNumber) {
@@ -56,12 +65,14 @@ public class AccountApi {
     }
 
     public TransactionResult cancel(IdempotencyKey key, String accountNumber, UUID transactionNumber) {
-        return accountService.cancel(key, accountNumber, transactionNumber);
+        // 상대 계좌(이체 취소)는 원전표를 읽어야 알 수 있어 요청 계좌만 잡는다. 상대 계좌는 DB 락이 맡는다
+        return accountLocks.withAccounts(
+                () -> accountService.cancel(key, accountNumber, transactionNumber), accountNumber);
     }
 
     // 지급 보류(타행 송금 등). 보류 번호로 멱등하다
     public HoldResult placeHold(UUID holdId, String accountNumber, BigDecimal amount) {
-        return holdService.place(holdId, accountNumber, amount);
+        return accountLocks.withAccounts(() -> holdService.place(holdId, accountNumber, amount), accountNumber);
     }
 
     public HoldResult settleHold(UUID holdId) {
