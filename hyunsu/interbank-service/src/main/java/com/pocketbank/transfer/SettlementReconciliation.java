@@ -75,7 +75,6 @@ class SettlementReconciliation {
                 alerts.reportSettlementFailed();
                 return execution.getStatus();
             }
-            // 실행 컨텍스트가 아니라 표에서 센다. 비교 단계가 끝난 뒤 컨텍스트 저장 전에 멈추면 건수가 없다
             int mismatches = jdbcClient
                     .sql("SELECT count(*) FROM settlement_mismatches WHERE settlement_date = ?")
                     .param(date)

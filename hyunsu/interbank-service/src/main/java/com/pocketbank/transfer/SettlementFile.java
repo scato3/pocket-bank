@@ -8,8 +8,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HexFormat;
 import java.util.UUID;
 
 // 상대 은행 정산 파일 규격: 머리 "H,정산일" · 완료 송금 "D,요청 번호,원 단위 금액"(요청 번호 문자열 오름차순) · 꼬리 "T,건수,합계"
@@ -45,18 +48,23 @@ final class SettlementFile {
     }
 
     // 함정: 한 줄이라도 틀리면 파일 전체를 거절한다. 일부만 싣고 대사하면 빠진 줄이 전부 "상대에 없음"이 된다
-    // 예외 메시지에는 줄 번호만 둔다. 줄 내용은 작업 실행 기록(exit_message)에 그대로 남는다
+    // 예외 메시지는 작업 실행 기록(exit_message)에 그대로 남아 줄 번호만 넣고 줄 내용은 넣지 않는다
+    // 해시는 읽은 줄 내용으로 낸다. 줄바꿈(\r\n·\n)만 다른 같은 파일을 바뀐 파일로 보지 않는다
     static Summary verify(Path file, LocalDate date) {
+        MessageDigest sha256 = sha256();
         try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            if (!("H," + date).equals(reader.readLine())) {
+            String header = reader.readLine();
+            if (!("H," + date).equals(header)) {
                 throw invalid(1, "header");
             }
+            digest(sha256, header);
             String previousRequestId = null;
             long count = 0;
             BigDecimal total = BigDecimal.ZERO;
             int number = 1;
             for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                 number++;
+                digest(sha256, line);
                 String[] fields = line.split(",", -1);
                 if (fields.length == 3 && fields[0].equals("T")) {
                     if (reader.readLine() != null) {
@@ -66,7 +74,7 @@ final class SettlementFile {
                             || parseAmount(fields[2], number).compareTo(total) != 0) {
                         throw invalid(number, "trailer count or total");
                     }
-                    return new Summary(count, total);
+                    return new Summary(count, total, HexFormat.of().formatHex(sha256.digest()));
                 }
                 SettlementLine data = parse(fields, date, number);
                 // 앞 줄과만 비교해 중복과 순서를 함께 본다. 파일이 커도 메모리가 늘지 않는다
@@ -98,7 +106,12 @@ final class SettlementFile {
             if (amount.signum() <= 0) {
                 throw invalid(number, "amount");
             }
-            return new SettlementLine(date, UUID.fromString(fields[1]), amount);
+            UUID requestId = UUID.fromString(fields[1]);
+            // 함정: 대·소문자만 다른 같은 번호가 순서 검사를 지나간다. 표준 표기(소문자)만 받는다
+            if (!requestId.toString().equals(fields[1])) {
+                throw invalid(number, "request id");
+            }
+            return new SettlementLine(date, requestId, amount);
         } catch (IllegalArgumentException e) {
             throw invalid(number, "request id");
         }
@@ -120,8 +133,21 @@ final class SettlementFile {
         }
     }
 
-    // 파일에 실린 완료 송금의 건수·합계(꼬리)
-    record Summary(long count, BigDecimal total) {}
+    // 파일에 실린 완료 송금의 건수·합계(꼬리)와 내용 해시
+    record Summary(long count, BigDecimal total, String sha256) {}
+
+    private static void digest(MessageDigest sha256, String line) {
+        sha256.update(line.getBytes(StandardCharsets.UTF_8));
+        sha256.update((byte) '\n');
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     private static IllegalStateException invalid(int line, String reason) {
         return new IllegalStateException("settlement file invalid line=" + line + " reason=" + reason);

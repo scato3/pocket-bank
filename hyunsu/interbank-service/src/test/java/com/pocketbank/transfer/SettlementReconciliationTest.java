@@ -289,6 +289,66 @@ class SettlementReconciliationTest {
     }
 
     @Test
+    void 다_실은_뒤_비교만_실패한_날은_다시_받지_않아_상대가_기록을_잃어도_끝낸다() throws Exception {
+        LocalDate date = nextDate();
+        UUID missingInBank = transfer("SUCCEEDED", "300", at(date, "10:00:00"));
+        UUID matched = transfer("SUCCEEDED", "700", at(date, "11:00:00"));
+        serve(date, file(date, Map.of(matched, "700")));
+        // 다른 트랜잭션이 같은 불일치 행을 넣고 커밋하지 않아, 비교 단계가 락 대기 상한으로 실패한다
+        try (Connection other = dataSource.getConnection()) {
+            try (PreparedStatement statement = other.prepareStatement(
+                    "INSERT INTO settlement_mismatches (settlement_date, request_id, kind, detected_at)"
+                            + " VALUES (?, ?, 'MISSING_IN_BANK', now())")) {
+                statement.setObject(1, date);
+                statement.setObject(2, missingInBank);
+                statement.executeUpdate();
+            }
+            assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.FAILED);
+            other.rollback();
+        }
+        assertThat(lineCount(date)).isEqualTo(1);
+
+        // 그 사이 상대 은행이 다시 떠 그날 기록을 잃었다
+        bank.stubFor(get("/settlements/" + date)
+                .willReturn(aResponse().withStatus(410).withBody("RECORDS_LOST")));
+
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(mismatches(date)).extracting(row -> row.toList().getFirst()).containsExactly(missingInBank);
+    }
+
+    @Test
+    void 줄바꿈만_다른_같은_파일을_다시_받으면_이어서_끝낸다() throws Exception {
+        LocalDate date = nextDate();
+        List<UUID> lines = sortedIds(601);
+        serve(date, file(date, lines));
+        try (Connection other = dataSource.getConnection()) {
+            insertLine(other, date, lines.get(549));
+            assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.FAILED);
+            other.rollback();
+        }
+
+        serve(date, file(date, lines).replace("\n", "\r\n"));
+
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(lineCount(date)).isEqualTo(601);
+        verify(alerts, never()).reportSettlementFileChanged();
+    }
+
+    @Test
+    void 처음_받은_파일이_깨졌으면_고친_파일로_끝낸다() {
+        LocalDate date = nextDate();
+        UUID matched = transfer("SUCCEEDED", "700", at(date, "10:00:00"));
+        serve(date, "H," + date + "\nD," + matched + ",700\nT,1,800\n");
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.FAILED);
+
+        serve(date, file(date, Map.of(matched, "700")));
+
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(mismatches(date)).isEmpty();
+        verify(alerts, never()).reportSettlementFileChanged();
+    }
+
+    @Test
     void 꼬리가_맞지_않거나_줄이_깨진_파일은_싣지_않고_실패로_알린다() {
         UUID line = UUID.randomUUID();
         List<String> broken = List.of(
@@ -304,6 +364,8 @@ class SettlementReconciliationTest {
                 "D," + line + ",700.5\nT,1,700.5\n",
                 // 요청 번호가 아니다
                 "D,r-1,700\nT,1,700\n",
+                // 요청 번호가 표준 표기(소문자)가 아니다
+                "D," + line.toString().toUpperCase() + ",700\nT,1,700\n",
                 // 같은 요청 번호가 두 번
                 "D," + line + ",700\nD," + line + ",700\nT,2,1400\n",
                 // 요청 번호 오름차순이 아니다

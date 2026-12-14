@@ -35,6 +35,7 @@ class SettlementReconciliationJobConfig {
 
     static final String JOB_NAME = "settlementReconciliation";
     static final String DATE_PARAMETER = "settlementDate";
+    static final String LOAD_STEP = "loadSettlementLines";
     private static final int CHUNK_SIZE = 500;
 
     private static final Logger log = LoggerFactory.getLogger(SettlementReconciliationJobConfig.class);
@@ -80,7 +81,6 @@ class SettlementReconciliationJobConfig {
     }
 
     // 청크마다 커밋하고 읽은 줄 수를 실행 기록에 남긴다. 중간에 실패하면 다음 실행이 그 줄부터 잇는다
-    // 다시 받은 파일이 처음과 같은지는 받기 단계가 해시로 확인한다. 다르면 앞 파일 줄과 섞인다
     @Bean
     Step loadSettlementLines(
             JobRepository jobRepository,
@@ -88,7 +88,7 @@ class SettlementReconciliationJobConfig {
             FlatFileItemReader<String> settlementFileReader,
             ItemProcessor<String, SettlementLine> settlementLineProcessor,
             JdbcBatchItemWriter<SettlementLine> settlementLineWriter) {
-        return new StepBuilder("loadSettlementLines", jobRepository)
+        return new StepBuilder(LOAD_STEP, jobRepository)
                 .<String, SettlementLine>chunk(CHUNK_SIZE)
                 .transactionManager(transactionManager)
                 .reader(settlementFileReader)
