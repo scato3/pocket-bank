@@ -177,6 +177,55 @@ class SettlementReconciliationTest {
     }
 
     @Test
+    void 상대_은행이_기록을_잃은_날은_대사_불가로_한_번만_알리고_다시_받지_않는다() {
+        LocalDate date = nextDate();
+        transfer("SUCCEEDED", "300", at(date, "10:00:00"));
+        bank.stubFor(get("/settlements/" + date)
+                .willReturn(aResponse().withStatus(410).withBody("RECORDS_LOST")));
+
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.COMPLETED);
+
+        bank.verify(1, getRequestedFor(urlEqualTo("/settlements/" + date)));
+        verify(alerts, times(1)).reportSettlementRecordsLost();
+        verify(alerts, never()).reportSettlementFailed();
+        verify(alerts, never()).reportSettlementMismatch(anyInt());
+        assertThat(mismatches(date)).isEmpty();
+        assertThat(lineCount(date)).isZero();
+    }
+
+    @Test
+    void 줄을_싣다_실패한_뒤_상대가_기록을_잃으면_실린_줄은_남기고_대사_불가로_끝낸다() throws Exception {
+        LocalDate date = nextDate();
+        List<UUID> lines = sortedIds(601);
+        serve(date, file(date, lines));
+        try (Connection other = dataSource.getConnection()) {
+            insertLine(other, date, lines.get(549));
+            assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.FAILED);
+            other.rollback();
+        }
+        bank.stubFor(get("/settlements/" + date)
+                .willReturn(aResponse().withStatus(410).withBody("RECORDS_LOST")));
+
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.COMPLETED);
+
+        verify(alerts).reportSettlementRecordsLost();
+        assertThat(lineCount(date)).isEqualTo(499);
+        assertThat(mismatches(date)).isEmpty();
+    }
+
+    @Test
+    void 본문_없는_410은_기록을_잃은_것으로_보지_않고_실패로_알린다() {
+        LocalDate date = nextDate();
+        bank.stubFor(get("/settlements/" + date).willReturn(aResponse().withStatus(410)));
+
+        assertThat(reconciliation.reconcile(date)).isEqualTo(BatchStatus.FAILED);
+
+        verify(alerts).reportSettlementFailed();
+        verify(alerts, never()).reportSettlementRecordsLost();
+    }
+
+    @Test
     void 줄을_싣다_실패하면_다음_회차가_파일을_다시_받아_실린_줄_다음부터_이어서_끝낸다() throws Exception {
         LocalDate date = nextDate();
         List<UUID> lines = sortedIds(601);

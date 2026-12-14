@@ -67,6 +67,13 @@ class InterbankAlertsTest {
     }
 
     @Test
+    void 상대_은행이_정산_기록을_잃은_날은_ERROR로_보낸다() {
+        alerts.reportSettlementRecordsLost();
+
+        verify(reporter).reportAlert("settlement records lost", SentryLevel.ERROR, "settlement-records-lost", Map.of());
+    }
+
+    @Test
     void 정산_대사_작업_실패는_WARNING으로_보낸다() {
         alerts.reportSettlementFailed();
 

@@ -1,17 +1,20 @@
 package com.pocketbank.external;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -27,6 +30,7 @@ import org.springframework.web.client.RestClientResponseException;
 public class ExternalBankApi {
 
     private static final Logger log = LoggerFactory.getLogger(ExternalBankApi.class);
+    private static final String RECORDS_LOST = "RECORDS_LOST";
 
     private final RestClient restClient;
 
@@ -108,9 +112,13 @@ public class ExternalBankApi {
     }
 
     // 상대 은행의 그날 정산 파일 본문을 target 에 그대로 쓴다. 아직 없거나(404)·maxBytes 를 넘거나·받다 끊기면 예외를 던진다
+    // 상대가 그날 기록을 잃었다고 답하면(410 RECORDS_LOST) SettlementRecordsLostException
     // 함정: 예외가 나도 target 에는 받은 데까지 쓰여 있다. 부르는 쪽이 검사하기 전에는 쓰지 않는다
     public void downloadSettlementFile(LocalDate date, long maxBytes, OutputStream target) {
         restClient.get().uri("/settlements/{date}", date).exchange((request, response) -> {
+            if (response.getStatusCode().isSameCodeAs(HttpStatus.GONE) && recordsLost(response.getBody())) {
+                throw new SettlementRecordsLostException();
+            }
             if (!response.getStatusCode().is2xxSuccessful()) {
                 throw new IllegalStateException("settlement file unavailable status="
                         + response.getStatusCode().value());
@@ -129,6 +137,13 @@ public class ExternalBankApi {
             return null;
         });
         log.info("settlement file downloaded date={}", date);
+    }
+
+    // 410 상태만으로는 상대 은행 규격 응답인지 모른다. 규격 본문이 있을 때만 기록을 잃은 것으로 본다(다시 받지 않게 된다)
+    private static boolean recordsLost(InputStream body) throws IOException {
+        try (body) {
+            return RECORDS_LOST.equals(new String(body.readNBytes(RECORDS_LOST.length() + 1), StandardCharsets.UTF_8));
+        }
     }
 
     private static boolean isBankNotFound(HttpClientErrorException.NotFound e) {

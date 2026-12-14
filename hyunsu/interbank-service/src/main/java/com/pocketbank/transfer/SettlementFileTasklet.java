@@ -1,6 +1,7 @@
 package com.pocketbank.transfer;
 
 import com.pocketbank.external.ExternalBankApi;
+import com.pocketbank.external.SettlementRecordsLostException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -72,6 +73,11 @@ class SettlementFileTasklet implements Tasklet {
         try (OutputStream out = Files.newOutputStream(part)) {
             externalBankApi.downloadSettlementFile(
                     date, properties.maxFileSize().toBytes(), out);
+        } catch (SettlementRecordsLostException e) {
+            // 함정: 다시 받아도 그날 기록은 돌아오지 않는다. 실패로 끝내면 매시 다시 받고 며칠 동안 실패 알림이 반복된다
+            log.error("settlement records lost by the bank date={}", date);
+            contribution.setExitStatus(SettlementReconciliationJobConfig.RECORDS_LOST);
+            return RepeatStatus.FINISHED;
         }
         SettlementFile.Summary summary = SettlementFile.verify(part, date);
         requireSameAsFirst(summary);

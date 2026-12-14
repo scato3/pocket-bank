@@ -49,6 +49,11 @@ class InterbankAlerts {
         errorReporter.reportAlert("settlement file changed", SentryLevel.ERROR, "settlement-file-changed", Map.of());
     }
 
+    // 상대 은행이 그 정산일 기록을 잃어 대사할 수 없다. 다시 받지 않는다. 사람이 상대 은행과 따로 맞춰야 한다
+    void reportSettlementRecordsLost() {
+        errorReporter.reportAlert("settlement records lost", SentryLevel.ERROR, "settlement-records-lost", Map.of());
+    }
+
     // 정산 파일을 받지 못했거나 깨졌거나 대사 작업이 실패했다. 다음 회차가 같은 정산일을 다시 돌린다
     void reportSettlementFailed() {
         errorReporter.reportAlert(

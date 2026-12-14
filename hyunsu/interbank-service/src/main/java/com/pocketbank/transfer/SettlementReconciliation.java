@@ -75,6 +75,13 @@ class SettlementReconciliation {
                 alerts.reportSettlementFailed();
                 return execution.getStatus();
             }
+            if (execution
+                    .getExitStatus()
+                    .getExitCode()
+                    .equals(SettlementReconciliationJobConfig.RECORDS_LOST.getExitCode())) {
+                alerts.reportSettlementRecordsLost();
+                return BatchStatus.COMPLETED;
+            }
             int mismatches = jdbcClient
                     .sql("SELECT count(*) FROM settlement_mismatches WHERE settlement_date = ?")
                     .param(date)

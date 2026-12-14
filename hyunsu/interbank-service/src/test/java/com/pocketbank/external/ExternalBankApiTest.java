@@ -171,6 +171,22 @@ class ExternalBankApiTest {
                 .hasMessageContaining("larger than " + (size - 1));
     }
 
+    @Test
+    void 상대_은행이_기록을_잃었다고_답하면_따로_알아볼_수_있는_예외() {
+        ByteArrayOutputStream target = new ByteArrayOutputStream();
+        bank.stubFor(get("/settlements/2026-12-07")
+                .willReturn(aResponse().withStatus(410).withBody("RECORDS_LOST")));
+        bank.stubFor(get("/settlements/2026-12-08").willReturn(aResponse().withStatus(410)));
+
+        assertThatThrownBy(
+                        () -> api(bank.baseUrl()).downloadSettlementFile(LocalDate.parse("2026-12-07"), 1_000, target))
+                .isInstanceOf(SettlementRecordsLostException.class);
+        assertThatThrownBy(
+                        () -> api(bank.baseUrl()).downloadSettlementFile(LocalDate.parse("2026-12-08"), 1_000, target))
+                .isInstanceOf(IllegalStateException.class)
+                .isNotInstanceOf(SettlementRecordsLostException.class);
+    }
+
     private ExternalBankApi api(String baseUrl) {
         return new ExternalBankApi(new ExternalBankProperties(baseUrl, Duration.ofMillis(500), READ_TIMEOUT));
     }

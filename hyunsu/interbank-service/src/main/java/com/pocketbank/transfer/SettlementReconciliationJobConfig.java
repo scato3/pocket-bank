@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.batch.core.ExitStatus;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -36,6 +37,8 @@ class SettlementReconciliationJobConfig {
     static final String JOB_NAME = "settlementReconciliation";
     static final String DATE_PARAMETER = "settlementDate";
     static final String LOAD_STEP = "loadSettlementLines";
+    // 상대 은행이 그날 기록을 잃었다. 싣기·비교 없이 작업을 COMPLETED 로 끝내 그 정산일을 다시 돌리지 않고, 작업 종료 코드로 남긴다
+    static final ExitStatus RECORDS_LOST = new ExitStatus("RECORDS_LOST");
     private static final int CHUNK_SIZE = 500;
 
     private static final Logger log = LoggerFactory.getLogger(SettlementReconciliationJobConfig.class);
@@ -49,8 +52,14 @@ class SettlementReconciliationJobConfig {
             SettlementReconciliationProperties properties) {
         return new JobBuilder(JOB_NAME, jobRepository)
                 .start(fetchSettlementFile)
-                .next(loadSettlementLines)
+                .on(RECORDS_LOST.getExitCode())
+                .end(RECORDS_LOST.getExitCode())
+                // 함정: "*" 로 두면 받기가 실패(FAILED)해도 싣기로 넘어간다
+                .from(fetchSettlementFile)
+                .on(ExitStatus.COMPLETED.getExitCode())
+                .to(loadSettlementLines)
                 .next(compareSettlement)
+                .end()
                 .listener(deleteFilesAfterJob(properties))
                 .build();
     }
