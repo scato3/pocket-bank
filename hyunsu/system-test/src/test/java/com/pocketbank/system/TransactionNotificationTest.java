@@ -63,6 +63,7 @@ class TransactionNotificationTest {
 
     private String post(URI uri, String json) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(uri)
+                .header("Authorization", services.authorization())
                 .header("Content-Type", "application/json")
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .POST(HttpRequest.BodyPublishers.ofString(json))

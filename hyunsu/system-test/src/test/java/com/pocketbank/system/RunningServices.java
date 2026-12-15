@@ -2,6 +2,7 @@ package com.pocketbank.system;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.jayway.jsonpath.JsonPath;
 import java.io.File;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -11,6 +12,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,6 +43,8 @@ final class RunningServices implements AutoCloseable {
     private static final String INTERBANK_APP_PASSWORD = UUID.randomUUID().toString();
     private static final String NOTIFICATION_OWNER_PASSWORD = UUID.randomUUID().toString();
     private static final String NOTIFICATION_APP_PASSWORD = UUID.randomUUID().toString();
+    private static final String CHANNEL_OWNER_PASSWORD = UUID.randomUUID().toString();
+    private static final String CHANNEL_APP_PASSWORD = UUID.randomUUID().toString();
 
     final WireMockServer bank =
             new WireMockServer(WireMockConfiguration.options().dynamicPort());
@@ -56,6 +60,8 @@ final class RunningServices implements AutoCloseable {
             .withEnv("POSTGRES_INTERBANK_APP_PASSWORD", INTERBANK_APP_PASSWORD)
             .withEnv("POSTGRES_NOTIFICATION_PASSWORD", NOTIFICATION_OWNER_PASSWORD)
             .withEnv("POSTGRES_NOTIFICATION_APP_PASSWORD", NOTIFICATION_APP_PASSWORD)
+            .withEnv("POSTGRES_CHANNEL_PASSWORD", CHANNEL_OWNER_PASSWORD)
+            .withEnv("POSTGRES_CHANNEL_APP_PASSWORD", CHANNEL_APP_PASSWORD)
             .withPassword(OWNER_PASSWORD)
             .withCopyFileToContainer(
                     MountableFile.forHostPath(System.getProperty("pocketbank.initdb"), 0755),
@@ -63,6 +69,7 @@ final class RunningServices implements AutoCloseable {
     private final KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.0"));
     private final List<Process> processes = new ArrayList<>();
     private final HttpClient client = HttpClient.newHttpClient();
+    private String accessToken;
 
     RunningServices start() throws Exception {
         postgres.start();
@@ -107,6 +114,9 @@ final class RunningServices implements AutoCloseable {
         Map<String, String> channel = new HashMap<>(common);
         channel.put("CHANNEL_SERVICE_PORT", String.valueOf(channelPort));
         channel.put("POCKETBANK_CURSOR_KEY", newCursorKey());
+        channel.put("POSTGRES_CHANNEL_PASSWORD", CHANNEL_OWNER_PASSWORD);
+        channel.put("POSTGRES_CHANNEL_APP_PASSWORD", CHANNEL_APP_PASSWORD);
+        channel.put("POCKETBANK_AUTH_SIGNING_KEY", newSigningKey());
         channel.put("SERVER_TOMCAT_THREADS_MAX", String.valueOf(REQUEST_THREADS));
         launch(
                 "channel-service",
@@ -117,7 +127,26 @@ final class RunningServices implements AutoCloseable {
                                 + ACCOUNT_CONCURRENT_CALLS,
                         "--resilience4j.bulkhead.instances.interbank-service.max-concurrent-calls="
                                 + INTERBANK_CONCURRENT_CALLS));
+        accessToken = signUp();
         return this;
+    }
+
+    // 채널계 API 는 로그인한 사용자만 부른다. 테스트 사용자 하나로 가입해 받은 access token 을 싣는다
+    String authorization() {
+        return "Bearer " + accessToken;
+    }
+
+    private String signUp() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(channel("/api/auth/signup"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        "{\"loginId\":\"systemtest\",\"password\":\"system-test-1\"}"))
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 201) {
+            throw new IllegalStateException("sign up failed: " + response.statusCode() + " " + response.body());
+        }
+        return JsonPath.read(response.body(), "$.data.accessToken");
     }
 
     URI channel(String path) {
@@ -187,6 +216,13 @@ final class RunningServices implements AutoCloseable {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static String newSigningKey() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        return Base64.getEncoder()
+                .encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
     }
 
     private static String newCursorKey() {

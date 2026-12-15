@@ -38,6 +38,8 @@ public class TestcontainersConfiguration {
             .withEnv("POSTGRES_INTERBANK_APP_PASSWORD", UUID.randomUUID().toString())
             .withEnv("POSTGRES_NOTIFICATION_PASSWORD", UUID.randomUUID().toString())
             .withEnv("POSTGRES_NOTIFICATION_APP_PASSWORD", UUID.randomUUID().toString())
+            .withEnv("POSTGRES_CHANNEL_PASSWORD", UUID.randomUUID().toString())
+            .withEnv("POSTGRES_CHANNEL_APP_PASSWORD", UUID.randomUUID().toString())
             .withCopyFileToContainer(
                     MountableFile.forHostPath(System.getProperty("pocketbank.initdb"), 0755),
                     "/docker-entrypoint-initdb.d");

@@ -6,6 +6,38 @@ spring:
   config:
     import: optional:file:.env[.properties]
 
+  # 사용자·로그인 토큰. 앱은 권한이 좁은 앱 계정, Flyway 는 테이블 소유자 계정으로 접속한다
+  datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:55432}/pocketbank_channel
+    username: pocketbank_channel_app
+    password: ${POSTGRES_CHANNEL_APP_PASSWORD}
+    hikari:
+      # 아래 provider_disables_autocommit 과 짝이다
+      auto-commit: false
+      # 이유는 계정계 application.yml 과 같다(락·문장·유휴 트랜잭션 상한을 접속 파라미터로 건다)
+      data-source-properties:
+        options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s"
+      connection-timeout: 3000
+      validation-timeout: 1000
+
+  transaction:
+    default-timeout: 10s
+
+  flyway:
+    user: pocketbank_channel
+    password: ${POSTGRES_CHANNEL_PASSWORD}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        connection:
+          provider_disables_autocommit: true
+
 server:
   # 공개 API. 고객 앱·웹이 부르는 유일한 포트다
   port: ${CHANNEL_SERVICE_PORT:8080}
@@ -21,6 +53,12 @@ sentry:
   environment: ${SENTRY_ENVIRONMENT:local}
 
 pocketbank:
+  auth:
+    # access token 서명 키(RSA 2048, PKCS#8 DER 을 Base64). 환경변수로만 준다(.env.example 참고)
+    signing-key: ${POCKETBANK_AUTH_SIGNING_KEY:}
+    issuer: pocketbank-channel
+    access-token-ttl: 15m
+    refresh-token-ttl: 14d
   cursor:
     # 거래 내역 커서 암호화 키(Base64, 32바이트). 환경변수로만 준다
     key: ${POCKETBANK_CURSOR_KEY:}

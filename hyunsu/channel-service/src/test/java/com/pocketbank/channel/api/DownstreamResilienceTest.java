@@ -18,12 +18,16 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.jayway.jsonpath.JsonPath;
+import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.channel.auth.AccessTokens;
 import com.pocketbank.shared.ErrorReporter;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.sentry.SentryLevel;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
@@ -36,6 +40,8 @@ import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTe
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -45,6 +51,7 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 
 // 내부 서비스가 느리거나 죽었을 때 채널계가 요청 스레드를 쥐고 기다리지 않는지 본다. 서킷·상한 기준은 테스트에서만 작게 둔다
 // Resilience4j 를 DEBUG 로 켜 둔다. 운영에서 누가 켜도 계좌번호가 로그에 남지 않아야 한다
+@Import(TestcontainersConfiguration.class)
 @SpringBootTest(
         webEnvironment = RANDOM_PORT,
         properties = {
@@ -84,6 +91,18 @@ class DownstreamResilienceTest {
 
     @Autowired
     RestTestClient restTestClient;
+
+    @Autowired
+    AccessTokens accessTokens;
+
+    @BeforeEach
+    void logIn() {
+        restTestClient = restTestClient
+                .mutate()
+                .defaultHeader(
+                        HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(UUID.randomUUID(), Instant.now()))
+                .build();
+    }
 
     @Autowired
     CircuitBreakerRegistry circuitBreakers;

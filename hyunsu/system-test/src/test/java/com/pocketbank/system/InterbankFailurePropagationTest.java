@@ -67,6 +67,7 @@ class InterbankFailurePropagationTest {
         assertThat(withdraw(account, 301).statusCode()).isEqualTo(422);
         assertThat(withdraw(account, 300).statusCode()).isEqualTo(200);
         String history = send(HttpRequest.newBuilder(services.channel("/api/accounts/" + account + "/transactions"))
+                        .header("Authorization", services.authorization())
                         .GET()
                         .build())
                 .body();
@@ -120,6 +121,7 @@ class InterbankFailurePropagationTest {
                 slowTransfers(i -> services.channel("/api/accounts/" + sender + "/interbank-transfers"));
 
         HttpRequest query = HttpRequest.newBuilder(services.channel("/api/accounts/" + other + "/transactions"))
+                .header("Authorization", services.authorization())
                 .timeout(Duration.ofSeconds(1))
                 .GET()
                 .build();
@@ -184,8 +186,9 @@ class InterbankFailurePropagationTest {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    private static HttpRequest postJson(URI uri, String json) {
+    private HttpRequest postJson(URI uri, String json) {
         return HttpRequest.newBuilder(uri)
+                .header("Authorization", services.authorization())
                 .header("Content-Type", "application/json")
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .POST(HttpRequest.BodyPublishers.ofString(json))

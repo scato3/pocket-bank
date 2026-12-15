@@ -14,6 +14,8 @@ services:
       POSTGRES_INTERBANK_APP_PASSWORD: ${POSTGRES_INTERBANK_APP_PASSWORD:?.env 에 POSTGRES_INTERBANK_APP_PASSWORD 를 넣으세요(.env.example 참고)}
       POSTGRES_NOTIFICATION_PASSWORD: ${POSTGRES_NOTIFICATION_PASSWORD:?.env 에 POSTGRES_NOTIFICATION_PASSWORD 를 넣으세요(.env.example 참고)}
       POSTGRES_NOTIFICATION_APP_PASSWORD: ${POSTGRES_NOTIFICATION_APP_PASSWORD:?.env 에 POSTGRES_NOTIFICATION_APP_PASSWORD 를 넣으세요(.env.example 참고)}
+      POSTGRES_CHANNEL_PASSWORD: ${POSTGRES_CHANNEL_PASSWORD:?.env 에 POSTGRES_CHANNEL_PASSWORD 를 넣으세요(.env.example 참고)}
+      POSTGRES_CHANNEL_APP_PASSWORD: ${POSTGRES_CHANNEL_APP_PASSWORD:?.env 에 POSTGRES_CHANNEL_APP_PASSWORD 를 넣으세요(.env.example 참고)}
       # TZ 는 DB 를 처음 만들 때(initdb)만 서버 설정에 들어간다
       TZ: UTC
       PGTZ: UTC
@@ -139,12 +141,19 @@ services:
       POCKETBANK_ACCOUNT_SERVICE_URL: http://account-service:8081
       POCKETBANK_INTERBANK_SERVICE_URL: http://interbank-service:8082
       POCKETBANK_CURSOR_KEY: ${POCKETBANK_CURSOR_KEY:?.env 에 POCKETBANK_CURSOR_KEY 를 넣으세요(.env.example 참고)}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pocketbank_channel
+      POSTGRES_CHANNEL_PASSWORD: ${POSTGRES_CHANNEL_PASSWORD}
+      POSTGRES_CHANNEL_APP_PASSWORD: ${POSTGRES_CHANNEL_APP_PASSWORD}
+      POCKETBANK_AUTH_SIGNING_KEY: ${POCKETBANK_AUTH_SIGNING_KEY:?.env 에 POCKETBANK_AUTH_SIGNING_KEY 를 넣으세요(.env.example 참고)}
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
     volumes:
       - ./channel-service/build/libs:/app:ro
     labels:
       org.springframework.boot.ignore: true
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - '127.0.0.1:${CHANNEL_SERVICE_PORT:-8080}:8080'
 

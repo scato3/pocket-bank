@@ -19,7 +19,12 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.jayway.jsonpath.JsonPath;
+import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.channel.auth.AccessTokens;
+import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,6 +33,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -36,6 +43,7 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 
 // 채널계 공개 API → 계정계·대외계 내부 API(WireMock). 요청을 그대로 넘기고, 업무 오류는 같은 코드로, 응답이 없으면 503 으로 답하는지 본다
 // 돈의 규칙(잔액·한도·멱등)은 각 서비스 테스트가 본다
+@Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @AutoConfigureRestTestClient
 class AccountControllerTest {
@@ -62,6 +70,18 @@ class AccountControllerTest {
 
     @Autowired
     RestTestClient restTestClient;
+
+    @Autowired
+    AccessTokens accessTokens;
+
+    @BeforeEach
+    void logIn() {
+        restTestClient = restTestClient
+                .mutate()
+                .defaultHeader(
+                        HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(UUID.randomUUID(), Instant.now()))
+                .build();
+    }
 
     @Test
     void 입금은_멱등키와_본문을_계정계에_넘기고_응답을_그대로_돌려준다() {
