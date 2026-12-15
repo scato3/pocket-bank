@@ -1190,6 +1190,33 @@ index cfd0a6e..dba1fd7 100644
 
 운영: 위 "운영 코드" 목록. 테스트: account-service 테스트 21개(새 `AccountOwnershipTest`·`TestCustomers`), interbank-service 테스트 8개, channel-service `AccountControllerTest`, system-test 3개. 문서: 이 파일.
 
+## 로컬 실행 확인 (2026-12-15)
+
+`docker compose --profile apps up` 로 서비스 8개(postgres·kafka·redis·fake-bank + 앱 4개)를 띄워 공개 API(`127.0.0.1:8080`)로 확인했다. 코드 변경 없음.
+
+- 기존 데이터 위 마이그레이션: 로컬 DB 는 V13 에 멈춰 있고 계좌가 0건이라, V13 스키마 그대로 예전 계좌 2개·전표 2건(입금·이체)을 넣고 띄웠다. V14~V34 21개가 성공(0.3초). 예전 계좌는 `owner_id` NULL 로 남았다
+- `.env` 에 빠진 키 9개(대외계·알림·채널계 DB 비밀번호, 서명 키, Sentry)를 `.env.example` 의 `openssl` 명령으로 채우고, 이미 있는 볼륨이라 `initdb` 02~04 스크립트를 직접 돌려 DB 를 만들었다
+
+| 확인 | 결과 |
+|---|---|
+| 가입 2명, 계좌 개설 2개, 입금 5만·이체 1만 | 201·200, 보낸 계좌 잔액 4만 |
+| 내 계좌 → 예전 계좌(주인 NULL)로 이체 | 200(받는다) |
+| 예전 계좌에 입금 | 404 `ACCOUNT_NOT_FOUND`(아무도 못 쓴다) |
+| 내 계좌 목록 / 다른 사용자의 목록 | 내 계좌 2개 / 0개 |
+| 다른 사용자가 내 계좌 출금·내역 | 404·404 |
+| 다른 사용자가 `X-Customer-Id` 에 내 id 를 넣어 출금 | 404(채널계가 무시) |
+| 타행 송금 2천 → 같은 멱등키로 재요청 | SUCCEEDED, 같은 거래번호 |
+| 타행 송금 상태: 나 / 다른 사용자 | SUCCEEDED / 404 |
+
+DB 직접 조회:
+
+- 새 계좌 2개의 `owner_id` 가 토큰 sub 와 같다
+- 잔액 = 원장 합계인 계좌가 4개 전부(예전 계좌 포함), 불일치 0
+- 시산표 차변 76,000 = 대변 76,000, 불균형 전표 0
+- 예전 전표의 회계일은 V16 이 한국 날짜로 채웠다
+- 보류 SETTLED 2,000, 대외계 송금 건은 SUCCEEDED 이고 `customer_id` 가 맞다
+- 알림 서비스에 알림 6건이 저장됐다
+
 ## 남은 작업
 
 - 위 DEFER 3~8
