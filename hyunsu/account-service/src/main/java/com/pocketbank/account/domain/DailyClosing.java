@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,14 @@ class DailyClosing {
     DailyClosing(JdbcClient jdbcClient, Clock clock) {
         this.jdbcClient = jdbcClient;
         this.clock = clock;
+    }
+
+    @Transactional(readOnly = true)
+    Optional<LocalDate> lastClosedDate() {
+        return jdbcClient
+                .sql("SELECT business_date FROM daily_closings ORDER BY business_date DESC LIMIT 1")
+                .query(LocalDate.class)
+                .optional();
     }
 
     // 마지막 마감 다음 날부터 현재 영업일 전날까지의 영업일과 전표가 있는 날(소급한 주말 회계일). 처음이면 가장 이른 회계일부터

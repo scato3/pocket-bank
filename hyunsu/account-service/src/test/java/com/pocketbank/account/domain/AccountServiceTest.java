@@ -49,6 +49,7 @@ import org.springframework.transaction.support.TransactionTemplate;
     DailyTransferLimit.class,
     IdempotencyStore.class,
     LedgerReconciliation.class,
+    DailyClosing.class,
     BusinessCalendar.class,
     AccountServiceTest.StepClockConfig.class
 })

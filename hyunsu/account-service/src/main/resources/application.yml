@@ -15,8 +15,9 @@ spring:
       # 함정: connection-init-sql 로 걸면 Hikari 가 커밋하지 않아 auto-commit: false 에서 롤백 때 SET 이 되돌아간다. 접속 파라미터로 건다
       # statement_timeout: 락이 아닌 이유로 멈춘 문장을 끊는다. 락 대기도 포함돼 lock_timeout 보다 길게 둔다(짧으면 409 대신 문장 초과)
       # idle_in_transaction_session_timeout: 트랜잭션을 연 채 쉬는 세션을 끊어 락을 푼다. 트랜잭션 상한(default-timeout) 이상으로 둔다
+      # random_page_cost: 기본(4)은 HDD 기준이라, 하루치 원장만 읽으면 되는 마감·대사에서도 원장 전체를 훑는 계획을 고른다(SSD 값 1.1)
       data-source-properties:
-        options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s"
+        options: "-c lock_timeout=3s -c statement_timeout=5s -c idle_in_transaction_session_timeout=10s -c random_page_cost=1.1"
       # 풀이 바닥났을 때 커넥션을 기다리는 상한(ms). 기본 30초는 너무 길다
       connection-timeout: 3000
       # 커넥션 생존 확인 상한(ms). connection-timeout 보다 짧아야 한다(Hikari 가 검사하지 않는다)
@@ -90,6 +91,12 @@ pocketbank:
   reconciliation:
     # 원장 ↔ 잔액 대사 시각(한국 시간, 초 분 시 일 월 요일). "-" 면 끈다
     cron: "0 0 3 * * *"
+    # 원장 전체를 다시 읽는 전수 대사(마감한 날에 덧붙은 줄까지 본다). 매일 대사와 겹치지 않는 시각
+    full-cron: "0 0 4 * * SUN"
+    # 대사 트랜잭션의 문장·트랜잭션 상한(BatchReadTransaction). 잠금(lockAtMostFor 매일 30분·전수 1시간)보다 짧게 둔다
+    # 매일 대사는 하루치만 읽어 짧게 둔다. 실행 계획이 틀어져 원장 전체를 훑으면 넘어서 드러난다
+    timeout: 2m
+    full-timeout: 20m
   business-day:
     # 영업일 전환 주기(한국 시간). 자정 실행을 놓치거나 실패해도 10분 안에 따라잡는다
     # 이미 넘어갔으면 잠그지 않고 끝난다. 앱 시작 때도 한 번 돈다

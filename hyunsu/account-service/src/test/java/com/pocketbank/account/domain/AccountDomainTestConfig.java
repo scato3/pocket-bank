@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Import;
     TrialBalance.class,
     BusinessCalendar.class,
     DailyClosing.class,
+    BatchReadTransaction.class,
     AccountLocks.class,
     AccountLockConfig.class,
     AccountAlerts.class,

@@ -13,9 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 class TrialBalance {
 
     private final JdbcClient jdbcClient;
+    private final DailyClosing dailyClosing;
 
-    TrialBalance(JdbcClient jdbcClient) {
+    TrialBalance(JdbcClient jdbcClient, DailyClosing dailyClosing) {
         this.jdbcClient = jdbcClient;
+        this.dailyClosing = dailyClosing;
     }
 
     record Row(String ledgerAccount, BigDecimal debit, BigDecimal credit, BigDecimal balance) {}
@@ -61,6 +63,20 @@ class TrialBalance {
                 .sql(UNBALANCED_ENTRIES.formatted(""))
                 .query(Long.class)
                 .list();
+    }
+
+    // 마지막 마감 뒤 회계일만. 마감한 날은 마감 전에 검사했다. 그 뒤 덧붙은 줄은 전수 검사(findUnbalancedEntryIds)가 잡는다
+    // 마감일을 먼저 읽어 값으로 넘긴다. 같은 문장의 하위 쿼리로 두면 플래너가 범위를 몰라 원장 전체를 훑는 계획을 고른다
+    @Transactional(readOnly = true)
+    List<Long> findUnbalancedEntryIdsSinceLastClosing() {
+        return dailyClosing
+                .lastClosedDate()
+                .map(lastClosed -> jdbcClient
+                        .sql(UNBALANCED_ENTRIES.formatted("WHERE e.accounting_date > :date"))
+                        .param("date", lastClosed)
+                        .query(Long.class)
+                        .list())
+                .orElseGet(this::findUnbalancedEntryIds);
     }
 
     // 회계일 하루치. 일 마감 전에 본다

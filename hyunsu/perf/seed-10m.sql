@@ -1,5 +1,5 @@
 -- 성능 측정용 1천만 전표 시드. 운영 DB 에서 돌리지 않는다(FK 검사를 끄고 인덱스를 지웠다 다시 만든다)
--- 계좌 10만 개, 전표 1천만 건(입금 40%·출금 30%·당행 이체 30%), 원장 줄 2천만 줄, 최근 365일
+-- 계좌 10만 개, 전표 1천만 건(+ 계좌마다 개설 입금 1건)(입금 40%·출금 30%·당행 이체 30%), 원장 줄 2천만 줄, 최근 365일
 -- 전표의 10%는 1번 계좌(법인 같은 거래 많은 계좌)를 건드린다. 나머지 계좌는 평균 약 180줄
 \timing on
 SET session_replication_role = replica;
@@ -49,8 +49,20 @@ UPDATE journal_lines l SET account_id = CASE WHEN l.account_id = 100000 THEN 2 E
  WHERE s.journal_entry_id = l.journal_entry_id AND s.side = 'DEBIT' AND l.side = 'CREDIT'
    AND l.account_id IS NOT NULL AND s.account_id = l.account_id;
 
-SELECT setval(pg_get_serial_sequence('journal_entries', 'id'), 10000000);
-SELECT setval(pg_get_serial_sequence('journal_lines', 'id'), 20000000);
+-- 개설 입금: 하루 단위로도 잔액이 음수가 되지 않게 모든 계좌에 첫날보다 하루 앞서 1천만 원을 넣는다
+INSERT INTO journal_entries (id, entry_type, posted_at, status, public_id, accounting_date)
+SELECT 10000000 + a, 'DEPOSIT', s.t - interval '1 day', 'POSTED', gen_random_uuid(), ((s.t - interval '1 day') AT TIME ZONE 'Asia/Seoul')::date
+  FROM generate_series(1, 100000) a, (SELECT MIN(posted_at) AS t FROM journal_entries WHERE id <= 10000000) s;
+INSERT INTO journal_lines (id, journal_entry_id, ledger_account, account_id, side, amount)
+SELECT 20000000 + a * 2 - 1 + k, 10000000 + a,
+       CASE k WHEN 0 THEN 'CASH' ELSE 'CUSTOMER_DEPOSIT' END,
+       CASE k WHEN 0 THEN NULL ELSE a END,
+       CASE k WHEN 0 THEN 'DEBIT' ELSE 'CREDIT' END,
+       10000000
+  FROM generate_series(1, 100000) a, generate_series(0, 1) k;
+
+SELECT setval(pg_get_serial_sequence('journal_entries', 'id'), 10100000);
+SELECT setval(pg_get_serial_sequence('journal_lines', 'id'), 20200000);
 SELECT setval(pg_get_serial_sequence('accounts', 'id'), 100000);
 
 DO $$ DECLARE r record; BEGIN

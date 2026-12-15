@@ -102,6 +102,7 @@
 - 부하: `pgbench` 16 연결, 60초, 앱과 같은 `lock_timeout=3s, statement_timeout=5s`. 스크립트는 `perf/pgbench/`
   - `history.sql`(70%): 임의 계좌 거래내역 첫 쪽
   - `transfer.sql`(30%): 두 계좌를 id 순서로 잠금 → 오늘 이체 합계 → 전표·원장 두 줄 → 잔액 두 개 → 커밋
+  - **앱 이체와 다른 점(리뷰에서 지적, 2026-12-15):** 앱은 영업일 행을 `FOR SHARE` 로 읽고 멱등 키를 `idempotency_records` 에 INSERT 한다. 이 스크립트에는 둘 다 없다. 아래 TPS·"락 충돌 0" 은 그 두 경합 지점을 뺀 DB 하한 측정이다. 실제 경로 측정은 API 부하 테스트(k6)로 한다
 - 대사: 부하 시작 5초 뒤 `batch.sql`(대사 작업의 세 쿼리, 상한 없이 끝까지) 을 다른 연결로 실행
 - 지연은 pgbench 거래별 로그로 계산했다(트랜잭션 전체, ms)
 

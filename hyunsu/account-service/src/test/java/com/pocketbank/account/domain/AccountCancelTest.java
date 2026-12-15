@@ -32,6 +32,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
     DailyTransferLimit.class,
     IdempotencyStore.class,
     LedgerReconciliation.class,
+    DailyClosing.class,
     BusinessCalendar.class,
     AccountServiceTest.StepClockConfig.class
 })
