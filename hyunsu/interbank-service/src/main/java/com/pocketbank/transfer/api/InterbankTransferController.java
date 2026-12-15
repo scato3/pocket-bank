@@ -1,6 +1,7 @@
 package com.pocketbank.transfer.api;
 
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.CustomerIdHeader;
 import com.pocketbank.shared.IdempotencyKeyHeader;
 import com.pocketbank.shared.ValidAccountNumber;
 import com.pocketbank.transfer.InterbankTransferFlow;
@@ -33,18 +34,26 @@ class InterbankTransferController {
 
     @PostMapping
     ApiResponse<InterbankTransferResponse> transfer(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody InterbankTransferRequest request) {
         return ApiResponse.success(InterbankTransferResponse.from(flow.transfer(
-                idempotencyKey, accountNumber, request.toBankCode(), request.toAccountNumber(), request.amount())));
+                idempotencyKey,
+                customerId,
+                accountNumber,
+                request.toBankCode(),
+                request.toAccountNumber(),
+                request.amount())));
     }
 
     @GetMapping("/{transactionId}")
     ApiResponse<InterbankTransferResponse> find(
-            @PathVariable @ValidAccountNumber String accountNumber, @PathVariable UUID transactionId) {
-        return ApiResponse.success(InterbankTransferResponse.from(flow.find(accountNumber, transactionId)));
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
+            @PathVariable @ValidAccountNumber String accountNumber,
+            @PathVariable UUID transactionId) {
+        return ApiResponse.success(InterbankTransferResponse.from(flow.find(customerId, accountNumber, transactionId)));
     }
 
     // 은행 코드는 숫자 세 자리. 받는 계좌가 실제로 있는지는 상대 은행이 판단한다

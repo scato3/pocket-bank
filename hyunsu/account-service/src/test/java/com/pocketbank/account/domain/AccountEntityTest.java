@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.shared.BusinessErrorAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -21,7 +22,7 @@ class AccountEntityTest {
 
     @Test
     void 개설하면_잔액은_0_상태는_ACTIVE다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "홍길동", NOW);
+        AccountEntity account = AccountEntity.open("100-0000000001", CUSTOMER, "홍길동", NOW);
 
         assertThat(account.getBalance()).isEqualByComparingTo("0");
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
@@ -33,7 +34,7 @@ class AccountEntityTest {
     void 개설_시각은_마이크로초까지만_남긴다() {
         // TIMESTAMPTZ 가 마이크로초까지만 저장해서, 객체도 처음부터 같은 정밀도로 맞춘다
         AccountEntity account =
-                AccountEntity.open("100-0000000001", "홍길동", Instant.parse("2026-11-17T01:02:03.123456789Z"));
+                AccountEntity.open("100-0000000001", CUSTOMER, "홍길동", Instant.parse("2026-11-17T01:02:03.123456789Z"));
 
         // 반올림(…457)이 아니라 잘라 내기(…456). 반올림하면 59.9999995초가 다음 날로 넘어갈 수 있다
         assertThat(account.getOpenedAt()).isEqualTo(Instant.parse("2026-11-17T01:02:03.123456Z"));
@@ -41,7 +42,7 @@ class AccountEntityTest {
 
     @Test
     void 예금주_이름의_앞뒤_공백은_제거된다() {
-        AccountEntity account = AccountEntity.open("100-0000000001", "  홍길동 ", NOW);
+        AccountEntity account = AccountEntity.open("100-0000000001", CUSTOMER, "  홍길동 ", NOW);
 
         assertThat(account.getOwnerName()).isEqualTo("홍길동");
     }
@@ -49,7 +50,7 @@ class AccountEntityTest {
     @Test
     void 전각_공백도_앞뒤에서_제거된다() {
         // 한글 입력기에서 들어가는 전각 공백(U+3000). 공백 제거를 trim() 으로 바꾸면 실패한다(trim() 은 U+0020 이하만 지운다)
-        AccountEntity account = AccountEntity.open("100-0000000001", "\u3000홍길동\u3000", NOW);
+        AccountEntity account = AccountEntity.open("100-0000000001", CUSTOMER, "\u3000홍길동\u3000", NOW);
 
         assertThat(account.getOwnerName()).isEqualTo("홍길동");
     }
@@ -58,50 +59,53 @@ class AccountEntityTest {
     void 이름_길이는_DB와_같은_기준인_글자_수로_잰다() {
         // BMP 밖 문자는 String.length() 로는 2, PostgreSQL VARCHAR 로는 1글자다
         String extendedHan = "\uD840\uDC00"; // "𠀀"(U+20000)
-        assertThat(AccountEntity.open("100-0000000001", extendedHan.repeat(50), NOW)
+        assertThat(AccountEntity.open("100-0000000001", CUSTOMER, extendedHan.repeat(50), NOW)
                         .getOwnerName())
                 .hasSize(100);
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", extendedHan.repeat(51), NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, extendedHan.repeat(51), NOW));
     }
 
     @Test
     void 예금주_이름이_비어_있으면_개설할_수_없다() {
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "   ", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", null, NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "   ", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, null, NOW));
     }
 
     @Test
     void 이름에_제어_문자나_보이지_않는_문자가_있으면_개설할_수_없다() {
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u0000길동", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u0007", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\u200B길동", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\uD800", NOW));
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "홍\n길동", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "홍\u0000길동", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "홍\u0007", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "홍\u200B길동", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "홍\uD800", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "홍\n길동", NOW));
         // 서식 문자는 모두 거부해 ZWJ 로 이은 이모지 시퀀스도 거부된다
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "\uD83D\uDC68\u200D\uD83D\uDC69", NOW));
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "\uD83D\uDC68\u200D\uD83D\uDC69", NOW));
     }
 
     @Test
     void 앞뒤_줄바꿈과_탭은_지우고_저장한다() {
-        assertThat(AccountEntity.open("100-0000000001", "\t홍길동\r\n", NOW).getOwnerName())
+        assertThat(AccountEntity.open("100-0000000001", CUSTOMER, "\t홍길동\r\n", NOW)
+                        .getOwnerName())
                 .isEqualTo("홍길동");
     }
 
     @Test
     void 유니코드_공백만_있는_이름은_빈_이름으로_본다() {
         // NBSP(U+00A0)는 Character.isWhitespace 가 false 라 isBlank·strip 이 공백으로 보지 않는다
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "\u00A0\u00A0", NOW));
-        assertThat(AccountEntity.open("100-0000000001", "\u00A0홍길동\u00A0", NOW).getOwnerName())
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "\u00A0\u00A0", NOW));
+        assertThat(AccountEntity.open("100-0000000001", CUSTOMER, "\u00A0홍길동\u00A0", NOW)
+                        .getOwnerName())
                 .isEqualTo("홍길동");
     }
 
     @Test
     void 예금주_이름이_50자를_넘으면_개설할_수_없다() {
-        assertRejectedName(() -> AccountEntity.open("100-0000000001", "가".repeat(51), NOW));
-        assertThat(AccountEntity.open("100-0000000001", "가".repeat(50), NOW).getOwnerName())
+        assertRejectedName(() -> AccountEntity.open("100-0000000001", CUSTOMER, "가".repeat(51), NOW));
+        assertThat(AccountEntity.open("100-0000000001", CUSTOMER, "가".repeat(50), NOW)
+                        .getOwnerName())
                 .hasSize(50);
-        assertThat(AccountEntity.open("100-0000000001", " " + "가".repeat(50) + " ", NOW)
+        assertThat(AccountEntity.open("100-0000000001", CUSTOMER, " " + "가".repeat(50) + " ", NOW)
                         .getOwnerName())
                 .hasSize(50);
     }
@@ -310,7 +314,7 @@ class AccountEntityTest {
     }
 
     private static AccountEntity newAccount() {
-        return AccountEntity.open("100-0000000001", "홍길동", NOW);
+        return AccountEntity.open("100-0000000001", CUSTOMER, "홍길동", NOW);
     }
 
     private static void assertRejectedName(ThrowingCallable open) {

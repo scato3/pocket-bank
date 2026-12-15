@@ -4,6 +4,7 @@ import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.idOf;
 import static com.pocketbank.TestAccounts.lastTransactionOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static com.pocketbank.account.domain.AccountFixtures.deposit;
 import static com.pocketbank.account.domain.AccountFixtures.open;
@@ -109,14 +110,14 @@ class AccountServiceTest {
     void 트랜잭션_밖에서_개설하면_DB에_커밋되어_다른_조회에서도_보인다() {
         // 다른 테스트는 @DataJpaTest 트랜잭션 안이라 서비스가 readOnly 여도 통과한다. 커밋 경로인 이 테스트만 잡는다
         // @Transactional 을 지운 경우는 save() 가 자기 트랜잭션으로 커밋해 여기서 못 잡고, 중간 실패 롤백 테스트가 잡는다
-        String accountNumber = accountService.open(newKey(), "박영희").accountNumber();
+        String accountNumber = accountService.open(newKey(), CUSTOMER, "박영희").accountNumber();
         committedAccounts.add(accountNumber);
         assertThat(accountRepository.findByAccountNumber(accountNumber)).isPresent();
     }
 
     @Test
     void 계좌를_개설하면_발급한_계좌번호로_저장된다() {
-        AccountResult opened = accountService.open(newKey(), " 홍길동 ");
+        AccountResult opened = accountService.open(newKey(), CUSTOMER, " 홍길동 ");
 
         entityManager.flush();
         entityManager.clear();
@@ -133,22 +134,22 @@ class AccountServiceTest {
 
     @Test
     void 개설_시각은_주입받은_Clock의_시각이다() {
-        AccountResult opened = accountService.open(newKey(), "홍길동");
+        AccountResult opened = accountService.open(newKey(), CUSTOMER, "홍길동");
 
         assertThat(opened.openedAt()).isEqualTo(FIXED_NOW);
     }
 
     @Test
     void 두_번_개설하면_서로_다른_계좌번호가_발급된다() {
-        String first = accountService.open(newKey(), "김철수").accountNumber();
-        String second = accountService.open(newKey(), "김철수").accountNumber();
+        String first = accountService.open(newKey(), CUSTOMER, "김철수").accountNumber();
+        String second = accountService.open(newKey(), CUSTOMER, "김철수").accountNumber();
 
         assertThat(first).isNotEqualTo(second);
     }
 
     @Test
     void 예금주_이름이_비어_있으면_개설되지_않는다() {
-        assertRejected(() -> accountService.open(newKey(), "  "), ErrorCode.INVALID_OWNER_NAME);
+        assertRejected(() -> accountService.open(newKey(), CUSTOMER, "  "), ErrorCode.INVALID_OWNER_NAME);
     }
 
     // 거래 시각(2026-11-17)과 다른 날로 바꿔 달력 날짜가 아니라 현재 영업일이 들어가는지 본다

@@ -48,8 +48,8 @@ class AppDbRolePrivilegeTest {
         try (Connection app = appConnection();
                 Statement statement = app.createStatement()) {
             statement.executeQuery("SELECT nextval('account_number_seq')").close();
-            statement.executeUpdate("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                    + " VALUES ('T-0000000301', '홍길동', 'ACTIVE', now())");
+            statement.executeUpdate("INSERT INTO accounts (account_number, owner_id, owner_name, status, opened_at)"
+                    + " VALUES ('T-0000000301', '00000000-0000-0000-0000-00000000c0de', '홍길동', 'ACTIVE', now())");
             statement
                     .executeQuery("SELECT * FROM accounts WHERE account_number = 'T-0000000301' FOR NO KEY UPDATE")
                     .close();

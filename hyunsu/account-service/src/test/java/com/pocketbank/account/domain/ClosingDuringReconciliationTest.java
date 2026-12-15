@@ -64,8 +64,9 @@ class ClosingDuringReconciliationTest {
     @Test
     void 마감일을_읽은_뒤_다음_날_마감이_끝나도_그날_원장을_두_번_더하지_않는다() {
         // D1 입금 1000(마감, 마감 잔액 1000), D2 입금 200(아직 마감 전). 잔액 1200
-        accountId = owner.sql("INSERT INTO accounts (account_number, owner_name, balance, status, opened_at)"
-                        + " VALUES (:no, '경쟁', 1200, 'ACTIVE', now()) RETURNING id")
+        accountId = owner.sql(
+                        "INSERT INTO accounts (account_number, owner_id, owner_name, balance, status, opened_at)"
+                                + " VALUES (:no, '00000000-0000-0000-0000-00000000c0de', '경쟁', 1200, 'ACTIVE', now()) RETURNING id")
                 .param("no", "1980" + System.nanoTime() % 100_000_000)
                 .query(Long.class)
                 .single();

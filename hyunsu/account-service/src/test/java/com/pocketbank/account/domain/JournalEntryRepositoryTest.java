@@ -44,8 +44,9 @@ class JournalEntryRepositoryTest {
     void 계좌_준비() {
         // AccountEntity 는 id 를 내보내지 않아 SQL 로 만든다
         accountId = ((Number) entityManager
-                        .createNativeQuery("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                                + " VALUES ('T-0000000201', '홍길동', 'ACTIVE', now()) RETURNING id")
+                        .createNativeQuery(
+                                "INSERT INTO accounts (account_number, owner_id, owner_name, status, opened_at)"
+                                        + " VALUES ('T-0000000201', '00000000-0000-0000-0000-00000000c0de', '홍길동', 'ACTIVE', now()) RETURNING id")
                         .getSingleResult())
                 .longValue();
     }
@@ -79,8 +80,9 @@ class JournalEntryRepositoryTest {
     @Test
     void 이체_전표도_저장하고_다시_읽을_수_있다() {
         long toAccountId = ((Number) entityManager
-                        .createNativeQuery("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                                + " VALUES ('T-0000000203', '김철수', 'ACTIVE', now()) RETURNING id")
+                        .createNativeQuery(
+                                "INSERT INTO accounts (account_number, owner_id, owner_name, status, opened_at)"
+                                        + " VALUES ('T-0000000203', '00000000-0000-0000-0000-00000000c0de', '김철수', 'ACTIVE', now()) RETURNING id")
                         .getSingleResult())
                 .longValue();
         JournalEntryEntity found =

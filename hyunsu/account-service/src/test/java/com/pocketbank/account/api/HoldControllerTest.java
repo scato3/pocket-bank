@@ -1,17 +1,20 @@
 package com.pocketbank.account.api;
 
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.shared.CustomerIdHeader;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -34,6 +37,14 @@ class HoldControllerTest {
     JdbcClient jdbcClient;
 
     final List<String> createdAccountNumbers = new ArrayList<>();
+
+    @BeforeEach
+    void 고객_id_헤더() {
+        restTestClient = restTestClient
+                .mutate()
+                .defaultHeader(CustomerIdHeader.NAME, CUSTOMER.toString())
+                .build();
+    }
 
     @AfterEach
     void 커밋된_계좌_지우기() {

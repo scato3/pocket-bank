@@ -22,6 +22,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestcontainersConfiguration;
 import com.pocketbank.channel.auth.AccessTokens;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,12 +75,13 @@ class AccountControllerTest {
     @Autowired
     AccessTokens accessTokens;
 
+    static final UUID USER = UUID.randomUUID();
+
     @BeforeEach
     void logIn() {
         restTestClient = restTestClient
                 .mutate()
-                .defaultHeader(
-                        HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(UUID.randomUUID(), Instant.now()))
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(USER, Instant.now()))
                 .build();
     }
 
@@ -97,6 +99,68 @@ class AccountControllerTest {
         accountService.verify(postRequestedFor(urlEqualTo("/internal/accounts/" + ACCOUNT + "/deposits"))
                 .withHeader("Idempotency-Key", equalTo("key-1"))
                 .withRequestBody(equalToJson("{\"amount\":1000}")));
+    }
+
+    @Test
+    void 내부_API에는_고객이_보낸_값이_아니라_토큰의_사용자_id를_고객_id로_싣는다() {
+        accountService.stubFor(post("/internal/accounts/" + ACCOUNT + "/deposits")
+                .willReturn(okJson(success("{\"transactionId\":\"3f1c2f4e-0000-4000-8000-000000000001\","
+                        + "\"originalTransactionId\":null,\"postedAt\":\"2026-12-08T01:00:00Z\","
+                        + "\"account\":" + ACCOUNT_JSON + "}"))));
+
+        restTestClient
+                .post()
+                .uri("/api/accounts/" + ACCOUNT + "/deposits")
+                .header("Idempotency-Key", "key-1")
+                .header("X-Customer-Id", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("amount", 1000))
+                .exchange()
+                .expectStatus()
+                .isOk();
+
+        accountService.verify(postRequestedFor(urlEqualTo("/internal/accounts/" + ACCOUNT + "/deposits"))
+                .withHeader("X-Customer-Id", equalTo(USER.toString())));
+    }
+
+    @Test
+    void 타행_송금_상태_조회에도_고객_id를_싣는다() {
+        UUID id = UUID.randomUUID();
+        interbankService.stubFor(get("/internal/accounts/" + ACCOUNT + "/interbank-transfers/" + id)
+                .willReturn(okJson(success("{\"transactionId\":\"" + id + "\",\"status\":\"PENDING\","
+                        + "\"amount\":700,\"requestedAt\":\"2026-12-08T01:00:00Z\"}"))));
+
+        restTestClient
+                .get()
+                .uri("/api/accounts/" + ACCOUNT + "/interbank-transfers/" + id)
+                .exchange()
+                .expectStatus()
+                .isOk();
+
+        interbankService.verify(
+                getRequestedFor(urlEqualTo("/internal/accounts/" + ACCOUNT + "/interbank-transfers/" + id))
+                        .withHeader("X-Customer-Id", equalTo(USER.toString())));
+    }
+
+    @Test
+    void 내_계좌_목록은_고객_id로_계정계에_묻는다() {
+        accountService.stubFor(
+                get("/internal/accounts").willReturn(okJson(success("{\"accounts\":[" + ACCOUNT_JSON + "]}"))));
+
+        String body = restTestClient
+                .get()
+                .uri("/api/accounts")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertThat(JsonPath.<List<String>>read(body, "$.data.accounts[*].accountNumber"))
+                .containsExactly(ACCOUNT);
+        accountService.verify(getRequestedFor(urlEqualTo("/internal/accounts"))
+                .withHeader("X-Customer-Id", equalTo(USER.toString())));
     }
 
     @Test

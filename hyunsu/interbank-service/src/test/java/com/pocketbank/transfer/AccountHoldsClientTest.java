@@ -1,6 +1,7 @@
 package com.pocketbank.transfer;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -27,6 +28,8 @@ import org.springframework.web.client.RestClientException;
 // 계정계 보류 API 응답을 셋으로 옮기는지 본다: 반영됨 / 업무 거절(BusinessException) / 모름(RestClientException)
 class AccountHoldsClientTest {
 
+    private static final UUID CUSTOMER = UUID.fromString("00000000-0000-0000-0000-00000000c0de");
+
     @RegisterExtension
     static WireMockExtension account = WireMockExtension.newInstance()
             .options(wireMockConfig().dynamicPort())
@@ -40,11 +43,12 @@ class AccountHoldsClientTest {
                 .willReturn(okJson("{\"code\":\"SUCCESS\",\"message\":\"success\",\"data\":{\"holdId\":\"" + holdId
                         + "\",\"status\":\"HELD\",\"amount\":700}}")));
 
-        AccountHolds.Hold hold = client().place(holdId, "100-0000000001", new BigDecimal("700.0"));
+        AccountHolds.Hold hold = client().place(holdId, CUSTOMER, "100-0000000001", new BigDecimal("700.0"));
 
         assertThat(hold.status()).isEqualTo(AccountHolds.Status.HELD);
         assertThat(hold.amount()).isEqualByComparingTo("700");
         account.verify(putRequestedFor(urlEqualTo("/internal/holds/" + holdId))
+                .withHeader("X-Customer-Id", equalTo(CUSTOMER.toString()))
                 .withRequestBody(equalToJson("{\"accountNumber\":\"100-0000000001\",\"amount\":700.0}")));
     }
 
@@ -56,7 +60,8 @@ class AccountHoldsClientTest {
                         .withHeader("Content-Type", "application/json")
                         .withBody("{\"code\":\"HOLD_VOIDED\",\"message\":\"취소된 보류 번호입니다\",\"data\":null}")));
 
-        assertRejected(() -> client().place(holdId, "100-0000000001", new BigDecimal("700")), ErrorCode.HOLD_VOIDED);
+        assertRejected(
+                () -> client().place(holdId, CUSTOMER, "100-0000000001", new BigDecimal("700")), ErrorCode.HOLD_VOIDED);
     }
 
     @Test

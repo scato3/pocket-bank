@@ -52,7 +52,9 @@ class InterbankTransferStore {
     record Claim(InterbankTransferResult transfer, boolean created) {}
 
     // 멱등 기록의 요청 내용. 필드 이름·순서가 해시에 들어가 바꾸면 예전 기록과 다른 요청이 된다
-    private record Request(String fromAccountNumber, String toBankCode, String toAccountNumber, String amount) {}
+    // 고객 id 가 들어 있어 남이 같은 키를 보내면 다른 요청(422)이 된다. 빠지면 남의 송금 상태를 돌려준다
+    private record Request(
+            UUID customerId, String fromAccountNumber, String toBankCode, String toAccountNumber, String amount) {}
 
     // 처음 보는 키면 송금 건(REQUESTED)을 만들고, 이미 있으면 그 송금 건을 돌려준다. 같은 키에 다른 내용이면 거부한다
     // 같은 키가 동시에 오면 INSERT 가 앞의 선점 트랜잭션이 끝날 때까지만 기다린다(보류·송금까지 기다리지 않는다)
@@ -60,22 +62,25 @@ class InterbankTransferStore {
     @Transactional
     Claim claim(
             String idempotencyKey,
+            UUID customerId,
             String fromAccountNumber,
             String toBankCode,
             String toAccountNumber,
             BigDecimal amount) {
-        String requestHash = hash(new Request(fromAccountNumber, toBankCode, toAccountNumber, normalize(amount)));
+        String requestHash =
+                hash(new Request(customerId, fromAccountNumber, toBankCode, toAccountNumber, normalize(amount)));
         for (int attempt = 0; attempt < 2; attempt++) {
             UUID publicId = UUID.randomUUID();
             Instant requestedAt = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
             int inserted = jdbcClient
-                    .sql("INSERT INTO interbank_transfers (public_id, idempotency_key, request_hash,"
+                    .sql("INSERT INTO interbank_transfers (public_id, idempotency_key, request_hash, customer_id,"
                             + " from_account_number, to_bank_code, to_account_number, status, requested_at)"
-                            + " VALUES (:publicId, :key, :hash, :from, :bank, :to, 'REQUESTED', :requestedAt)"
+                            + " VALUES (:publicId, :key, :hash, :customerId, :from, :bank, :to, 'REQUESTED', :requestedAt)"
                             + " ON CONFLICT (idempotency_key) DO NOTHING")
                     .param("publicId", publicId)
                     .param("key", idempotencyKey)
                     .param("hash", requestHash)
+                    .param("customerId", customerId)
                     .param("from", fromAccountNumber)
                     .param("bank", toBankCode)
                     .param("to", toAccountNumber)
@@ -164,11 +169,12 @@ class InterbankTransferStore {
         return publicIds.stream().filter(id -> !open.contains(id)).toList();
     }
 
-    // 보내는 계좌의 송금만 보여 준다. 다른 계좌의 송금 번호면 없는 것처럼 답한다
+    // 요청한 고객의, 보내는 계좌의 송금만 보여 준다. 아니면 없는 것처럼 답한다
     @Transactional(readOnly = true)
-    InterbankTransferResult find(String accountNumber, UUID publicId) {
+    InterbankTransferResult find(UUID customerId, String accountNumber, UUID publicId) {
         return repository
                 .findByPublicId(publicId)
+                .filter(t -> customerId.equals(t.getCustomerId()))
                 .filter(t -> t.getFromAccountNumber().equals(accountNumber))
                 .map(InterbankTransferEntity::toResult)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TRANSACTION_NOT_FOUND));

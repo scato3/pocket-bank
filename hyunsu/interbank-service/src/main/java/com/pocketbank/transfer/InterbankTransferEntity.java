@@ -35,6 +35,9 @@ class InterbankTransferEntity {
     @Column(name = "request_hash", nullable = false, updatable = false, length = 64)
     private String requestHash;
 
+    @Column(name = "customer_id", updatable = false)
+    private UUID customerId;
+
     @Column(name = "from_account_number", nullable = false, updatable = false, length = 20)
     private String fromAccountNumber;
 
@@ -101,6 +104,10 @@ class InterbankTransferEntity {
 
     InterbankTransferResult toResult() {
         return new InterbankTransferResult(publicId, status, amount, requestedAt);
+    }
+
+    UUID getCustomerId() {
+        return customerId;
     }
 
     UUID getPublicId() {

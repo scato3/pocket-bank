@@ -1,6 +1,7 @@
 package com.pocketbank.account;
 
 import static com.pocketbank.TestAccounts.balanceOf;
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -72,7 +73,7 @@ class HotAccountTest {
             for (int i = 0; i < HOT_REQUESTS; i++) {
                 hotDeposits.add(executor.submit(() -> {
                     started.countDown();
-                    return accountApi.deposit(newKey(), hot, new BigDecimal("1000"));
+                    return accountApi.deposit(CUSTOMER, newKey(), hot, new BigDecimal("1000"));
                 }));
             }
             started.await();
@@ -81,7 +82,7 @@ class HotAccountTest {
             Thread.sleep(500);
 
             Future<TransactionResult> otherDeposit =
-                    executor.submit(() -> accountApi.deposit(newKey(), other, new BigDecimal("1000")));
+                    executor.submit(() -> accountApi.deposit(CUSTOMER, newKey(), other, new BigDecimal("1000")));
 
             // 몰린 계좌 대기가 커넥션을 쥐면 풀이 바닥나 여기서 커넥션 대기 상한(3초)까지 기다린다
             assertThat(otherDeposit.get(1, TimeUnit.SECONDS).account().balance())
@@ -105,7 +106,7 @@ class HotAccountTest {
     }
 
     private String open() {
-        String accountNumber = accountApi.open(newKey(), "홍길동").accountNumber();
+        String accountNumber = accountApi.open(newKey(), CUSTOMER, "홍길동").accountNumber();
         committedAccounts.add(accountNumber);
         return accountNumber;
     }

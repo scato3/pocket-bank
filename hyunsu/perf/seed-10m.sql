@@ -17,8 +17,8 @@ CREATE FUNCTION pg_temp.pick(i bigint) RETURNS bigint IMMUTABLE LANGUAGE sql AS 
   SELECT CASE WHEN (i * 2654435761) % 10 = 0 THEN 1 ELSE 2 + ((i * 2246822519) % 99999) END
 $$;
 
-INSERT INTO accounts (id, account_number, owner_name, balance, status, opened_at, held_amount)
-SELECT a, '110' || lpad(a::text, 9, '0'), '성능' || a, 0, 'ACTIVE', now() - interval '400 days', 0
+INSERT INTO accounts (id, account_number, owner_id, owner_name, balance, status, opened_at, held_amount)
+SELECT a, '110' || lpad(a::text, 9, '0'), md5(a::text)::uuid, '성능' || a, 0, 'ACTIVE', now() - interval '400 days', 0
   FROM generate_series(1, 100000) a;
 
 INSERT INTO journal_entries (id, entry_type, posted_at, status, public_id, accounting_date)

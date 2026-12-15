@@ -7,6 +7,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -227,7 +228,7 @@ class TransactionEventReconciliationJobTest {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         CompletableFuture<UUID> late = CompletableFuture.supplyAsync(() -> tx.execute(status -> {
             UUID id = accountApi
-                    .deposit(newKey(), account, new BigDecimal("1000"))
+                    .deposit(CUSTOMER, newKey(), account, new BigDecimal("1000"))
                     .transactionId();
             posted.countDown();
             sleep(500);
@@ -247,13 +248,15 @@ class TransactionEventReconciliationJobTest {
     }
 
     private String open() {
-        String account = accountApi.open(newKey(), "홍길동").accountNumber();
+        String account = accountApi.open(newKey(), CUSTOMER, "홍길동").accountNumber();
         createdAccounts.add(account);
         return account;
     }
 
     private UUID deposit() {
-        return accountApi.deposit(newKey(), open(), new BigDecimal("1000")).transactionId();
+        return accountApi
+                .deposit(CUSTOMER, newKey(), open(), new BigDecimal("1000"))
+                .transactionId();
     }
 
     private void startCursorAt(Instant at) {

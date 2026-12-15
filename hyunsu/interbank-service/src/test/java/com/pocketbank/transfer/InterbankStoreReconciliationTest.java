@@ -20,6 +20,8 @@ import org.springframework.context.annotation.Import;
 })
 class InterbankStoreReconciliationTest {
 
+    private static final UUID CUSTOMER = UUID.fromString("00000000-0000-0000-0000-00000000c0de");
+
     @Autowired
     InterbankTransferStore store;
 
@@ -43,7 +45,12 @@ class InterbankStoreReconciliationTest {
 
     private UUID claim() {
         return store.claim(
-                        UUID.randomUUID().toString(), "100-0000000001", "088", "100-0000000002", new BigDecimal("700"))
+                        UUID.randomUUID().toString(),
+                        CUSTOMER,
+                        "100-0000000001",
+                        "088",
+                        "100-0000000002",
+                        new BigDecimal("700"))
                 .transfer()
                 .transactionId();
     }

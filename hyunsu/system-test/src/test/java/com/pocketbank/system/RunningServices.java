@@ -127,7 +127,7 @@ final class RunningServices implements AutoCloseable {
                                 + ACCOUNT_CONCURRENT_CALLS,
                         "--resilience4j.bulkhead.instances.interbank-service.max-concurrent-calls="
                                 + INTERBANK_CONCURRENT_CALLS));
-        accessToken = signUp();
+        accessToken = signUp("systemtest");
         return this;
     }
 
@@ -136,11 +136,20 @@ final class RunningServices implements AutoCloseable {
         return "Bearer " + accessToken;
     }
 
-    private String signUp() throws Exception {
+    // 내부 API 를 직접 부를 때 싣는 고객 id. 채널계가 싣는 값과 같게 토큰의 sub 를 꺼낸다
+    String customerId() {
+        String payload = new String(
+                java.util.Base64.getUrlDecoder().decode(accessToken.split("\\.")[1]),
+                java.nio.charset.StandardCharsets.UTF_8);
+        return JsonPath.read(payload, "$.sub");
+    }
+
+    // 가입하고 access token 을 돌려준다
+    String signUp(String loginId) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(channel("/api/auth/signup"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(
-                        "{\"loginId\":\"systemtest\",\"password\":\"system-test-1\"}"))
+                        "{\"loginId\":\"" + loginId + "\",\"password\":\"system-test-1\"}"))
                 .build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 201) {

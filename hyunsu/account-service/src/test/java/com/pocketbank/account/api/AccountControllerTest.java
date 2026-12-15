@@ -2,6 +2,7 @@ package com.pocketbank.account.api;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.lastTransactionOf;
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
@@ -9,6 +10,7 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 import com.jayway.jsonpath.JsonPath;
 import com.pocketbank.TestAccounts;
 import com.pocketbank.TestcontainersConfiguration;
+import com.pocketbank.shared.CustomerIdHeader;
 import com.pocketbank.shared.ValidAccountNumber;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +18,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -56,6 +59,14 @@ class AccountControllerTest {
     // 실제 HTTP 요청이라 계좌가 커밋된다. 이 테스트가 만든 계좌만 원장과 함께 지운다
     // (전부 지우면 다른 테스트 클래스 데이터를 건드리고, 원장이 남은 계좌에서 외래 키 위반이 난다)
     final List<String> createdAccountNumbers = new ArrayList<>();
+
+    @BeforeEach
+    void 고객_id_헤더() {
+        restTestClient = restTestClient
+                .mutate()
+                .defaultHeader(CustomerIdHeader.NAME, CUSTOMER.toString())
+                .build();
+    }
 
     @AfterEach
     void 커밋된_계좌_지우기() {
@@ -905,8 +916,8 @@ class AccountControllerTest {
     // 테스트 트랜잭션 밖이라 커밋해야 HTTP 요청에서 보인다
     private String insertCommittedAccount(String accountNumber) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> jdbcClient
-                .sql("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                        + " VALUES (:no, '홍길동', 'ACTIVE', now())")
+                .sql("INSERT INTO accounts (account_number, owner_id, owner_name, status, opened_at)"
+                        + " VALUES (:no, '00000000-0000-0000-0000-00000000c0de', '홍길동', 'ACTIVE', now())")
                 .param("no", accountNumber)
                 .update());
         createdAccountNumbers.add(accountNumber);

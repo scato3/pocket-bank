@@ -4,6 +4,7 @@ import com.pocketbank.shared.BusinessException;
 import com.pocketbank.shared.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -14,6 +15,8 @@ import java.util.function.Supplier;
 // 계정계 보류 API 를 메모리로 흉내 낸다. 규칙은 계정계 HoldService 와 같다(멱등, 무효 번호로는 못 묶음, 지급 가능 잔액 검사)
 // 실제 HTTP 응답 해석은 AccountHoldsClientTest, 실제 보류 규칙은 계정계 HoldServiceTest 가 본다
 class FakeAccountHolds implements AccountHolds {
+
+    private final Map<UUID, UUID> customers = new HashMap<>();
 
     private final Map<String, BigDecimal> balances = new ConcurrentHashMap<>();
     private final Map<UUID, Entry> holds = new ConcurrentHashMap<>();
@@ -69,7 +72,8 @@ class FakeAccountHolds implements AccountHolds {
     }
 
     @Override
-    public synchronized Hold place(UUID holdId, String accountNumber, BigDecimal amount) {
+    public synchronized Hold place(UUID holdId, UUID customerId, String accountNumber, BigDecimal amount) {
+        customers.put(holdId, customerId);
         if (beforeNextPlace != null) {
             Consumer<UUID> action = beforeNextPlace;
             beforeNextPlace = null;
@@ -140,5 +144,9 @@ class FakeAccountHolds implements AccountHolds {
 
     private static Hold toHold(UUID holdId, Entry entry) {
         return new Hold(holdId, entry.status(), entry.amount());
+    }
+
+    synchronized UUID customerOf(UUID holdId) {
+        return customers.get(holdId);
     }
 }

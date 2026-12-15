@@ -14,6 +14,8 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Objects;
+import java.util.UUID;
 
 // 계좌 엔티티. setter 없이 open() 으로만 만들고 잔액·상태는 도메인 메서드로만 바꾼다
 @Entity
@@ -31,6 +33,9 @@ class AccountEntity {
     // updatable = false 는 거부가 아니라 무시다. 값을 바꿔도 오류 없이 UPDATE 에서 빠진다
     @Column(name = "account_number", nullable = false, updatable = false, length = ACCOUNT_NUMBER_MAX_LENGTH)
     private String accountNumber;
+
+    @Column(name = "owner_id", nullable = false, updatable = false)
+    private UUID ownerId;
 
     @Column(name = "owner_name", nullable = false, length = OWNER_NAME_MAX_LENGTH)
     private String ownerName;
@@ -51,9 +56,10 @@ class AccountEntity {
 
     protected AccountEntity() {}
 
-    static AccountEntity open(String accountNumber, String ownerName, Instant openedAt) {
+    static AccountEntity open(String accountNumber, UUID ownerId, String ownerName, Instant openedAt) {
         AccountEntity account = new AccountEntity();
         account.accountNumber = accountNumber;
+        account.ownerId = Objects.requireNonNull(ownerId);
         account.ownerName = normalizeOwnerName(ownerName);
         account.balance = BigDecimal.ZERO;
         account.heldAmount = BigDecimal.ZERO;

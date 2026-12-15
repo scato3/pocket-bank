@@ -1,12 +1,14 @@
 package com.pocketbank.channel.client;
 
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.CustomerIdHeader;
 import com.pocketbank.shared.IdempotencyKeyHeader;
 import com.pocketbank.shared.ServiceClients;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.io.IOException;
 import java.net.URI;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.core.ParameterizedTypeReference;
@@ -31,19 +33,26 @@ public class DownstreamClient {
         this.bulkhead = bulkhead;
     }
 
-    public <T> T get(Function<UriBuilder, URI> uri, ParameterizedTypeReference<ApiResponse<T>> type) {
-        return call(
-                () -> ServiceClients.data(restClient.get().uri(uri).retrieve().body(type)));
+    // customerId 는 토큰에서 꺼낸 로그인 사용자 id 다. 내부 서비스가 이것으로 계좌 주인을 확인한다
+    public <T> T get(UUID customerId, Function<UriBuilder, URI> uri, ParameterizedTypeReference<ApiResponse<T>> type) {
+        return call(() -> ServiceClients.data(restClient
+                .get()
+                .uri(uri)
+                .header(CustomerIdHeader.NAME, customerId.toString())
+                .retrieve()
+                .body(type)));
     }
 
     // idempotencyKey 가 null 이면 헤더를 싣지 않는다(상태 변경처럼 다시 보내도 결과가 같은 요청)
     public <T> T post(
+            UUID customerId,
             Function<UriBuilder, URI> uri,
             String idempotencyKey,
             Object body,
             ParameterizedTypeReference<ApiResponse<T>> type) {
         return call(() -> {
-            RestClient.RequestBodySpec request = restClient.post().uri(uri);
+            RestClient.RequestBodySpec request =
+                    restClient.post().uri(uri).header(CustomerIdHeader.NAME, customerId.toString());
             if (idempotencyKey != null) {
                 request.header(IdempotencyKeyHeader.NAME, idempotencyKey);
             }

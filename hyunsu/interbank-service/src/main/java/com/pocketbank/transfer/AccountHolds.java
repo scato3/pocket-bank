@@ -9,7 +9,8 @@ import java.util.UUID;
 // 함정: 결과 모름(RestClientException)이면 같은 번호로 다시 부르거나 무효(voidHold)로 확정한다
 interface AccountHolds {
 
-    Hold place(UUID holdId, String accountNumber, BigDecimal amount);
+    // 계정계가 customerId 로 계좌 주인을 확인한다. 남의 계좌면 ACCOUNT_NOT_FOUND
+    Hold place(UUID holdId, UUID customerId, String accountNumber, BigDecimal amount);
 
     Hold settle(UUID holdId);
 

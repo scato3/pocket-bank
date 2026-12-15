@@ -40,7 +40,7 @@ class InterbankTransferControllerTest {
     @Test
     void 실패로_끝난_송금도_200과_상태로_돌려준다() {
         UUID id = UUID.randomUUID();
-        given(flow.transfer(any(), any(), any(), any(), any()))
+        given(flow.transfer(any(), any(), any(), any(), any(), any()))
                 .willReturn(new InterbankTransferResult(
                         id, InterbankTransferStatus.FAILED, new BigDecimal("700"), Instant.now()));
 
@@ -53,7 +53,7 @@ class InterbankTransferControllerTest {
 
     @Test
     void 보류_거절은_그_업무_오류로_답한다() {
-        given(flow.transfer(any(), any(), any(), any(), any()))
+        given(flow.transfer(any(), any(), any(), any(), any(), any()))
                 .willThrow(new BusinessException(ErrorCode.INSUFFICIENT_BALANCE));
 
         MvcTestResult result = transfer("{\"toBankCode\":\"088\",\"toAccountNumber\":\"100-2\",\"amount\":700}");
@@ -74,6 +74,7 @@ class InterbankTransferControllerTest {
         return mockMvc.post()
                 .uri("/internal/accounts/{no}/interbank-transfers", ACCOUNT)
                 .header("Idempotency-Key", "key-1")
+                .header("X-Customer-Id", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body)
                 .exchange();

@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.groups.Tuple.tuple;
 
@@ -17,7 +18,7 @@ final class AccountFixtures {
     }
 
     static String open(AccountService accountService, String ownerName) {
-        return accountService.open(newKey(), ownerName).accountNumber();
+        return accountService.open(newKey(), CUSTOMER, ownerName).accountNumber();
     }
 
     // 0 이하면 입금하지 않는다(입금이 거부된다)

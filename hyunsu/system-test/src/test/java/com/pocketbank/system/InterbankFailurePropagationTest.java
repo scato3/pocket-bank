@@ -95,6 +95,7 @@ class InterbankFailurePropagationTest {
                 slowTransfers(i -> services.interbank("/internal/accounts/" + sender + "/interbank-transfers"));
 
         HttpRequest query = HttpRequest.newBuilder(services.account("/internal/accounts/" + other + "/transactions"))
+                .header("X-Customer-Id", services.customerId())
                 .timeout(Duration.ofSeconds(1))
                 .GET()
                 .build();
@@ -191,6 +192,8 @@ class InterbankFailurePropagationTest {
                 .header("Authorization", services.authorization())
                 .header("Content-Type", "application/json")
                 .header("Idempotency-Key", UUID.randomUUID().toString())
+                // 대외계 내부 API 를 직접 부를 때 쓴다. 채널계는 이 헤더를 무시하고 토큰에서 꺼낸다
+                .header("X-Customer-Id", services.customerId())
                 .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build();
     }

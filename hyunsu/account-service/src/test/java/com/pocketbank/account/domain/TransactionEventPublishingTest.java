@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -69,8 +70,9 @@ class TransactionEventPublishingTest {
     void 입금이_커밋되면_그_거래의_이벤트가_나간다() {
         String account = open();
 
-        UUID transactionId =
-                accountApi.deposit(newKey(), account, new BigDecimal("1000")).transactionId();
+        UUID transactionId = accountApi
+                .deposit(CUSTOMER, newKey(), account, new BigDecimal("1000"))
+                .transactionId();
 
         String message = awaitMessage(transactionId.toString());
         assertThat(JsonPath.<String>read(message, "$.transactionId")).isEqualTo(transactionId.toString());
@@ -88,10 +90,11 @@ class TransactionEventPublishingTest {
     void 이체는_보낸_계좌와_받은_계좌의_움직임을_함께_싣는다() {
         String from = open();
         String to = open();
-        accountApi.deposit(newKey(), from, new BigDecimal("1000"));
+        accountApi.deposit(CUSTOMER, newKey(), from, new BigDecimal("1000"));
 
-        UUID transactionId =
-                accountApi.transfer(newKey(), from, to, new BigDecimal("300")).transactionId();
+        UUID transactionId = accountApi
+                .transfer(CUSTOMER, newKey(), from, to, new BigDecimal("300"))
+                .transactionId();
 
         String message = awaitMessage(transactionId.toString());
         assertThat(JsonPath.<List<String>>read(message, "$.movements[*].accountNumber"))
@@ -107,8 +110,9 @@ class TransactionEventPublishingTest {
     @Test
     void 메시지는_500개씩_나눠_읽고_501번째도_빠뜨리지_않는다() {
         String account = open();
-        UUID real =
-                accountApi.deposit(newKey(), account, new BigDecimal("1000")).transactionId();
+        UUID real = accountApi
+                .deposit(CUSTOMER, newKey(), account, new BigDecimal("1000"))
+                .transactionId();
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < 500; i++) {
             ids.add(UUID.randomUUID());
@@ -126,7 +130,7 @@ class TransactionEventPublishingTest {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
 
         tx.executeWithoutResult(status -> {
-            accountApi.deposit(newKey(), account, new BigDecimal("1000"));
+            accountApi.deposit(CUSTOMER, newKey(), account, new BigDecimal("1000"));
             status.setRollbackOnly();
         });
 
@@ -135,7 +139,7 @@ class TransactionEventPublishingTest {
     }
 
     private String open() {
-        String account = accountApi.open(newKey(), "홍길동").accountNumber();
+        String account = accountApi.open(newKey(), CUSTOMER, "홍길동").accountNumber();
         createdAccounts.add(account);
         return account;
     }

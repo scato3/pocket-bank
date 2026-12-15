@@ -2,6 +2,7 @@ package com.pocketbank.account;
 
 import com.pocketbank.account.domain.AccountLocks;
 import com.pocketbank.account.domain.AccountService;
+import com.pocketbank.account.domain.CustomerAccounts;
 import com.pocketbank.account.domain.HoldService;
 import com.pocketbank.account.domain.TransactionHistoryQuery;
 import java.math.BigDecimal;
@@ -19,59 +20,77 @@ public class AccountApi {
     private final HoldService holdService;
     private final TransactionHistoryQuery transactionHistoryQuery;
     private final AccountLocks accountLocks;
+    private final CustomerAccounts customerAccounts;
 
     AccountApi(
             AccountService accountService,
             HoldService holdService,
             TransactionHistoryQuery transactionHistoryQuery,
-            AccountLocks accountLocks) {
+            AccountLocks accountLocks,
+            CustomerAccounts customerAccounts) {
         this.accountService = accountService;
         this.holdService = holdService;
         this.transactionHistoryQuery = transactionHistoryQuery;
         this.accountLocks = accountLocks;
+        this.customerAccounts = customerAccounts;
     }
 
     // 쓰기 요청(개설·돈이 움직이는 거래)은 멱등키가 있어야만 부를 수 있다. 같은 키로 다시 오면 첫 결과를 돌려준다
-    public AccountResult open(IdempotencyKey key, String ownerName) {
-        return accountService.open(key, ownerName);
+    public AccountResult open(IdempotencyKey key, UUID customerId, String ownerName) {
+        return accountService.open(key, customerId, ownerName);
     }
 
-    public TransactionResult deposit(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+    public List<AccountResult> accounts(UUID customerId) {
+        return customerAccounts.findAll(customerId);
+    }
+
+    // 계좌번호로 들어오는 요청은 멱등 선점·잠금보다 먼저 주인을 본다. 남의 계좌 요청은 락도 멱등 기록도 남기지 않는다
+    // 함정: 멱등 재생(같은 키로 다시 온 요청)도 이 확인을 지난다. 선점 뒤에 보면 남이 키를 알아낼 때 첫 결과를 받아 간다
+    public TransactionResult deposit(UUID customerId, IdempotencyKey key, String accountNumber, BigDecimal amount) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return accountLocks.withAccounts(() -> accountService.deposit(key, accountNumber, amount), accountNumber);
     }
 
-    public TransactionResult withdraw(IdempotencyKey key, String accountNumber, BigDecimal amount) {
+    public TransactionResult withdraw(UUID customerId, IdempotencyKey key, String accountNumber, BigDecimal amount) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return accountLocks.withAccounts(() -> accountService.withdraw(key, accountNumber, amount), accountNumber);
     }
 
+    // 보내는 계좌만 내 것이어야 한다. 받는 계좌는 누구 것이든 된다
     public TransactionResult transfer(
-            IdempotencyKey key, String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+            UUID customerId, IdempotencyKey key, String fromAccountNumber, String toAccountNumber, BigDecimal amount) {
+        customerAccounts.requireOwner(customerId, fromAccountNumber);
         return accountLocks.withAccounts(
                 () -> accountService.transfer(key, fromAccountNumber, toAccountNumber, amount),
                 fromAccountNumber,
                 toAccountNumber);
     }
 
-    public AccountResult suspend(String accountNumber) {
+    public AccountResult suspend(UUID customerId, String accountNumber) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return accountService.suspend(accountNumber);
     }
 
-    public AccountResult reactivate(String accountNumber) {
+    public AccountResult reactivate(UUID customerId, String accountNumber) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return accountService.reactivate(accountNumber);
     }
 
-    public AccountResult close(String accountNumber) {
+    public AccountResult close(UUID customerId, String accountNumber) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return accountService.close(accountNumber);
     }
 
-    public TransactionResult cancel(IdempotencyKey key, String accountNumber, UUID transactionNumber) {
+    public TransactionResult cancel(UUID customerId, IdempotencyKey key, String accountNumber, UUID transactionNumber) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         // 상대 계좌(이체 취소)는 원전표를 읽어야 알 수 있어 요청 계좌만 잡는다. 상대 계좌는 DB 락이 맡는다
         return accountLocks.withAccounts(
                 () -> accountService.cancel(key, accountNumber, transactionNumber), accountNumber);
     }
 
-    // 지급 보류(타행 송금 등). 보류 번호로 멱등하다
-    public HoldResult placeHold(UUID holdId, String accountNumber, BigDecimal amount) {
+    // 지급 보류(타행 송금 등). 보류 번호로 멱등하다. 확정·해제·무효는 복구 작업도 부르는 보류 번호 단위 처리라 주인을 보지 않는다
+    public HoldResult placeHold(UUID customerId, UUID holdId, String accountNumber, BigDecimal amount) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return accountLocks.withAccounts(() -> holdService.place(holdId, accountNumber, amount), accountNumber);
     }
 
@@ -91,7 +110,8 @@ public class AccountApi {
         return holdService.findHeldBefore(heldBefore);
     }
 
-    public TransactionPage transactions(String accountNumber, Long cursor, int size) {
+    public TransactionPage transactions(UUID customerId, String accountNumber, Long cursor, int size) {
+        customerAccounts.requireOwner(customerId, accountNumber);
         return transactionHistoryQuery.findPage(accountNumber, cursor, size);
     }
 }

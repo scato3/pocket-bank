@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,11 +51,11 @@ class TransactionEventSlowBrokerTest {
                     Thread.sleep(3000);
                     throw new IllegalStateException("broker unavailable");
                 });
-        String account = accountApi.open(newKey(), "홍길동").accountNumber();
+        String account = accountApi.open(newKey(), CUSTOMER, "홍길동").accountNumber();
         createdAccounts.add(account);
 
         long started = System.nanoTime();
-        accountApi.deposit(newKey(), account, new BigDecimal("1000"));
+        accountApi.deposit(CUSTOMER, newKey(), account, new BigDecimal("1000"));
         long elapsedMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
 
         assertThat(elapsedMillis).isLessThan(1000);

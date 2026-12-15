@@ -1,7 +1,9 @@
 package com.pocketbank.account.domain;
 
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -9,6 +11,10 @@ import org.springframework.data.jpa.repository.Query;
 interface AccountRepository extends JpaRepository<AccountEntity, Long> {
 
     Optional<AccountEntity> findByAccountNumber(String accountNumber);
+
+    boolean existsByAccountNumberAndOwnerId(String accountNumber, UUID ownerId);
+
+    List<AccountEntity> findByOwnerIdOrderById(UUID ownerId);
 
     // SELECT ... FOR NO KEY UPDATE 로 나간다. 원장 INSERT 의 외래 키 검사는 막지 않는다
     // 함정: 잔액을 바꾸는 트랜잭션의 첫 조회여야 한다. 먼저 락 없이 읽으면 영속성 컨텍스트가 그 오래된 엔티티를 돌려준다

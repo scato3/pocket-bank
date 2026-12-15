@@ -52,11 +52,12 @@ public class InterbankTransferFlow {
     // 보류가 거절되면(잔액 부족·한도·정지·락 충돌 등) 그 업무 오류를 그대로 던진다
     public InterbankTransferResult transfer(
             String idempotencyKey,
+            UUID customerId,
             String fromAccountNumber,
             String toBankCode,
             String toAccountNumber,
             BigDecimal amount) {
-        Claim claim = store.claim(idempotencyKey, fromAccountNumber, toBankCode, toAccountNumber, amount);
+        Claim claim = store.claim(idempotencyKey, customerId, fromAccountNumber, toBankCode, toAccountNumber, amount);
         if (!claim.created()) {
             // 보류 전이면 앞 요청이 아직 처리 중이다. 그 보류가 거절되면 이 송금 번호는 지워진다
             if (claim.transfer().status() == InterbankTransferStatus.REQUESTED) {
@@ -67,7 +68,7 @@ public class InterbankTransferFlow {
         UUID id = claim.transfer().transactionId();
         Hold hold;
         try {
-            hold = accountHolds.place(id, fromAccountNumber, amount);
+            hold = accountHolds.place(id, customerId, fromAccountNumber, amount);
         } catch (BusinessException rejected) {
             // 복구 작업이 먼저 "보류 없음"으로 무효를 남겼다. 송금 건은 그쪽이 닫는다
             if (rejected.errorCode() == ErrorCode.HOLD_VOIDED) {
@@ -98,8 +99,8 @@ public class InterbankTransferFlow {
         };
     }
 
-    public InterbankTransferResult find(String accountNumber, UUID transactionId) {
-        return store.find(accountNumber, transactionId);
+    public InterbankTransferResult find(UUID customerId, String accountNumber, UUID transactionId) {
+        return store.find(customerId, accountNumber, transactionId);
     }
 
     // 끝나지 않은 송금을 닫는다. 다시 보내지 않는다

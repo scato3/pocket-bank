@@ -24,6 +24,7 @@ import org.springframework.context.annotation.Import;
     BusinessCalendar.class,
     DailyClosing.class,
     BatchReadTransaction.class,
+    CustomerAccounts.class,
     AccountLocks.class,
     AccountLockConfig.class,
     AccountAlerts.class,

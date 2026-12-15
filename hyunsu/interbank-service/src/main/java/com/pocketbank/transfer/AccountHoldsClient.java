@@ -1,6 +1,7 @@
 package com.pocketbank.transfer;
 
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.CustomerIdHeader;
 import com.pocketbank.shared.ServiceClients;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -28,10 +29,11 @@ class AccountHoldsClient implements AccountHolds {
     }
 
     @Override
-    public Hold place(UUID holdId, String accountNumber, BigDecimal amount) {
+    public Hold place(UUID holdId, UUID customerId, String accountNumber, BigDecimal amount) {
         return ServiceClients.data(restClient
                 .put()
                 .uri("/internal/holds/{holdId}", holdId)
+                .header(CustomerIdHeader.NAME, customerId.toString())
                 .body(new PlaceRequest(accountNumber, amount))
                 .retrieve()
                 .body(HOLD));

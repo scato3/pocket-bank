@@ -1,5 +1,6 @@
 package com.pocketbank.account.domain;
 
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.pocketbank.TestcontainersConfiguration;
@@ -64,7 +65,7 @@ class AccountRepositoryTest {
     void 저장한_계좌를_다시_읽으면_개설_시각까지_그대로다() {
         // Instant.now() 는 실제로 나노초까지 준다
         Instant openedAt = Instant.parse("2026-11-17T01:02:03.123456789Z");
-        AccountEntity account = AccountEntity.open("T-0000000001", "홍길동", openedAt);
+        AccountEntity account = AccountEntity.open("T-0000000001", CUSTOMER, "홍길동", openedAt);
         accountRepository.save(account);
 
         // clear 를 안 하면 아래 조회가 DB 가 아니라 1차 캐시의 같은 객체를 돌려줘서, 저장된 값을 확인할 수 없다

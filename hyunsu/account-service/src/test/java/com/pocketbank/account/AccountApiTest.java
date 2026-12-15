@@ -2,6 +2,7 @@ package com.pocketbank.account;
 
 import static com.pocketbank.TestAccounts.balanceOf;
 import static com.pocketbank.TestAccounts.ledgerLineCount;
+import static com.pocketbank.TestCustomers.CUSTOMER;
 import static com.pocketbank.TestIdempotencyKeys.newKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,7 +42,7 @@ class AccountApiTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED) // 운영처럼 정문 → 서비스가 스스로 트랜잭션을 연다
     void 정문으로_계좌를_개설하면_결과_객체를_받는다() {
-        AccountResult result = accountApi.open(newKey(), "홍길동");
+        AccountResult result = accountApi.open(newKey(), CUSTOMER, "홍길동");
         committedAccounts.add(result.accountNumber());
         assertThat(result.accountNumber()).matches("100-\\d{10}");
         assertThat(result.ownerName()).isEqualTo("홍길동");
@@ -54,9 +55,9 @@ class AccountApiTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 정문으로_입금하면_잔액과_원장이_함께_커밋된다() {
-        String accountNumber = accountApi.open(newKey(), "홍길동").accountNumber();
+        String accountNumber = accountApi.open(newKey(), CUSTOMER, "홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        TransactionResult result = accountApi.deposit(newKey(), accountNumber, new BigDecimal("1234"));
+        TransactionResult result = accountApi.deposit(CUSTOMER, newKey(), accountNumber, new BigDecimal("1234"));
 
         assertThat(result.account().accountNumber()).isEqualTo(accountNumber);
         assertThat(result.account().balance()).isEqualByComparingTo("1234");
@@ -67,13 +68,13 @@ class AccountApiTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 정문으로_커밋된_거래_내역을_커서로_넘겨_읽는다() {
-        String accountNumber = accountApi.open(newKey(), "홍길동").accountNumber();
+        String accountNumber = accountApi.open(newKey(), CUSTOMER, "홍길동").accountNumber();
         committedAccounts.add(accountNumber);
-        accountApi.deposit(newKey(), accountNumber, new BigDecimal("1000"));
-        accountApi.withdraw(newKey(), accountNumber, new BigDecimal("300"));
+        accountApi.deposit(CUSTOMER, newKey(), accountNumber, new BigDecimal("1000"));
+        accountApi.withdraw(CUSTOMER, newKey(), accountNumber, new BigDecimal("300"));
 
-        TransactionPage first = accountApi.transactions(accountNumber, null, 1);
-        TransactionPage second = accountApi.transactions(accountNumber, first.nextCursor(), 1);
+        TransactionPage first = accountApi.transactions(CUSTOMER, accountNumber, null, 1);
+        TransactionPage second = accountApi.transactions(CUSTOMER, accountNumber, first.nextCursor(), 1);
 
         assertThat(first.items())
                 .extracting(TransactionPage.Item::type)

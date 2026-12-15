@@ -100,7 +100,8 @@ public class AccountService {
     }
 
     // 멱등 기록의 요청 내용. 필드 이름·순서가 해시에 들어가 바꾸면 예전 기록과 다른 요청이 된다
-    private record OpenRequest(String ownerName) {}
+    // 고객 id 가 들어 있어 남이 같은 키를 보내면 다른 요청(409)이 된다. 빠지면 남의 개설 결과(계좌번호)를 돌려준다
+    private record OpenRequest(UUID customerId, String ownerName) {}
 
     private record MoneyRequest(String accountNumber, String amount) {}
 
@@ -112,8 +113,8 @@ public class AccountService {
     // 시퀀스 번호는 롤백돼도 되돌아가지 않아 계좌번호에 빈칸이 생길 수 있다. 정상이다
     // 같은 키로 다시 오면 계좌를 새로 만들지 않고 첫 결과를 돌려준다
     @Transactional
-    public AccountResult open(IdempotencyKey key, String ownerName) {
-        OpenRequest request = new OpenRequest(ownerName);
+    public AccountResult open(IdempotencyKey key, UUID customerId, String ownerName) {
+        OpenRequest request = new OpenRequest(customerId, ownerName);
         Optional<AccountResult> replay = idempotencyStore.claimOpen(key.value(), request);
         if (replay.isPresent()) {
             return replay.get();
@@ -121,7 +122,7 @@ public class AccountService {
         long sequence = accountRepository.nextAccountSequence();
         String accountNumber = AccountNumber.format(sequence);
         Instant now = Instant.now(clock);
-        AccountEntity account = AccountEntity.open(accountNumber, ownerName, now);
+        AccountEntity account = AccountEntity.open(accountNumber, customerId, ownerName, now);
         AccountResult result = toResult(accountRepository.save(account));
         idempotencyStore.completeOpen(key.value(), result);
         return result;
@@ -277,7 +278,7 @@ public class AccountService {
                 entry.getPublicId(), originalTransactionId, entry.getPostedAt(), toResult(account));
     }
 
-    private static AccountResult toResult(AccountEntity account) {
+    static AccountResult toResult(AccountEntity account) {
         return new AccountResult(
                 account.getAccountNumber(),
                 account.getOwnerName(),

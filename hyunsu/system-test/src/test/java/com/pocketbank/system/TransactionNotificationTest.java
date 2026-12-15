@@ -47,6 +47,26 @@ class TransactionNotificationTest {
                 .containsExactly(transactionId));
     }
 
+    // 채널계 토큰 → 고객 id 헤더 → 계정계 주인 확인이 실제 프로세스 사이에서 이어지는지 본다
+    @Test
+    void 다른_사용자는_내_계좌에서_출금할_수_없고_없는_계좌와_같은_404를_받는다() throws Exception {
+        String mine = open();
+        post(services.channel("/api/accounts/" + mine + "/deposits"), "{\"amount\":1000}");
+        String stranger = "Bearer " + services.signUp("strangertest");
+
+        HttpResponse<String> response = client.send(
+                HttpRequest.newBuilder(services.channel("/api/accounts/" + mine + "/withdrawals"))
+                        .header("Authorization", stranger)
+                        .header("Content-Type", "application/json")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"amount\":1000}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(JsonPath.<String>read(response.body(), "$.code")).isEqualTo("ACCOUNT_NOT_FOUND");
+    }
+
     private List<String> received(String transactionId) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(services.notification("/internal/notifications/received"))
                 .header("Content-Type", "application/json")

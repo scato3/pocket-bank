@@ -48,6 +48,8 @@ import org.springframework.web.client.ResourceAccessException;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class InterbankTransferFlowTest {
 
+    private static final UUID CUSTOMER = UUID.fromString("00000000-0000-0000-0000-00000000c0de");
+
     static final String ACCOUNT = "100-0000000001";
 
     @Autowired
@@ -152,7 +154,7 @@ class InterbankTransferFlowTest {
         assertThat(status(id)).isEqualTo(InterbankTransferStatus.FAILED);
         assertThat(accountHolds.statusOf(id)).isEqualTo(Status.VOIDED);
         // 늦게 도착한 묶기는 무효 번호라 묶이지 않는다
-        assertRejected(() -> accountHolds.place(id, ACCOUNT, new BigDecimal("700")), ErrorCode.HOLD_VOIDED);
+        assertRejected(() -> accountHolds.place(id, CUSTOMER, ACCOUNT, new BigDecimal("700")), ErrorCode.HOLD_VOIDED);
         assertThat(accountHolds.held(ACCOUNT)).isEqualTo("0");
     }
 
@@ -312,7 +314,7 @@ class InterbankTransferFlowTest {
 
     @Test
     void 보류_전에_멈춘_송금은_무효로_남기고_실패로_닫는다() {
-        UUID id = store.claim(newKey(), ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
+        UUID id = store.claim(newKey(), CUSTOMER, ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
                 .transfer()
                 .transactionId();
 
@@ -325,10 +327,10 @@ class InterbankTransferFlowTest {
 
     @Test
     void 보류_직후에_멈춘_송금은_보내지_않았으니_조회_없이_보류를_풀고_실패로_닫는다() {
-        UUID id = store.claim(newKey(), ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
+        UUID id = store.claim(newKey(), CUSTOMER, ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
                 .transfer()
                 .transactionId();
-        accountHolds.place(id, ACCOUNT, new BigDecimal("700"));
+        accountHolds.place(id, CUSTOMER, ACCOUNT, new BigDecimal("700"));
 
         flow.resolve(open(id, InterbankTransferStatus.REQUESTED, Duration.ofMinutes(2)));
 
@@ -380,10 +382,10 @@ class InterbankTransferFlowTest {
 
     @Test
     void 요청이_먼저_보내기로_옮겼으면_복구는_보류를_풀지_않고_조회로_닫는다() {
-        UUID id = store.claim(newKey(), ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
+        UUID id = store.claim(newKey(), CUSTOMER, ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
                 .transfer()
                 .transactionId();
-        accountHolds.place(id, ACCOUNT, new BigDecimal("700"));
+        accountHolds.place(id, CUSTOMER, ACCOUNT, new BigDecimal("700"));
         store.markPending(id, new BigDecimal("700")); // 요청 스레드가 보내기 직전이다
         when(externalBankApi.inquire(id)).thenReturn(InquiryOutcome.NOT_FOUND);
 
@@ -396,9 +398,37 @@ class InterbankTransferFlowTest {
     @Test
     void 같은_키의_앞_요청이_보류_전이면_처리_중으로_답한다() {
         String key = newKey();
-        store.claim(key, ACCOUNT, "088", "100-0000000002", new BigDecimal("700"));
+        store.claim(key, CUSTOMER, ACCOUNT, "088", "100-0000000002", new BigDecimal("700"));
 
         assertRejected(() -> transfer(key, "700"), ErrorCode.INTERBANK_TRANSFER_IN_PROGRESS);
+    }
+
+    @Test
+    void 보류에는_송금을_요청한_고객_id를_넘긴다() {
+        when(externalBankApi.send(any())).thenReturn(TransferOutcome.COMPLETED);
+
+        UUID id = transfer(newKey(), "700").transactionId();
+
+        assertThat(accountHolds.customerOf(id)).isEqualTo(CUSTOMER);
+    }
+
+    @Test
+    void 남의_송금_상태는_없는_송금처럼_답한다() {
+        when(externalBankApi.send(any())).thenReturn(TransferOutcome.COMPLETED);
+        UUID id = transfer(newKey(), "700").transactionId();
+
+        assertRejected(() -> flow.find(UUID.randomUUID(), ACCOUNT, id), ErrorCode.TRANSACTION_NOT_FOUND);
+    }
+
+    @Test
+    void 남이_같은_멱등키로_보내면_첫_송금을_돌려주지_않는다() {
+        when(externalBankApi.send(any())).thenReturn(TransferOutcome.COMPLETED);
+        String key = newKey();
+        transfer(key, "700");
+
+        assertRejected(
+                () -> flow.transfer(key, UUID.randomUUID(), ACCOUNT, "088", "100-0000000002", new BigDecimal("700")),
+                ErrorCode.IDEMPOTENCY_KEY_REUSED);
     }
 
     // 결과 모름으로 끝난 송금(보류 700)
@@ -413,11 +443,11 @@ class InterbankTransferFlowTest {
     }
 
     private InterbankTransferResult transfer(String key, String amount) {
-        return flow.transfer(key, ACCOUNT, "088", "100-0000000002", new BigDecimal(amount));
+        return flow.transfer(key, CUSTOMER, ACCOUNT, "088", "100-0000000002", new BigDecimal(amount));
     }
 
     private InterbankTransferStatus status(UUID id) {
-        return flow.find(ACCOUNT, id).status();
+        return flow.find(CUSTOMER, ACCOUNT, id).status();
     }
 
     private static String newKey() {

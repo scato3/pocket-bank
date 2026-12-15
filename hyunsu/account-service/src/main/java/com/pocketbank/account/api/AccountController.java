@@ -7,6 +7,7 @@ import com.pocketbank.account.IdempotencyKey;
 import com.pocketbank.account.TransactionPage;
 import com.pocketbank.account.TransactionResult;
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.CustomerIdHeader;
 import com.pocketbank.shared.IdempotencyKeyHeader;
 import com.pocketbank.shared.ValidAccountNumber;
 import jakarta.validation.Valid;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 // 계정계 내부 API. 채널계만 부른다. 아직 서비스 간 인증이 없어 포트를 밖에 열지 않는다(알려진 보안 구멍)
+// 고객 id 헤더는 채널계가 토큰에서 꺼낸 값이다. 계좌 주인 확인은 AccountApi 가 한다
 // 채널계가 이미 검증하지만 여기서도 같은 규칙으로 거부한다. 멱등키가 컬럼 길이를 넘으면 DB 오류(500)가 난다
 @RestController
 @RequestMapping("/internal/accounts")
@@ -44,76 +46,103 @@ class AccountController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<AccountResponse> open(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @Valid @RequestBody OpenAccountRequest request) {
-        return ApiResponse.success(
-                AccountResponse.from(accountApi.open(new IdempotencyKey(idempotencyKey), request.ownerName())));
+        return ApiResponse.success(AccountResponse.from(
+                accountApi.open(new IdempotencyKey(idempotencyKey), customerId, request.ownerName())));
+    }
+
+    // 개설 순서
+    @GetMapping
+    ApiResponse<AccountsResponse> accounts(@RequestHeader(CustomerIdHeader.NAME) UUID customerId) {
+        return ApiResponse.success(new AccountsResponse(accountApi.accounts(customerId).stream()
+                .map(AccountResponse::from)
+                .toList()));
     }
 
     @PostMapping("/{accountNumber}/deposits")
     ApiResponse<TransactionResponse> deposit(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody AmountRequest request) {
         return ApiResponse.success(TransactionResponse.from(
-                accountApi.deposit(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
+                accountApi.deposit(customerId, new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
     @PostMapping("/{accountNumber}/withdrawals")
     ApiResponse<TransactionResponse> withdraw(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody AmountRequest request) {
         return ApiResponse.success(TransactionResponse.from(
-                accountApi.withdraw(new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
+                accountApi.withdraw(customerId, new IdempotencyKey(idempotencyKey), accountNumber, request.amount())));
     }
 
     @PostMapping("/{accountNumber}/transfers")
     ApiResponse<TransactionResponse> transfer(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody TransferRequest request) {
         return ApiResponse.success(TransactionResponse.from(accountApi.transfer(
-                new IdempotencyKey(idempotencyKey), accountNumber, request.toAccountNumber(), request.amount())));
+                customerId,
+                new IdempotencyKey(idempotencyKey),
+                accountNumber,
+                request.toAccountNumber(),
+                request.amount())));
     }
 
     @PostMapping("/{accountNumber}/suspend")
-    ApiResponse<AccountResponse> suspend(@PathVariable @ValidAccountNumber String accountNumber) {
-        return ApiResponse.success(AccountResponse.from(accountApi.suspend(accountNumber)));
+    ApiResponse<AccountResponse> suspend(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
+            @PathVariable @ValidAccountNumber String accountNumber) {
+        return ApiResponse.success(AccountResponse.from(accountApi.suspend(customerId, accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/reactivate")
-    ApiResponse<AccountResponse> reactivate(@PathVariable @ValidAccountNumber String accountNumber) {
-        return ApiResponse.success(AccountResponse.from(accountApi.reactivate(accountNumber)));
+    ApiResponse<AccountResponse> reactivate(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
+            @PathVariable @ValidAccountNumber String accountNumber) {
+        return ApiResponse.success(AccountResponse.from(accountApi.reactivate(customerId, accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/close")
-    ApiResponse<AccountResponse> close(@PathVariable @ValidAccountNumber String accountNumber) {
-        return ApiResponse.success(AccountResponse.from(accountApi.close(accountNumber)));
+    ApiResponse<AccountResponse> close(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
+            @PathVariable @ValidAccountNumber String accountNumber) {
+        return ApiResponse.success(AccountResponse.from(accountApi.close(customerId, accountNumber)));
     }
 
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
     ApiResponse<TransactionResponse> cancel(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @PathVariable UUID transactionId) {
         return ApiResponse.success(TransactionResponse.from(
-                accountApi.cancel(new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
+                accountApi.cancel(customerId, new IdempotencyKey(idempotencyKey), accountNumber, transactionId)));
     }
 
     // 커서는 원장 줄 id(내부 id) 그대로다. 밖에 내보낼 때는 채널계가 암호화한다
     @GetMapping("/{accountNumber}/transactions")
     ApiResponse<TransactionsResponse> transactions(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
             @PathVariable @ValidAccountNumber String accountNumber,
             @RequestParam(required = false) Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(TransactionPage.MAX_SIZE) int size) {
-        return ApiResponse.success(TransactionsResponse.from(accountApi.transactions(accountNumber, cursor, size)));
+        return ApiResponse.success(
+                TransactionsResponse.from(accountApi.transactions(customerId, accountNumber, cursor, size)));
     }
+
+    record AccountsResponse(List<AccountResponse> accounts) {}
 
     // 빠진 값만 여기서 거부한다. 나머지 이름 규칙은 AccountEntity 한 곳에 있다
     record OpenAccountRequest(@NotNull String ownerName) {}

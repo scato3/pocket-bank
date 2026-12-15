@@ -4,6 +4,7 @@ import com.pocketbank.account.AccountApi;
 import com.pocketbank.account.HoldResult;
 import com.pocketbank.account.HoldStatus;
 import com.pocketbank.shared.ApiResponse;
+import com.pocketbank.shared.CustomerIdHeader;
 import com.pocketbank.shared.ValidAccountNumber;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,9 +35,12 @@ class HoldController {
     }
 
     @PutMapping("/{holdId}")
-    ApiResponse<HoldResponse> place(@PathVariable UUID holdId, @Valid @RequestBody PlaceHoldRequest request) {
+    ApiResponse<HoldResponse> place(
+            @RequestHeader(CustomerIdHeader.NAME) UUID customerId,
+            @PathVariable UUID holdId,
+            @Valid @RequestBody PlaceHoldRequest request) {
         return ApiResponse.success(
-                HoldResponse.from(accountApi.placeHold(holdId, request.accountNumber(), request.amount())));
+                HoldResponse.from(accountApi.placeHold(customerId, holdId, request.accountNumber(), request.amount())));
     }
 
     @PostMapping("/{holdId}/settle")

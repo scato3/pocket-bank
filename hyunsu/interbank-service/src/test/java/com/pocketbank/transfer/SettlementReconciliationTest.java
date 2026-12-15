@@ -479,9 +479,11 @@ class SettlementReconciliationTest {
         boolean completed = status.equals("SUCCEEDED") || status.equals("FAILED");
         transactionTemplate.executeWithoutResult(tx -> jdbcClient
                 .sql("""
-                        INSERT INTO interbank_transfers (public_id, idempotency_key, request_hash, from_account_number,
-                            to_bank_code, to_account_number, amount, status, requested_at, completed_at)
-                        VALUES (?, ?, ?, '100-0000000001', '088', '100-0000000002', ?, ?, ?, ?)
+                        INSERT INTO interbank_transfers (public_id, idempotency_key, request_hash, customer_id,
+                            from_account_number, to_bank_code, to_account_number, amount, status, requested_at,
+                            completed_at)
+                        VALUES (?, ?, ?, '00000000-0000-0000-0000-00000000c0de', '100-0000000001', '088',
+                            '100-0000000002', ?, ?, ?, ?)
                         """)
                 .params(
                         publicId,

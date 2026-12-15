@@ -28,8 +28,9 @@ class JournalTableConstraintTest {
     @BeforeEach
     void 계좌와_전표_헤더_준비() {
         accountId = jdbcClient
-                .sql("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                        + " VALUES ('T-0000000101', '홍길동', 'ACTIVE', now()) RETURNING id")
+                .sql(
+                        "INSERT INTO accounts (account_number, owner_id, owner_name, status, opened_at)"
+                                + " VALUES ('T-0000000101', '00000000-0000-0000-0000-00000000c0de', '홍길동', 'ACTIVE', now()) RETURNING id")
                 .query(Long.class)
                 .single();
         entryId = jdbcClient

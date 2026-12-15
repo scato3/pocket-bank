@@ -45,6 +45,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class InterbankTransferRecoveryJobInstancesTest {
 
+    private static final UUID CUSTOMER = UUID.fromString("00000000-0000-0000-0000-00000000c0de");
+
     static final String ACCOUNT = "100-0000000001";
 
     @Autowired
@@ -93,7 +95,8 @@ class InterbankTransferRecoveryJobInstancesTest {
         accountHolds.reset();
         accountHolds.open(ACCOUNT, "1000");
         when(externalBankApi.send(any())).thenReturn(TransferOutcome.UNKNOWN);
-        UUID id = flow.transfer(UUID.randomUUID().toString(), ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
+        UUID id = flow.transfer(
+                        UUID.randomUUID().toString(), CUSTOMER, ACCOUNT, "088", "100-0000000002", new BigDecimal("700"))
                 .transactionId();
         // 다른 테스트가 남긴 열린 송금도 복구 대상이라 이 송금의 조회만 센다
         when(externalBankApi.inquire(any())).thenReturn(InquiryOutcome.UNKNOWN);

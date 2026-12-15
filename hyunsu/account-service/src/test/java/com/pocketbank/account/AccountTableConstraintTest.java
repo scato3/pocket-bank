@@ -60,8 +60,8 @@ class AccountTableConstraintTest {
     @Test
     void 잔액을_지정하지_않으면_0으로_저장된다() {
         jdbcClient
-                .sql("INSERT INTO accounts (account_number, owner_name, status, opened_at)"
-                        + " VALUES ('T-0000000004', '홍길동', 'ACTIVE', now())")
+                .sql("INSERT INTO accounts (account_number, owner_id, owner_name, status, opened_at)"
+                        + " VALUES ('T-0000000004', '00000000-0000-0000-0000-00000000c0de', '홍길동', 'ACTIVE', now())")
                 .update();
 
         BigDecimal balance = jdbcClient
@@ -84,9 +84,10 @@ class AccountTableConstraintTest {
 
     private void insertAccount(String accountNumber, String balance, String status) {
         jdbcClient
-                .sql("INSERT INTO accounts (account_number, owner_name, balance, status, opened_at)"
-                        // 금액은 double 을 거치지 않게 문자열로 넘기고 CAST 한다
-                        + " VALUES (:no, '홍길동', CAST(:balance AS NUMERIC), :status, now())")
+                .sql(
+                        "INSERT INTO accounts (account_number, owner_id, owner_name, balance, status, opened_at)"
+                                // 금액은 double 을 거치지 않게 문자열로 넘기고 CAST 한다
+                                + " VALUES (:no, '00000000-0000-0000-0000-00000000c0de', '홍길동', CAST(:balance AS NUMERIC), :status, now())")
                 .param("no", accountNumber)
                 .param("balance", balance)
                 .param("status", status)

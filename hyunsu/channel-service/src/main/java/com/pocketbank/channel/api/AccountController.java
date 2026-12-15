@@ -20,6 +20,8 @@ import java.util.UUID;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,7 +33,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 // 계좌 공개 REST API. 요청을 검증하고 계정계(계좌·거래)와 대외계(타행 송금) 내부 API 에 넘긴다
-// 아직 인증이 없어 계좌번호만 알면 누구나 거래·조회·정지·해지한다(알려진 보안 구멍)
+// 내부 API 에는 토큰의 sub(로그인 사용자 id)를 고객 id 헤더로 싣는다. 계좌 주인 확인은 계정계가 한다
+// 함정: 고객이 보낸 고객 id 헤더를 그대로 넘기지 않는다. 내부 서비스는 그 값을 믿는다
 // 응답 모양은 내부 API 와 같다. 채널계의 응답 타입으로 받아 다시 내보내 모르는 필드가 새지 않게 한다
 @RestController
 @RequestMapping("/api/accounts")
@@ -41,6 +44,8 @@ class AccountController {
     static final int MAX_PAGE_SIZE = 100;
 
     private static final ParameterizedTypeReference<ApiResponse<AccountResponse>> ACCOUNT =
+            new ParameterizedTypeReference<>() {};
+    private static final ParameterizedTypeReference<ApiResponse<AccountsResponse>> ACCOUNTS =
             new ParameterizedTypeReference<>() {};
     private static final ParameterizedTypeReference<ApiResponse<TransactionResponse>> TRANSACTION =
             new ParameterizedTypeReference<>() {};
@@ -63,49 +68,63 @@ class AccountController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<AccountResponse> open(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @Valid @RequestBody OpenAccountRequest request) {
-        return ApiResponse.success(
-                accountService.post(uri -> uri.path("/internal/accounts").build(), idempotencyKey, request, ACCOUNT));
+        return ApiResponse.success(accountService.post(
+                customerId(jwt), uri -> uri.path("/internal/accounts").build(), idempotencyKey, request, ACCOUNT));
+    }
+
+    // 로그인 사용자의 계좌. 개설 순서
+    @GetMapping
+    ApiResponse<AccountsResponse> accounts(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.success(accountService.get(
+                customerId(jwt), uri -> uri.path("/internal/accounts").build(), ACCOUNTS));
     }
 
     @PostMapping("/{accountNumber}/deposits")
     ApiResponse<TransactionResponse> deposit(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody AmountRequest request) {
-        return ApiResponse.success(moneyMovement(accountNumber, "deposits", idempotencyKey, request));
+        return ApiResponse.success(moneyMovement(customerId(jwt), accountNumber, "deposits", idempotencyKey, request));
     }
 
     @PostMapping("/{accountNumber}/withdrawals")
     ApiResponse<TransactionResponse> withdraw(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody AmountRequest request) {
-        return ApiResponse.success(moneyMovement(accountNumber, "withdrawals", idempotencyKey, request));
+        return ApiResponse.success(
+                moneyMovement(customerId(jwt), accountNumber, "withdrawals", idempotencyKey, request));
     }
 
     // 응답은 보내는 계좌의 결과다. 받는 사람의 이름·잔액은 보내는 사람에게 보여 주지 않는다
     @PostMapping("/{accountNumber}/transfers")
     ApiResponse<TransactionResponse> transfer(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody TransferRequest request) {
-        return ApiResponse.success(moneyMovement(accountNumber, "transfers", idempotencyKey, request));
+        return ApiResponse.success(moneyMovement(customerId(jwt), accountNumber, "transfers", idempotencyKey, request));
     }
 
     // 성공 200, 결과를 아직 모르면 202(돈은 보류, 상태 조회로 확인), 상대 은행이 처리하지 못했으면 422(보류 해제)
     @PostMapping("/{accountNumber}/interbank-transfers")
     ResponseEntity<ApiResponse<InterbankTransferResponse>> interbankTransfer(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @Valid @RequestBody InterbankTransferRequest request) {
         InterbankTransferResponse result = interbankService.post(
+                customerId(jwt),
                 uri -> uri.path("/internal/accounts/{no}/interbank-transfers").build(accountNumber),
                 idempotencyKey,
                 request,
@@ -120,36 +139,44 @@ class AccountController {
 
     @GetMapping("/{accountNumber}/interbank-transfers/{transactionId}")
     ApiResponse<InterbankTransferResponse> interbankTransferStatus(
-            @PathVariable @ValidAccountNumber String accountNumber, @PathVariable UUID transactionId) {
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable @ValidAccountNumber String accountNumber,
+            @PathVariable UUID transactionId) {
         return ApiResponse.success(interbankService.get(
+                customerId(jwt),
                 uri -> uri.path("/internal/accounts/{no}/interbank-transfers/{id}")
                         .build(accountNumber, transactionId),
                 INTERBANK_TRANSFER));
     }
 
     @PostMapping("/{accountNumber}/suspend")
-    ApiResponse<AccountResponse> suspend(@PathVariable @ValidAccountNumber String accountNumber) {
-        return ApiResponse.success(statusChange(accountNumber, "suspend"));
+    ApiResponse<AccountResponse> suspend(
+            @AuthenticationPrincipal Jwt jwt, @PathVariable @ValidAccountNumber String accountNumber) {
+        return ApiResponse.success(statusChange(customerId(jwt), accountNumber, "suspend"));
     }
 
     @PostMapping("/{accountNumber}/reactivate")
-    ApiResponse<AccountResponse> reactivate(@PathVariable @ValidAccountNumber String accountNumber) {
-        return ApiResponse.success(statusChange(accountNumber, "reactivate"));
+    ApiResponse<AccountResponse> reactivate(
+            @AuthenticationPrincipal Jwt jwt, @PathVariable @ValidAccountNumber String accountNumber) {
+        return ApiResponse.success(statusChange(customerId(jwt), accountNumber, "reactivate"));
     }
 
     @PostMapping("/{accountNumber}/close")
-    ApiResponse<AccountResponse> close(@PathVariable @ValidAccountNumber String accountNumber) {
-        return ApiResponse.success(statusChange(accountNumber, "close"));
+    ApiResponse<AccountResponse> close(
+            @AuthenticationPrincipal Jwt jwt, @PathVariable @ValidAccountNumber String accountNumber) {
+        return ApiResponse.success(statusChange(customerId(jwt), accountNumber, "close"));
     }
 
     // 응답은 요청한 계좌의 결과다. 이체 취소에서 상대 계좌의 잔액은 보여 주지 않는다
     @PostMapping("/{accountNumber}/transactions/{transactionId}/cancel")
     ApiResponse<TransactionResponse> cancel(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(IdempotencyKeyHeader.NAME) @Pattern(regexp = IdempotencyKeyHeader.FORMAT)
                     String idempotencyKey,
             @PathVariable @ValidAccountNumber String accountNumber,
             @PathVariable UUID transactionId) {
         return ApiResponse.success(accountService.post(
+                customerId(jwt),
                 uri -> uri.path("/internal/accounts/{no}/transactions/{id}/cancel")
                         .build(accountNumber, transactionId),
                 idempotencyKey,
@@ -160,11 +187,13 @@ class AccountController {
     // 계정계의 커서(원장 줄 id)를 암호화해 내보내고, 받은 커서는 풀어서 넘긴다
     @GetMapping("/{accountNumber}/transactions")
     ApiResponse<TransactionsResponse> transactions(
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable @ValidAccountNumber String accountNumber,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(MAX_PAGE_SIZE) int size) {
         Long lineId = cursor == null ? null : cursorCodec.decode(accountNumber, cursor);
         InternalTransactions page = accountService.get(
+                customerId(jwt),
                 uri -> uri.path("/internal/accounts/{no}/transactions")
                         .queryParamIfPresent("cursor", Optional.ofNullable(lineId))
                         .queryParam("size", size)
@@ -174,17 +203,28 @@ class AccountController {
         return ApiResponse.success(new TransactionsResponse(page.items(), nextCursor));
     }
 
-    private TransactionResponse moneyMovement(String accountNumber, String action, String idempotencyKey, Object body) {
+    private TransactionResponse moneyMovement(
+            UUID customerId, String accountNumber, String action, String idempotencyKey, Object body) {
         return accountService.post(
+                customerId,
                 uri -> uri.path("/internal/accounts/{no}/{action}").build(accountNumber, action),
                 idempotencyKey,
                 body,
                 TRANSACTION);
     }
 
-    private AccountResponse statusChange(String accountNumber, String action) {
+    private AccountResponse statusChange(UUID customerId, String accountNumber, String action) {
         return accountService.post(
-                uri -> uri.path("/internal/accounts/{no}/{action}").build(accountNumber, action), null, null, ACCOUNT);
+                customerId,
+                uri -> uri.path("/internal/accounts/{no}/{action}").build(accountNumber, action),
+                null,
+                null,
+                ACCOUNT);
+    }
+
+    // 보안 설정이 /api/** 에 검증된 access token 을 요구해 여기 오면 jwt 가 있다. sub 는 사용자 id(UUID)다
+    private static UUID customerId(Jwt jwt) {
+        return UUID.fromString(jwt.getSubject());
     }
 
     // 빠진 값·형식만 여기서 거부한다. 업무 규칙(이름·금액)은 계정계가 본다
@@ -224,6 +264,8 @@ class AccountController {
             CLOSED
         }
     }
+
+    record AccountsResponse(List<AccountResponse> accounts) {}
 
     record TransactionResponse(
             UUID transactionId, UUID originalTransactionId, Instant postedAt, AccountResponse account) {}
